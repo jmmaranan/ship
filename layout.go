@@ -42,7 +42,7 @@ var (
 	nodeSizeKnownKeys    = map[string]struct{}{"weight": {}, "px": {}}
 	nodeContentKnownKeys = map[string]struct{}{"terminal": {}}
 	nodeKnownKeys        = map[string]struct{}{
-		"id": {}, "type": {}, "title": {}, "size": {}, "content": {}, "children": {},
+		"id": {}, "type": {}, "title": {}, "active": {}, "size": {}, "content": {}, "children": {},
 	}
 )
 
@@ -220,11 +220,13 @@ func (c *NodeContent) UnmarshalJSON(data []byte) error {
 }
 
 // Node is a unified i3-style container (row/column/stack) or leaf pane (block).
+// Active tracks herdr-app's active child ID on NodeStack containers.
 // Extra preserves unknown JSON keys (e.g. cloned_from, options, hidden).
 type Node struct {
 	ID       string       `json:"id"`
 	Type     NodeType     `json:"type"`
 	Title    string       `json:"title,omitempty"`
+	Active   string       `json:"active,omitempty"`
 	Size     *NodeSize    `json:"size,omitempty"`
 	Content  *NodeContent `json:"content,omitempty"`
 	Children []*Node      `json:"children,omitempty"`
@@ -275,6 +277,7 @@ func marshalContainerNode(n *Node) ([]byte, error) {
 		ID       string       `json:"id"`
 		Type     NodeType     `json:"type"`
 		Title    string       `json:"title,omitempty"`
+		Active   string       `json:"active,omitempty"`
 		Size     *NodeSize    `json:"size,omitempty"`
 		Content  *NodeContent `json:"content,omitempty"`
 		Children []*Node      `json:"children"`
@@ -282,6 +285,7 @@ func marshalContainerNode(n *Node) ([]byte, error) {
 		ID:       n.ID,
 		Type:     n.Type,
 		Title:    n.Title,
+		Active:   n.Active,
 		Size:     size,
 		Content:  content,
 		Children: children,

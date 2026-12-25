@@ -8,7 +8,7 @@ Greenfield specification series for **ship** (`github.com/jmmaranan/ship`), a fa
 
 `ship` v2 uses **Ben Johnson's Standard Package Layout**: a zero-dependency root domain package (`package ship`) surrounded by dependency-scoped subpackages (`hc/`, `vt/`, `tui/`, `toml/`, `control/`, `cli/`, `mock/`) wired together solely in `cmd/ship/main.go`.
 
-- **[project-layout.md](./project-layout.md)** — Package layout rules, directory & dependency DAG, file-by-file breakdown of root `package ship` (`error.go`, `terminal.go`, `layout.go`, `session.go`, `config.go`, `service.go`) across every subpackage, and engineering guardrails.
+- **[project-layout.md](./project-layout.md)** — Package layout rules, directory & dependency DAG, file-by-file breakdown of root `package ship` (`error.go`, `terminal.go`, `layout.go`, `tree.go`, `solve.go`, `session.go`, `config.go`, `service.go`) across every subpackage, and engineering guardrails.
 - **[000-system-architecture/diagram.html](./000-system-architecture/diagram.html)** — High-level `ship` v2 layers, CLI/TUI process boundaries, and `herdr-core` (`hc`) runtime interop diagram.
 
 ---
@@ -17,8 +17,8 @@ Greenfield specification series for **ship** (`github.com/jmmaranan/ship`), a fa
 
 0. **[000-system-architecture/diagram.html](./000-system-architecture/diagram.html)** — High-level `ship` v2 Ben Johnson layers & `herdr-core` (`hc`) runtime interop diagram.
 1. **[001-core-domain/spec.md](./001-core-domain/spec.md)** ([diagram](./001-core-domain/diagram.html)) — Repository toolchain (`mise.toml`, `taskfile.yaml`, `.golangci.yml`, `.editorconfig`), `go.mod`, and root `package ship`: domain errors, `hc-schema.json`-aligned terminal/machine/template types, `herdr.*`/`where` label contract, `herdr-app`-compatible `LayoutDoc` structs, pure config/palette types, and `CoreClient`/`Stream`/`Controller` interfaces.
-2. **`002-i3-layout-tree/spec.md`** _(next)_ — Pure i3-style N-ary container tree operations on `ship.Node` (`InsertOrWrapSplit`, `FixWeights`, `ResizeAdjacent`, `Flatten`, MRU `FocusOrder`, cardinal `Navigate`, and gap-free `SolveRects`) + `ship.Session` state reducer.
-3. **`003-hc-client/spec.md`** — `hc/` framed wire protocol, `hello` handshake, credit flow control, `Stream` & `EventStream` pumps, and RPC methods verified against `hc-schema.json`.
+2. **[002-i3-layout-tree/spec.md](./002-i3-layout-tree/spec.md)** ([diagram](./002-i3-layout-tree/diagram.html)) — Pure i3-style N-ary container tree operations (`tree.go`), gap-free cumulative-rounding cell solver (`solve.go`), and `ship.Session` event/doc reducer (`session.go`).
+3. **`003-hc-client/spec.md`** _(next)_ — `hc/` framed wire protocol, `hello` handshake, credit flow control, `Stream` & `EventStream` pumps, and RPC methods verified against `hc-schema.json`.
 4. **`004-vt-engine/spec.md`** — `vt/` (`PaneVT` over `charm.land/cvt` + `ultraviolet`: scrollback, reflow, resize-freeze guards, Mode 2026 snapshots, Kitty graphics state, and `uv` key/mouse encoders).
 5. **`005-tui-shell/spec.md`** — `tui/` (`uv.TerminalScreen` loop, atomic Mode 2026 + Kitty graphics flush, `HitMap`, `Surface` & `Modal` stack, panes, top bar, and Spaces/Herd sidebar) + `toml/` config/themes.
 6. **`006-modals-and-board/spec.md`** — Command Palette, `hc templates` Launcher, Rename/Confirm/Machines/Help modals, Copy Mode search/links, and Kanban triage board.

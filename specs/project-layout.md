@@ -34,8 +34,14 @@ ship/                         (package ship — stdlib only: domain types, i3 tr
 ├── hc-schema.json            (normative herdr-core OpenRPC 1.3.2 schema)
 ├── error.go                  (Error & ErrorKind taxonomy aligned with hc error.data.kind)
 ├── terminal.go               (Terminal, Status, Foreground, Machine, Template, herdr.* labels, addrs)
-├── layout.go                 (LayoutDoc, Space, Tab, i3 Node tree, Rect, TilePlacement, SplitDivider)
-├── session.go                (Session state store, event reducer, orphan adoption, CAS sync state)
+├── layout.go                 (LayoutDoc, Space, Tab, Node, lossless Extra JSON, Rect, TilePlacement, SplitDivider)
+├── tree.go                   (pure i3 FocusOrder MRU, FixWeights, EqualizeWeights, Flatten)
+├── tree_ops.go               (InsertOrWrapSplit, StackNode, UnstackNode, RemoveNode, SwapNodes, ResizeAdjacent/Px, Navigate, CycleStack)
+├── solve.go                  (read-only fixed-Px-first cumulative-rounding SolveRects solver)
+├── session.go                (Session store, crypto/rand IDs, Machine rename/forget, ApplyEvent reducer)
+├── session_sync.go           (CAS save/in-flight/ForceApplyRemoteDoc, orphan adoption, PendingLabelSyncs)
+├── session_ops.go            (Session read views and workspace/tab/pane/resize commands)
+├── session_focus.go          (ActiveCursor, SelectSpace/Tab, FocusNode/Terminal/Dir, CycleFocusedStack, zoom)
 ├── config.go                 (pure Config, stdlib image/color Palette, Keybind descriptors)
 ├── service.go                (CoreClient, Stream, EventStream, Controller interfaces & request types)
 ├── hc/                       (implements ship.CoreClient, ship.Stream, ship.EventStream)
@@ -81,16 +87,16 @@ Models live and finished `herdr-core` terminals (`Terminal`, `Status`, `Foregrou
 - **`tui/` (Consumer & Label Mutator):** Renders pane headers, agent status badges, lost-terminal recovery prompts, the HERD triage sidebar, and the Kanban board directly from `ship.Terminal` (`DisplayName()`, `TriageState()`, `Status`, `Foreground`, `IsPinned()`); populates the Agent/Tool Launcher modal from `[]ship.Template` and the Machines modal from `[]ship.Machine`; updates `LabelSeen`, `LabelPinned`, `LabelSpace`, `LabelTab`, and `LabelWhere` via `CoreClient.SetLabels`.
 - **`cli/` & `control/` (Consumer):** Formats `ship ls` and `ship status` tables/JSON, normalizes local `<terminal-id>` vs. remote `<machine-name>/<terminal-id>` arguments (e.g. `"t7"` vs. `"rohan/t7"`) via `SplitAddr`/`QualifyAddr`, and supplies dynamic terminal/machine/template candidates to shell completions.
 
-### 3.3 `layout.go` — Unified N-ary Container Tree & Geometry (`ship.LayoutDoc`, `ship.Space`, `ship.Tab`, `ship.Node`, `ship.Rect`)
+### 3.3 `layout.go`, `tree.go` & `solve.go` — Unified N-ary Container Tree & Geometry (`ship.LayoutDoc`, `ship.Space`, `ship.Tab`, `ship.Node`, `ship.Rect`)
 
-Models the `herdr-app`-compatible workspace hierarchy (`LayoutDoc` → `Space` → `Tab` → recursive `Node` of type `row`, `column`, `stack`, or `block`) alongside viewer-local MRU `FocusOrder` (`json:"-"`), pure i3 container tree operations (`InsertOrWrapSplit`, `FixWeights`, `ResizeAdjacent`, `Flatten`, `Navigate`, `Clone`), and the gap-free cell rectangle solver (`SolveRects` → `[]TilePlacement`, `[]SplitDivider`).
+Split across three focused files under the 800-LOC ceiling: `layout.go` defines the `herdr-app`-compatible workspace hierarchy (`LayoutDoc` → `Space` → `Tab` → recursive `Node` of type `row`, `column`, `stack`, or `block`) with lossless `Extra` JSON preservation and viewer-local MRU `FocusOrder` (`json:"-"`); `tree.go` implements pure i3 container tree operations (`InsertOrWrapSplit`, `StackNode`, `UnstackNode`, `RemoveNode`, `FixWeights`, `ResizeAdjacent`, `Flatten`, `Navigate`, `CycleStack`, `CarryFocusOrder`); and `solve.go` implements the read-only gap-free cell rectangle solver (`SolveRects` → `[]TilePlacement`, `[]SplitDivider`).
 
 - **`hc/` (Persistence Transport):** Reads and writes `ship.LayoutDoc` JSON documents per machine via `DocGet` / `DocSet` (`DocHerdrApp` or `DocShipLayout`); `FocusOrder` is automatically omitted from JSON while remaining intact in memory.
 - **`tui/` (Primary Consumer):** Runs `SolveRects` against the active `ship.Tab.Root` for the current pane viewport `ship.Rect`, blits each solved `TilePlacement` (`uv.Window`) and `NodeStack` tab header, registers each `SplitDivider.Rect` in the frame's `HitMap` for mouse drag-resizing, and invokes pure `ship.Node` tree mutations on split, close, move, preset, stack, and directional focus actions.
 - **`vt/` (Consumer):** Receives inner pane cell dimensions computed from `TilePlacement.Rect` (minus border/header chrome) to resize `PaneVT` grids and enforce multi-viewer resize-freeze guards.
 - **`control/` & `cli/` (Consumer):** Queries spaces, tabs, and focused panes for `ship status` / completions and dispatches layout mutations (`new-tab`, `split`, `focus`, `move-pane`, `stack`) through `ship.Controller`.
 
-### 3.4 `session.go` — Pure Session Store & Event Reducer (`ship.Session`)
+### 3.4 `session.go` & `session_ops.go` — Pure Session Store & Event Reducer (`ship.Session`)
 
 Aggregates per-machine `LayoutDoc` snapshots (with their CAS `uint64` versions and dirty flags), the live `map[string]ship.Terminal` index, `[]ship.Machine`, active space/tab/pane selection, and pure state transitions reconciling `ship.Event` streams (`created`, `status`, `turn`, `lost`, `finished`, `removed`, `labels`, `doc`) with the layout tree (including adopting labeled orphan terminals and pruning removed ones).
 
@@ -126,8 +132,8 @@ Defines the transport-agnostic interfaces and request/response value types (`Run
 | :--- | :--- | :--- | :--- |
 | `error.go` | `Error`, `ErrorKind`, `IsErrorKind` | `hc/`, `toml/`, `control/`, `ship` | `tui/`, `cli/`, `control/` |
 | `terminal.go` | `Terminal`, `Status`, `Foreground`, `Display`, `Machine`, `Template`, `Label*` | `hc/` | `tui/`, `vt/`, `cli/`, `control/`, `session.go` |
-| `layout.go` | `LayoutDoc`, `Space`, `Tab`, `Node`, `Rect`, `TilePlacement`, `SplitDivider` | `ship` (i3 ops & solver), `hc/` (`DocGet`/`DocSet`) | `tui/`, `vt/`, `cli/`, `control/`, `session.go` |
-| `session.go` | `Session` | `ship` (pure reducer), owned by `tui/` | `tui/`, `control/` (via `Controller`), tests |
+| `layout.go`, `tree.go`, `tree_ops.go`, `solve.go` | `LayoutDoc`, `Space`, `Tab`, `Node` (`Active`), `Rect`, `TilePlacement`, `SplitDivider`, `SolveOptions` | `ship` (i3 ops & solver), `hc/` (`DocGet`/`DocSet`) | `tui/`, `vt/`, `cli/`, `control/`, `session.go` |
+| `session.go`, `session_sync.go`, `session_ops.go`, `session_focus.go` | `Session`, `MachineDoc` (`MachineID`), `LabelSync`, `DocNotice` | `ship` (pure reducer), owned by `tui/` | `tui/`, `control/` (via `Controller`), tests |
 | `config.go` | `Config`, `Palette` (`color.Color`), `Keybind` | `toml/`, `cmd/ship` | `tui/`, `vt/` |
 | `service.go` | `CoreClient`, `Stream`, `EventStream`, `Controller`, `*Request` | `hc/` (`CoreClient`, streams), `tui/` & `control/` (`Controller`), `mock/` | `tui/`, `cli/`, `control/`, `cmd/ship` |
 
