@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>001 · package ship Core Domain</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1320px; width: 100%; min-width: 0; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">UML class · 001 Core Domain</p>
+    <h1>Root package ship · domain types &amp; contracts</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="core-domain-title core-domain-desc">
+        <title id="core-domain-title">Root package ship domain types and contracts</title>
+        <desc id="core-domain-desc">UML class diagram of specification 001 showing the stdlib-only root package ship: focal CoreClient interface depending on Error, EventStream, Stream, and Terminal, LayoutDoc owning an i3 recursive Node tree associated with Terminal, and the Controller interface.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+          <marker id="uml-triangle" markerWidth="16" markerHeight="12" refX="15" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+            <polygon points="0 0, 16 6, 0 12" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+          </marker>
+          <marker id="uml-diamond-filled" markerWidth="18" markerHeight="10" refX="0" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+            <polygon points="0 5, 9 0, 18 5, 9 10" fill="#2d3142"/>
+          </marker>
+          <marker id="uml-diamond-hollow" markerWidth="18" markerHeight="10" refX="0" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+            <polygon points="0 5, 9 0, 18 5, 9 10" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+          </marker>
+          <marker id="uml-open" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+            <path d="M0,0 L9,4 L0,8" fill="none" stroke="#4f5d75" stroke-width="1"/>
+          </marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Relationships (drawn before boxes) -->
+        <!-- 1. CoreClient -> Error (dependency) -->
+        <line x1="424" y1="128" x2="328" y2="128" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#uml-open)"/>
+        <!-- 2. CoreClient -> EventStream (dependency) -->
+        <line x1="768" y1="112" x2="868" y2="112" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#uml-open)"/>
+        <!-- 3. CoreClient -> Stream (dependency) -->
+        <path d="M 768,176 H 812 Q 820,176 820,184 V 392 Q 820,400 828,400 H 868" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#uml-open)"/>
+        <!-- 4. CoreClient -> Terminal (dependency) -->
+        <line x1="596" y1="216" x2="596" y2="320" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#uml-open)"/>
+        <!-- 5. Stream -> Terminal (dependency) -->
+        <line x1="868" y1="464" x2="768" y2="464" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#uml-open)"/>
+        <!-- 6. LayoutDoc *-- Node (composition) -->
+        <line x1="188" y1="404" x2="188" y2="460" stroke="#2d3142" stroke-width="1" marker-start="url(#uml-diamond-filled)"/>
+        <!-- 7. Node *-- Node (self-composition: Children []*Node) -->
+        <path d="M 328,588 H 368 Q 376,588 376,596 V 616 Q 376,624 368,624 H 328" fill="none" stroke="#2d3142" stroke-width="1" marker-start="url(#uml-diamond-filled)"/>
+        <!-- 8. Node --> Terminal (association via Content.Terminal) -->
+        <line x1="328" y1="528" x2="424" y2="528" stroke="#4f5d75" stroke-width="1" marker-end="url(#uml-open)"/>
+
+        <!-- Relationship labels & multiplicities (6-10px clear of strokes, clear of all node boxes) -->
+        <rect x="352" y="108" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="376" y="117" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ERRORS</text>
+
+        <rect x="784" y="92" width="68" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="818" y="101" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SUBSCRIBES</text>
+
+        <rect x="752" y="280" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="782" y="289" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ATTACHES</text>
+
+        <rect x="604" y="264" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="632" y="273" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MANAGES</text>
+
+        <rect x="788" y="444" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="818" y="453" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SNAPSHOT</text>
+
+        <!-- LayoutDoc *-- Node multiplicities -->
+        <rect x="196" y="412" width="16" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="204" y="421" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" font-weight="600">1</text>
+        <rect x="196" y="440" width="28" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="210" y="449" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" font-weight="600">0..*</text>
+
+        <!-- Node *-- Node multiplicity -->
+        <rect x="384" y="600" width="28" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="398" y="609" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" font-weight="600">0..*</text>
+
+        <!-- Node --> Terminal association multiplicities -->
+        <rect x="340" y="508" width="28" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="354" y="517" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" font-weight="600">0..1</text>
+        <rect x="384" y="508" width="28" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="398" y="517" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" font-weight="600">0..1</text>
+
+        <!-- Class 1: CoreClient (interface, focal coral) -->
+        <rect x="424" y="52" width="344" height="164" rx="6" fill="#f5f5f5"/>
+        <rect x="424" y="52" width="344" height="164" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <line x1="424" y1="92" x2="768" y2="92" stroke="rgba(191,69,32,0.40)" stroke-width="1"/>
+        <text x="596" y="68" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">«interface»</text>
+        <text x="596" y="84" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">CoreClient</text>
+        <text x="440" y="112" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Subscribe(ctx): (EventStream, error)</text>
+        <text x="440" y="132" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ RunTerminal(ctx, req): (Terminal, error)</text>
+        <text x="440" y="152" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Attach(ctx, req): (Stream, error)</text>
+        <text x="440" y="172" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Send(ctx, req): (SendResult, error)</text>
+        <text x="440" y="192" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ DocSet(ctx, name, on, val, v): (uint64, error)</text>
+
+        <!-- Class 2: Error -->
+        <rect x="48" y="52" width="280" height="180" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <line x1="48" y1="88" x2="328" y2="88" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <line x1="48" y1="176" x2="328" y2="176" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="188" y="74" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Error</text>
+        <text x="64" y="108" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Kind: ErrorKind</text>
+        <text x="64" y="126" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Op: string</text>
+        <text x="64" y="144" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Code: int</text>
+        <text x="64" y="162" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Hint: string</text>
+        <text x="64" y="196" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Error(): string</text>
+        <text x="64" y="216" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ IsErrorKind(err, k): bool</text>
+
+        <!-- Class 3: LayoutDoc -->
+        <rect x="48" y="264" width="280" height="140" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <line x1="48" y1="300" x2="328" y2="300" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <line x1="48" y1="336" x2="328" y2="336" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="188" y="286" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">LayoutDoc</text>
+        <text x="64" y="322" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Spaces: []Space</text>
+        <text x="64" y="358" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ FindTerminal(id): (*Space, *Tab, *Node)</text>
+        <text x="64" y="382" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Clone(): LayoutDoc</text>
+
+        <!-- Class 4: Node (i3 container tree) -->
+        <rect x="48" y="460" width="280" height="180" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <line x1="48" y1="496" x2="328" y2="496" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <line x1="48" y1="600" x2="328" y2="600" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="188" y="482" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Node</text>
+        <text x="64" y="514" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ ID: string</text>
+        <text x="64" y="532" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Type: NodeType</text>
+        <text x="64" y="550" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Size: *NodeSize</text>
+        <text x="64" y="568" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Content: *NodeContent</text>
+        <text x="64" y="586" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ FocusOrder: []string</text>
+        <text x="64" y="624" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Clone(): *Node</text>
+
+        <!-- Class 5: Terminal -->
+        <rect x="424" y="320" width="344" height="260" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <line x1="424" y1="356" x2="768" y2="356" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <line x1="424" y1="468" x2="768" y2="468" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="596" y="342" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Terminal</text>
+        <text x="440" y="376" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Address: string</text>
+        <text x="440" y="396" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Labels: map[string]string</text>
+        <text x="440" y="416" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ State: string</text>
+        <text x="440" y="436" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Turn: uint64</text>
+        <text x="440" y="456" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Status: *Status</text>
+        <text x="440" y="490" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ LocalAddress(): string</text>
+        <text x="440" y="512" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ EffectiveCwd(): string</text>
+        <text x="440" y="534" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ SeenTurn(): (uint64, bool)</text>
+        <text x="440" y="556" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ TriageState(): string</text>
+
+        <!-- Class 6: EventStream (interface) -->
+        <rect x="868" y="64" width="364" height="164" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <line x1="868" y1="104" x2="1232" y2="104" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="1050" y="80" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">«interface»</text>
+        <text x="1050" y="96" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">EventStream</text>
+        <text x="884" y="124" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ InitialSeq(): uint64</text>
+        <text x="884" y="144" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ InitialTerminals(): []Terminal</text>
+        <text x="884" y="164" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Events(): &lt;-chan Event</text>
+        <text x="884" y="184" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Err(): error</text>
+        <text x="884" y="204" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Close(): error</text>
+
+        <!-- Class 7: Stream (interface) -->
+        <rect x="868" y="348" width="364" height="184" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <line x1="868" y1="388" x2="1232" y2="388" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="1050" y="364" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">«interface»</text>
+        <text x="1050" y="380" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Stream</text>
+        <text x="884" y="408" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Events(): &lt;-chan StreamEvent</text>
+        <text x="884" y="428" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ SendInput(data: []byte): error</text>
+        <text x="884" y="448" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ SendAutomaticInput(data: []byte): error</text>
+        <text x="884" y="468" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ SendCredit(n: uint32): error</text>
+        <text x="884" y="488" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Resize(cols, rows: uint16): error</text>
+        <text x="884" y="508" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Err(): error</text>
+
+        <!-- Class 8: Controller (interface) -->
+        <rect x="868" y="564" width="364" height="76" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <line x1="868" y1="600" x2="1232" y2="600" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="1050" y="579" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">«interface»</text>
+        <text x="1050" y="594" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Controller</text>
+        <text x="884" y="622" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ Execute(ctx, req): (any, error)</text>
+
+        <!-- Legend: complete UML relationship vocabulary -->
+        <line x1="48" y1="660" x2="1232" y2="660" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="48" y="676" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND · RELATIONSHIPS</text>
+
+        <line x1="48" y1="692" x2="76" y2="692" stroke="#2d3142" stroke-width="1" marker-end="url(#uml-triangle)"/>
+        <text x="84" y="696" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Inheritance</text>
+
+        <line x1="216" y1="692" x2="244" y2="692" stroke="#2d3142" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#uml-triangle)"/>
+        <text x="252" y="696" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Realization</text>
+
+        <line x1="384" y1="692" x2="412" y2="692" stroke="#2d3142" stroke-width="1" marker-start="url(#uml-diamond-filled)"/>
+        <text x="420" y="696" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Composition · owns</text>
+
+        <line x1="572" y1="692" x2="600" y2="692" stroke="#2d3142" stroke-width="1" marker-start="url(#uml-diamond-hollow)"/>
+        <text x="608" y="696" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Aggregation · has</text>
+
+        <line x1="760" y1="692" x2="788" y2="692" stroke="#4f5d75" stroke-width="1" marker-end="url(#uml-open)"/>
+        <text x="796" y="696" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Association</text>
+
+        <line x1="924" y1="692" x2="952" y2="692" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#uml-open)"/>
+        <text x="960" y="696" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Dependency · uses</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

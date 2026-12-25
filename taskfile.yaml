@@ -1,0 +1,118 @@
+version: "3"
+
+vars:
+  MODULE: github.com/jmmaranan/ship
+  BIN: bin/ship
+  MAX_LOC: 800
+
+tasks:
+  default:
+    silent: true
+    cmds:
+      - task --list
+
+  fmt:
+    desc: Format Go source files
+    cmds:
+      - golangci-lint fmt ./...
+      - gofmt -w .
+
+  fmt:check:
+    desc: Verify Go files are gofmt-clean
+    cmds:
+      - |
+        unformatted="$(gofmt -l .)"
+        if [ -n "$unformatted" ]; then
+          echo "Unformatted files:"
+          echo "$unformatted"
+          exit 1
+        fi
+
+  # Enforces Ben Johnson's package layout guardrails (specs/project-layout.md):
+  # 1. Root package ship imports only Go standard library packages (zero external or subpackage imports).
+  # 2. Every .go file stays at or below the MAX_LOC (800-line) ceiling.
+  layout:check:
+    desc: Verify root package stdlib-only imports and <= 800 LOC file cap
+    cmds:
+      - |
+        imports="$(go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' .)"
+        test_imports="$(go list -f '{{ "{{range .TestImports}}{{.}}\n{{end}}" }}' .)"
+        xtest_imports="$(go list -f '{{ "{{range .XTestImports}}{{.}}\n{{end}}" }}' .)"
+        bad_imports="$(printf '%s\n%s\n' "$imports" "$test_imports" | grep '\.' || true)"
+        if [ -n "$bad_imports" ]; then
+          echo "Root package ship (and internal tests) must only import Go standard library packages:"
+          echo "$bad_imports"
+          exit 1
+        fi
+        bad_xtest="$(printf '%s\n' "$xtest_imports" | grep '\.' | grep -vx '{{.MODULE}}' || true)"
+        if [ -n "$bad_xtest" ]; then
+          echo "External tests in package ship_test must only import stdlib or {{.MODULE}}:"
+          echo "$bad_xtest"
+          exit 1
+        fi
+      - |
+        failed=0
+        for file in $(find . -name '*.go' -not -path './.git/*' | sort); do
+          lines="$(wc -l < "$file")"
+          if [ "$lines" -gt {{.MAX_LOC}} ]; then
+            echo "File exceeds {{.MAX_LOC}} LOC limit ($lines lines): $file"
+            failed=1
+          fi
+        done
+        if [ "$failed" -ne 0 ]; then
+          exit 1
+        fi
+
+  vet:
+    desc: Verify module integrity and run go vet
+    cmds:
+      - go mod verify
+      - go vet ./...
+
+  lint:
+    desc: Run golangci-lint
+    cmds:
+      - golangci-lint run ./...
+
+  sec:
+    desc: Run security linters and govulncheck
+    cmds:
+      - golangci-lint run --enable-only=gosec,bidichk ./...
+      - govulncheck ./...
+
+  test:
+    desc: Run tests with race detector and shuffled execution
+    cmds:
+      - go test -race -shuffle=on -cover ./...
+
+  build:
+    desc: Compile all packages (and bin/ship when cmd/ship exists)
+    cmds:
+      - go build ./...
+      - |
+        if [ -d ./cmd/ship ]; then
+          go build -trimpath -o {{.BIN}} ./cmd/ship
+        fi
+
+  build:cross:
+    desc: Verify cross-compilation for linux/amd64, linux/arm64, and darwin/arm64
+    cmds:
+      - GOOS=linux GOARCH=amd64 go build ./...
+      - GOOS=linux GOARCH=arm64 go build ./...
+      - GOOS=darwin GOARCH=arm64 go build ./...
+
+  clean:
+    desc: Remove build artifacts and coverage files
+    cmds:
+      - rm -rf bin coverage.*
+
+  check:
+    desc: Run all verification checks
+    cmds:
+      - task: fmt:check
+      - task: layout:check
+      - task: vet
+      - task: lint
+      - task: sec
+      - task: test
+      - task: build:cross
