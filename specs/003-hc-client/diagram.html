@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>003 · hc Framed Wire Protocol &amp; Stream Flow Control</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1320px; width: 100%; min-width: 0; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Sequence · 003 herdr-core Wire Client</p>
+    <h1>9-byte framed multiplexing, early frames &amp; credit flow control</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="hc-client-title hc-client-desc">
+        <title id="hc-client-title">herdr-core 9-byte framed protocol and stream flow control</title>
+        <desc id="hc-client-desc">Sequence diagram of specification 003 showing the plain-JSON hello upgrade to 9-byte binary framing, early channel frame buffering during terminal.attach, non-blocking FIFO stream pumping within a 256 KiB credit window, and safe teardown closing Events before Done.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+          </marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#bf4520"/>
+          </marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/>
+          </marker>
+          <marker id="arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+          </marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Combined fragment: LOOP [256 KiB credit window] spanning all 4 lifelines -->
+        <rect x="88" y="408" width="1040" height="180" rx="4" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <rect x="88" y="408" width="44" height="16" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="110" y="419" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.12em">LOOP</text>
+        <text x="176" y="432" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.04em">[256 KiB credit window · non-blocking pump]</text>
+
+        <!-- Lifelines: centers x = 160, 472, 784, 1104 -->
+        <line x1="160" y1="104" x2="160" y2="636" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="472" y1="104" x2="472" y2="636" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="784" y1="104" x2="784" y2="636" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="1104" y1="104" x2="1104" y2="636" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+
+        <!-- Activation bars (w=8, drawn before message arrows) -->
+        <!-- Caller active from Attach through Close -->
+        <rect x="156" y="224" width="8" height="404" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+        <!-- Stream Pump active from pumpLoop launch through Close teardown -->
+        <rect x="468" y="396" width="8" height="232" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+        <!-- Framed Client active from hello handshake through multiplexing -->
+        <rect x="780" y="140" width="8" height="440" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+        <!-- herdr-core daemon active across framed session -->
+        <rect x="1100" y="144" width="8" height="436" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+
+        <!-- Message arrows (time flows strictly top -> down, 4px grid) -->
+        <!-- M1 (y=148): Framed Client -> herdr-core (plain JSON hello) -->
+        <line x1="788" y1="148" x2="1100" y2="148" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <!-- M2 (y=188): herdr-core -> Framed Client (headline framed upgrade response) -->
+        <line x1="1100" y1="188" x2="788" y2="188" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <!-- M3 (y=228): Caller -> Framed Client (Attach request) -->
+        <line x1="164" y1="228" x2="780" y2="228" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- M4 (y=268): Framed Client -> herdr-core (ch=0 terminal.attach RPC) -->
+        <line x1="788" y1="268" x2="1100" y2="268" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <!-- M5 (y=308): herdr-core --> Framed Client (ch=0 AttachResult{channel: 2}) -->
+        <line x1="1100" y1="308" x2="788" y2="308" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <!-- M6 (y=348): herdr-core - -> Framed Client (early ch=2 FrameData before caller registers Stream) -->
+        <line x1="1100" y1="348" x2="788" y2="348" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
+        <!-- M7 (y=384): Framed Client --> Caller (returns registered ship.Stream) -->
+        <line x1="780" y1="384" x2="164" y2="384" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+
+        <!-- Inside LOOP (y=408..588) -->
+        <!-- M8 (y=464): herdr-core - -> Framed Client (ch=2 FrameData PTY bytes) -->
+        <line x1="1100" y1="464" x2="788" y2="464" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
+        <!-- M9 (y=500): Framed Client - -> Stream Pump (non-blocking FIFO enqueue) -->
+        <line x1="780" y1="500" x2="476" y2="500" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
+        <!-- M10 (y=536): Stream Pump - -> Caller (delivers StreamEvent on Events()) -->
+        <line x1="468" y1="536" x2="164" y2="536" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
+        <!-- M11 (y=572): Framed Client - -> herdr-core (ch=2 FrameCredit u32 LE grant) -->
+        <line x1="788" y1="572" x2="1100" y2="572" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
+
+        <!-- M12 (y=620): Caller -> Stream Pump (non-blocking Close() -> Events before Done) -->
+        <line x1="164" y1="620" x2="468" y2="620" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- Message labels (<=14 chars uppercase, opaque masks 8px above stroke) -->
+        <!-- M1 label -->
+        <rect x="896" y="128" width="96" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="944" y="137" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HELLO · JSON</text>
+        <!-- M2 label -->
+        <rect x="888" y="168" width="112" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="944" y="177" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">9B FRAMED MODE</text>
+        <!-- M3 label (in clear span x=576..680 between Stream Pump and Framed Client) -->
+        <rect x="584" y="208" width="88" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="628" y="217" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ATTACH(T7)</text>
+        <!-- M4 label -->
+        <rect x="892" y="248" width="104" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="944" y="257" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CH 0 · ATTACH</text>
+        <!-- M5 label -->
+        <rect x="888" y="288" width="112" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="944" y="297" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CH 0 · CH=2 OK</text>
+        <!-- M6 label -->
+        <rect x="896" y="328" width="96" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="944" y="337" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CH 2 · EARLY</text>
+        <!-- M7 label (in clear span x=576..680) -->
+        <rect x="580" y="364" width="96" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="628" y="373" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SHIP.STREAM</text>
+        <!-- M8 label -->
+        <rect x="896" y="444" width="96" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="944" y="453" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CH 2 · DATA</text>
+        <!-- M9 label -->
+        <rect x="580" y="480" width="96" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="628" y="489" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ENQUEUE FIFO</text>
+        <!-- M10 label -->
+        <rect x="264" y="516" width="104" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="316" y="525" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">EVENTS() DATA</text>
+        <!-- M11 label -->
+        <rect x="892" y="552" width="104" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="944" y="561" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CH 2 · CREDIT</text>
+        <!-- M12 label -->
+        <rect x="268" y="600" width="96" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="316" y="609" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CLOSE() SAFE</text>
+
+        <!-- Editorial callout on teardown invariant (Instrument Serif italic 14px) -->
+        <text x="492" y="624" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Closes Events() strictly before Done().</text>
+
+        <!-- Actor boxes (drawn after arrows & labels; all coords/sizes divisible by 4) -->
+        <!-- Actor 1: TUI / CLI Caller (input treatment, cx=160) -->
+        <rect x="72" y="48" width="176" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="72" y="48" width="176" height="56" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <rect x="80" y="56" width="32" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="96" y="65" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CALL</text>
+        <text x="160" y="80" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">TUI / CLI Caller</text>
+        <text x="160" y="95" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ship.CoreClient</text>
+
+        <!-- Actor 2: Stream Pump (backend treatment, cx=472) -->
+        <rect x="384" y="48" width="176" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="384" y="48" width="176" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="392" y="56" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="408" y="65" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PUMP</text>
+        <text x="472" y="80" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Stream Pump</text>
+        <text x="472" y="95" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">hc.Stream · FIFO</text>
+
+        <!-- Actor 3: Framed Client (focal coral treatment, cx=784) -->
+        <rect x="692" y="48" width="184" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="692" y="48" width="184" height="56" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <rect x="700" y="56" width="32" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-width="0.8"/>
+        <text x="716" y="65" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MUX</text>
+        <text x="784" y="80" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Framed Client</text>
+        <text x="784" y="95" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">hc.Client · readLoop</text>
+
+        <!-- Actor 4: herdr-core (external treatment, cx=1104) -->
+        <rect x="1016" y="48" width="176" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="1016" y="48" width="176" height="56" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="1024" y="56" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="1040" y="65" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">IPC</text>
+        <text x="1104" y="80" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">herdr-core</text>
+        <text x="1104" y="95" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Unix sock · 9B wire</text>
+
+        <!-- Bottom Legend strip (y = 656..704) -->
+        <line x1="48" y1="656" x2="1232" y2="656" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="672" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+
+        <!-- Swatch 1: Focal multiplexor -->
+        <rect x="48" y="684" width="16" height="12" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="72" y="693" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Focal multiplexor</text>
+
+        <!-- Swatch 2: Activation bar -->
+        <rect x="212" y="680" width="8" height="16" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+        <text x="228" y="693" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Activation</text>
+
+        <!-- Swatch 3: Wire RPC call -->
+        <line x1="336" y1="690" x2="368" y2="690" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="376" y="693" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">RPC call (ch 0)</text>
+
+        <!-- Swatch 4: Headline framed upgrade -->
+        <line x1="504" y1="690" x2="536" y2="690" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <text x="544" y="693" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">9B framed upgrade</text>
+
+        <!-- Swatch 5: Sync return -->
+        <line x1="696" y1="690" x2="728" y2="690" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <text x="736" y="693" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Sync return</text>
+
+        <!-- Swatch 6: Async stream frame -->
+        <line x1="856" y1="690" x2="888" y2="690" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
+        <text x="896" y="693" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Async frame / credit</text>
+
+        <!-- Swatch 7: Combined fragment -->
+        <rect x="1056" y="684" width="16" height="12" rx="2" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="1080" y="693" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Credit loop</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

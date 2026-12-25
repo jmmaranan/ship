@@ -23,7 +23,7 @@ For the visual runtime & dependency schematic, see **[000-system-architecture/di
    - Provides in-memory implementations of `ship.CoreClient`, `ship.Stream`, `ship.EventStream`, and `ship.Controller` so `tui/`, `cli/`, and `control/` run fast table-driven unit tests without spawning daemons or binding sockets.
 4. **`cmd/ship/main.go` is the sole composition root:**
    - Parses process entrypoint flags, instantiates concrete subpackages (`toml`, `hc`, `vt`, `control`, `tui`, `cli`), wires them together via `package ship` interfaces, and manages process lifecycle.
-   - **Build convention:** Always output local binaries to `bin/ship` (`go build -o bin/ship ./cmd/ship`, with `/bin/` ignored in `.gitignore`) so root `package ship` `.go` source files and compiled artifacts stay cleanly separated.
+   - **Build convention:** Always output local binaries to `bin/ship2` (`go build -o bin/ship2 ./cmd/ship`, with `/bin/` ignored in `.gitignore`) so root `package ship` `.go` source files stay separated from compiled artifacts and local v2 builds never collide on `PATH` with v1 `ship`.
 
 ---
 
