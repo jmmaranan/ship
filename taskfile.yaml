@@ -36,7 +36,13 @@ tasks:
   # 3. Subpackage ./vt imports only stdlib, github.com/jmmaranan/ship, charm.land/cvt,
   #    github.com/charmbracelet/ultraviolet(/...), github.com/charmbracelet/x/ansi(/...),
   #    and golang.org/x/sys/unix (checked on both host Linux and darwin/arm64).
-  # 4. Every .go file stays at or below the MAX_LOC (800-line) ceiling.
+  # 4. Subpackage ./toml imports only stdlib, github.com/jmmaranan/ship, and
+  #    github.com/BurntSushi/toml.
+  # 5. Subpackage ./tui imports only stdlib, github.com/jmmaranan/ship, ./vt,
+  #    ultraviolet(/...), x/ansi(/...), and lipgloss/v2(/...) (external tests may
+  #    also import ./mock and ./hc for integration tests).
+  # 6. Composition root ./cmd/ship imports only stdlib, ship, ./hc, ./toml, and ./tui.
+  # 7. Every .go file stays at or below the MAX_LOC (800-line) ceiling.
   layout:check:
     desc: Verify inward import DAG and <= 800 LOC file cap
     cmds:
@@ -104,6 +110,101 @@ tasks:
           if [ -n "$bad_vt_x" ]; then
             echo "External tests in ./vt have disallowed imports:"
             echo "$bad_vt_x"
+            exit 1
+          fi
+        fi
+      - |
+        if [ -d ./toml ]; then
+          toml_allow='^({{.MODULE}}|github\.com/BurntSushi/toml)$'
+          toml_xallow='^({{.MODULE}}|{{.MODULE}}/toml|github\.com/BurntSushi/toml)$'
+          for target in "" "GOOS=darwin GOARCH=arm64"; do
+            if [ -n "$target" ]; then
+              toml_imp="$(env $target go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./toml)"
+            else
+              toml_imp="$(go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./toml)"
+            fi
+            bad_toml="$(printf '%s\n' "$toml_imp" | grep '\.' | grep -vxE "$toml_allow" || true)"
+            if [ -n "$bad_toml" ]; then
+              echo "Subpackage ./toml ($target) has disallowed imports:"
+              echo "$bad_toml"
+              exit 1
+            fi
+          done
+          toml_test="$(go list -f '{{ "{{range .TestImports}}{{.}}\n{{end}}" }}' ./toml)"
+          bad_toml_t="$(printf '%s\n' "$toml_test" | grep '\.' | grep -vxE "$toml_allow" || true)"
+          if [ -n "$bad_toml_t" ]; then
+            echo "Internal tests in ./toml have disallowed imports:"
+            echo "$bad_toml_t"
+            exit 1
+          fi
+          toml_xtest="$(go list -f '{{ "{{range .XTestImports}}{{.}}\n{{end}}" }}' ./toml)"
+          bad_toml_x="$(printf '%s\n' "$toml_xtest" | grep '\.' | grep -vxE "$toml_xallow" || true)"
+          if [ -n "$bad_toml_x" ]; then
+            echo "External tests in ./toml have disallowed imports:"
+            echo "$bad_toml_x"
+            exit 1
+          fi
+        fi
+      - |
+        if [ -d ./tui ]; then
+          tui_allow='^({{.MODULE}}|{{.MODULE}}/vt|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|charm\.land/lipgloss/v2(/.*)?)$'
+          tui_xallow='^({{.MODULE}}|{{.MODULE}}/(vt|tui|mock|hc)|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|charm\.land/lipgloss/v2(/.*)?)$'
+          for target in "" "GOOS=darwin GOARCH=arm64"; do
+            if [ -n "$target" ]; then
+              tui_imp="$(env $target go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./tui)"
+            else
+              tui_imp="$(go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./tui)"
+            fi
+            bad_tui="$(printf '%s\n' "$tui_imp" | grep '\.' | grep -vxE "$tui_allow" || true)"
+            if [ -n "$bad_tui" ]; then
+              echo "Subpackage ./tui ($target) has disallowed imports:"
+              echo "$bad_tui"
+              exit 1
+            fi
+          done
+          tui_test="$(go list -f '{{ "{{range .TestImports}}{{.}}\n{{end}}" }}' ./tui)"
+          bad_tui_t="$(printf '%s\n' "$tui_test" | grep '\.' | grep -vxE "$tui_allow" || true)"
+          if [ -n "$bad_tui_t" ]; then
+            echo "Internal tests in ./tui have disallowed imports:"
+            echo "$bad_tui_t"
+            exit 1
+          fi
+          tui_xtest="$(go list -f '{{ "{{range .XTestImports}}{{.}}\n{{end}}" }}' ./tui)"
+          bad_tui_x="$(printf '%s\n' "$tui_xtest" | grep '\.' | grep -vxE "$tui_xallow" || true)"
+          if [ -n "$bad_tui_x" ]; then
+            echo "External tests in ./tui have disallowed imports:"
+            echo "$bad_tui_x"
+            exit 1
+          fi
+        fi
+      - |
+        if [ -d ./cmd/ship ]; then
+          cmd_allow='^({{.MODULE}}|{{.MODULE}}/(hc|toml|tui))$'
+          for target in "" "GOOS=darwin GOARCH=arm64"; do
+            if [ -n "$target" ]; then
+              cmd_imp="$(env $target go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./cmd/ship)"
+            else
+              cmd_imp="$(go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./cmd/ship)"
+            fi
+            bad_cmd="$(printf '%s\n' "$cmd_imp" | grep '\.' | grep -vxE "$cmd_allow" || true)"
+            if [ -n "$bad_cmd" ]; then
+              echo "Composition root ./cmd/ship ($target) has disallowed imports:"
+              echo "$bad_cmd"
+              exit 1
+            fi
+          done
+          cmd_test="$(go list -f '{{ "{{range .TestImports}}{{.}}\n{{end}}" }}' ./cmd/ship)"
+          bad_cmd_t="$(printf '%s\n' "$cmd_test" | grep '\.' | grep -vxE "$cmd_allow" || true)"
+          if [ -n "$bad_cmd_t" ]; then
+            echo "Internal tests in ./cmd/ship have disallowed imports:"
+            echo "$bad_cmd_t"
+            exit 1
+          fi
+          cmd_xtest="$(go list -f '{{ "{{range .XTestImports}}{{.}}\n{{end}}" }}' ./cmd/ship)"
+          bad_cmd_x="$(printf '%s\n' "$cmd_xtest" | grep '\.' | grep -vxE "$cmd_allow" || true)"
+          if [ -n "$bad_cmd_x" ]; then
+            echo "External tests in ./cmd/ship have disallowed imports:"
+            echo "$bad_cmd_x"
             exit 1
           fi
         fi

@@ -1,0 +1,265 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jmmaranan/ship"
+	"github.com/jmmaranan/ship/tui"
+)
+
+type stubCallerClient struct {
+	ship.CoreClient
+	valid map[string]bool
+}
+
+func (s *stubCallerClient) GetTerminal(_ context.Context, addr string) (ship.Terminal, error) {
+	if s.valid[addr] {
+		return ship.Terminal{Address: addr, State: "live"}, nil
+	}
+	return ship.Terminal{}, &ship.Error{Kind: ship.ErrNotFound, Op: "terminal.get", Message: "missing"}
+}
+
+func TestVersionFlag(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	code := run([]string{"--version"}, &out, &errBuf, func(string) string { return "" })
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr=%q)", code, errBuf.String())
+	}
+	if !strings.HasPrefix(out.String(), "ship ") {
+		t.Fatalf("stdout = %q, want prefix 'ship '", out.String())
+	}
+}
+
+func TestResolveCallerCrossSessionGuard(t *testing.T) {
+	cases := []struct {
+		name        string
+		env         map[string]string
+		flagSession string
+		flagSocket  string
+		want        string
+	}{
+		{
+			name: "ambient default with default.sock",
+			env:  map[string]string{"HC_TERMINAL_ID": "t9s", "HC_TERMINAL_SOCKET": "/tmp/default.sock"},
+			want: "t9s",
+		},
+		{
+			name:        "explicit default matching default.sock",
+			env:         map[string]string{"HC_TERMINAL_ID": "t9s", "HC_TERMINAL_SOCKET": "/tmp/default.sock"},
+			flagSession: "default",
+			want:        "t9s",
+		},
+		{
+			name:        "--session test strips caller",
+			env:         map[string]string{"HC_TERMINAL_ID": "t9s", "HC_TERMINAL_SOCKET": "/tmp/default.sock"},
+			flagSession: "test",
+			want:        "",
+		},
+		{
+			name:       "--socket /tmp/x.sock strips caller",
+			env:        map[string]string{"HC_TERMINAL_ID": "t9s", "HC_TERMINAL_SOCKET": "/tmp/default.sock"},
+			flagSocket: "/tmp/x.sock",
+			want:       "",
+		},
+		{
+			name:       "matching --socket $HC_TERMINAL_SOCKET keeps caller",
+			env:        map[string]string{"HC_TERMINAL_ID": "t9s", "HC_TERMINAL_SOCKET": "/tmp/default.sock"},
+			flagSocket: "/tmp/default.sock",
+			want:       "t9s",
+		},
+		{
+			name: "HC_SESSION=test strips caller",
+			env:  map[string]string{"HC_TERMINAL_ID": "t9s", "HC_TERMINAL_SOCKET": "/tmp/default.sock", "HC_SESSION": "test"},
+			want: "",
+		},
+		{
+			name: "HC_SOCKET=/tmp/x.sock strips caller",
+			env:  map[string]string{"HC_TERMINAL_ID": "t9s", "HC_TERMINAL_SOCKET": "/tmp/default.sock", "HC_SOCKET": "/tmp/x.sock"},
+			want: "",
+		},
+		{
+			name:        "--session default overrides HC_SOCKET when matching default.sock",
+			env:         map[string]string{"HC_TERMINAL_ID": "t9s", "HC_TERMINAL_SOCKET": "/tmp/default.sock", "HC_SOCKET": "/tmp/x.sock"},
+			flagSession: "default",
+			want:        "t9s",
+		},
+		{
+			name:       "--socket matching HC_TERMINAL_SOCKET overrides HC_SOCKET",
+			env:        map[string]string{"HC_TERMINAL_ID": "t9s", "HC_TERMINAL_SOCKET": "/tmp/default.sock", "HC_SOCKET": "/tmp/x.sock"},
+			flagSocket: "/tmp/default.sock",
+			want:       "t9s",
+		},
+		{
+			name:        "--session default against work.sock strips caller",
+			env:         map[string]string{"HC_TERMINAL_ID": "t9s", "HC_TERMINAL_SOCKET": "/tmp/work.sock"},
+			flagSession: "default",
+			want:        "",
+		},
+		{
+			name:        "--session work against work.sock keeps caller",
+			env:         map[string]string{"HC_TERMINAL_ID": "t9s", "HC_TERMINAL_SOCKET": "/tmp/work.sock"},
+			flagSession: "work",
+			want:        "t9s",
+		},
+		{
+			name: "no term sock ambient default",
+			env:  map[string]string{"HC_TERMINAL_ID": "t9s"},
+			want: "t9s",
+		},
+		{
+			name:        "no term sock explicit default",
+			env:         map[string]string{"HC_TERMINAL_ID": "t9s"},
+			flagSession: "default",
+			want:        "t9s",
+		},
+		{
+			name:        "no term sock --session test strips caller",
+			env:         map[string]string{"HC_TERMINAL_ID": "t9s"},
+			flagSession: "test",
+			want:        "",
+		},
+		{
+			name:       "no term sock --socket strips caller",
+			env:        map[string]string{"HC_TERMINAL_ID": "t9s"},
+			flagSocket: "/tmp/default.sock",
+			want:       "",
+		},
+		{
+			name: "no term sock HC_SESSION=test strips caller",
+			env:  map[string]string{"HC_TERMINAL_ID": "t9s", "HC_SESSION": "test"},
+			want: "",
+		},
+		{
+			name: "no term sock HC_SOCKET set strips caller",
+			env:  map[string]string{"HC_TERMINAL_ID": "t9s", "HC_SOCKET": "/tmp/x.sock"},
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := resolveCaller(tc.flagSession, tc.flagSocket, func(k string) string { return tc.env[k] })
+			if got != tc.want {
+				t.Fatalf("resolveCaller(%q, %q) = %q, want %q", tc.flagSession, tc.flagSocket, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestVerifyCallerAndPrintError(t *testing.T) {
+	core := &stubCallerClient{valid: map[string]bool{"t9s": true}}
+	if got := verifyCaller(context.Background(), core, ""); got != "" {
+		t.Fatalf("empty candidate = %q, want empty", got)
+	}
+	if got := verifyCaller(context.Background(), core, "t9s"); got != "t9s" {
+		t.Fatalf("valid caller = %q, want t9s", got)
+	}
+	if got := verifyCaller(context.Background(), core, "missing"); got != "" {
+		t.Fatalf("missing caller = %q, want empty", got)
+	}
+
+	var buf bytes.Buffer
+	printError(&buf, &ship.Error{Kind: ship.ErrInvalid, Op: "test", Message: "bad", Hint: "fix it"})
+	if !strings.Contains(buf.String(), "hint: fix it") {
+		t.Fatalf("printError missing hint: %q", buf.String())
+	}
+	buf.Reset()
+	printError(&buf, errors.New("plain"))
+	if !strings.Contains(buf.String(), "plain") {
+		t.Fatalf("printError missing plain error: %q", buf.String())
+	}
+}
+
+func TestInvalidFlagsAndConfigReturnExitCode2(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"--no-such-flag"}, &out, &errBuf, func(string) string { return "" }); code != 2 {
+		t.Fatalf("bad flag exit code = %d, want 2", code)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "bad.toml")
+	if err := os.WriteFile(cfgPath, []byte("unknown_option = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	errBuf.Reset()
+	code := run([]string{"--config", cfgPath}, &out, &errBuf, func(string) string { return "" })
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(errBuf.String(), "unknown_option") {
+		t.Fatalf("stderr = %q, want mention of unknown_option", errBuf.String())
+	}
+
+	// Bad theme override also returns exit 2.
+	validPath := filepath.Join(t.TempDir(), "ok.toml")
+	_ = os.WriteFile(validPath, []byte("theme = \"catppuccin\"\n"), 0o600)
+	errBuf.Reset()
+	if code := run([]string{"--config", validPath, "--theme", "invalid_slug"}, &out, &errBuf, func(string) string { return "" }); code != 2 {
+		t.Fatalf("bad theme exit code = %d, want 2", code)
+	}
+
+	// Unreachable explicit socket returns exit 1.
+	badSock := filepath.Join(t.TempDir(), "nonexistent.sock")
+	errBuf.Reset()
+	if code := run([]string{"--config", validPath, "--socket", badSock}, &out, &errBuf, func(string) string { return "" }); code != 1 {
+		t.Fatalf("unreachable socket exit code = %d, want 1", code)
+	}
+}
+
+func TestThemeOverrideAndFlagParsing(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("theme = \"catppuccin\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := parseFlags([]string{"-s", "ship-v2-dev", "-c", cfgPath, "--theme", "dracula", "--doc", "ship-layout"}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if f.session != "ship-v2-dev" || f.config != cfgPath || f.theme != "dracula" || f.doc != "ship-layout" {
+		t.Fatalf("unexpected flags: %+v", f)
+	}
+	_, _, pal, err := loadConfigAndPalette(&f)
+	if err != nil {
+		t.Fatalf("loadConfigAndPalette: %v", err)
+	}
+	if pal.Name != "dracula" {
+		t.Fatalf("palette name = %q, want dracula", pal.Name)
+	}
+}
+
+func TestMainRunVersionAndErrorsCoverage(t *testing.T) {
+	// Confirm tui.Options wiring compiles cleanly via direct constructor call.
+	app, err := tui.New(tui.Options{
+		Client:  &stubCallerClient{valid: map[string]bool{}},
+		Config:  ship.DefaultConfig(),
+		DocName: ship.DocShipLayout,
+	})
+	if err != nil || app == nil {
+		t.Fatalf("tui.New = (%v, %v), want non-nil App", app, err)
+	}
+	// Empty config path with invalid theme.
+	cfgPath := filepath.Join(t.TempDir(), "c.toml")
+	_ = os.WriteFile(cfgPath, []byte("sidebar_width = 24\n"), 0o600)
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"-c", cfgPath, "-v"}, &out, &errBuf, func(string) string { return "" }); code != 0 {
+		t.Fatalf("version exit = %d, want 0", code)
+	}
+	// Empty doc defaults cleanly.
+	f, err := parseFlags([]string{"-c", cfgPath, "--doc", ""}, &errBuf)
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if _, _, _, err := loadConfigAndPalette(&f); err != nil {
+		t.Fatalf("loadConfigAndPalette: %v", err)
+	}
+	f.theme = "dracula"
+	if code := runAppWithWatch(func(context.Context) error { return nil }, app, &f, cfgPath, &errBuf); code != 0 {
+		t.Fatalf("runAppWithWatch ok exit = %d, want 0", code)
+	}
+	if code := runAppWithWatch(func(context.Context) error { return errors.New("boom") }, app, &f, cfgPath, &errBuf); code != 1 {
+		t.Fatalf("runAppWithWatch err exit = %d, want 1", code)
+	}
+}

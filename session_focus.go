@@ -5,6 +5,23 @@ func (s *Session) ActiveCursor() (machine, spaceID, tabID, nodeID string) {
 	return s.activeMachine, s.activeSpaceID, s.activeTabID, s.activeNodeID
 }
 
+// ActiveTerminalAddr returns the qualified terminal address of the currently
+// focused leaf without cloning the layout document.
+func (s *Session) ActiveTerminalAddr() string {
+	if s.activeNodeID == "" {
+		return ""
+	}
+	_, tb := s.activeLocation()
+	if tb == nil || tb.Root == nil {
+		return ""
+	}
+	n := tb.Root.FindByID(s.activeNodeID)
+	if n == nil || n.Content == nil || n.Content.Terminal == "" {
+		return ""
+	}
+	return QualifyAddr(n.Content.Terminal, s.activeMachine)
+}
+
 // IsZoomed reports whether the active tab currently has a zoomed node.
 func (s *Session) IsZoomed() bool {
 	if s.activeTabID == "" {

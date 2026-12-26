@@ -56,6 +56,38 @@ func inspectShmObject(name string) (shmInfo, error) {
 	return out, nil
 }
 
+// readShmObject reads up to maxBytes from a UID-verified /dev/shm regular file.
+func readShmObject(name string, maxBytes int64) ([]byte, error) {
+	if !isValidShmName(name) {
+		return nil, errors.New("invalid shm name")
+	}
+	root, err := os.OpenRoot(linuxShmRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("shm object is not a regular file")
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != os.Getuid() {
+		return nil, errors.New("shm object owned by different uid")
+	}
+	if info.Size() > maxBytes {
+		return nil, errors.New("shm object exceeds max backup size")
+	}
+	return io.ReadAll(io.LimitReader(f, maxBytes))
+}
+
 // CleanupDroppedShm removes a previously validated POSIX shared-memory object
 // owned by the current UID inside /dev/shm.
 func CleanupDroppedShm(name string) error {

@@ -181,9 +181,22 @@ func TestKittyShmValidationAndSecurity(t *testing.T) {
 	if len(sink.snapshot()) == 0 {
 		t.Fatalf("expected transmitted shm batch")
 	}
-	// shm image must NOT be re-emitted on RehydrateHostGraphics.
-	if p.RehydrateHostGraphics() {
-		t.Fatalf("shm image must not be rehydrated")
+	// Under 005 M4, RehydrateHostGraphics re-emits t=s while the shm object
+	// exists, and falls back to t=d from the retained backup after shm_unlink.
+	beforeRehydrate := len(sink.snapshot())
+	if !p.RehydrateHostGraphics() {
+		t.Fatalf("expected shm image to rehydrate while shm object exists")
+	}
+	if got := string(sink.snapshot()[beforeRehydrate].Data); !strings.Contains(got, "t=s") {
+		t.Fatalf("expected t=s rehydration while shm exists, got %q", got)
+	}
+	_ = vt.CleanupDroppedShm(probeName)
+	beforeFallback := len(sink.snapshot())
+	if !p.RehydrateHostGraphics() {
+		t.Fatalf("expected t=d backup rehydration after shm_unlink")
+	}
+	if got := string(sink.snapshot()[beforeFallback].Data); strings.Contains(got, "t=s") {
+		t.Fatalf("expected t=d fallback after shm_unlink, got %q", got)
 	}
 }
 

@@ -95,6 +95,36 @@ func inspectShmObject(name string) (shmInfo, error) {
 	return out, nil
 }
 
+func readShmObject(name string, maxBytes int64) ([]byte, error) {
+	shmPath, err := darwinShmPath(name)
+	if err != nil {
+		return nil, err
+	}
+	fd, err := shmOpen(shmPath, unix.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	var st unix.Stat_t
+	if err = unix.Fstat(fd, &st); err != nil {
+		return nil, err
+	}
+	if int(st.Uid) != os.Getuid() {
+		return nil, errors.New("shm object owned by different uid")
+	}
+	if st.Size <= 0 || st.Size > maxBytes {
+		return nil, errors.New("shm object size out of bounds")
+	}
+	data, merr := unix.Mmap(fd, 0, int(st.Size), unix.PROT_READ, unix.MAP_SHARED)
+	if merr != nil {
+		return nil, merr
+	}
+	defer func() { _ = unix.Munmap(data) }()
+	out := make([]byte, len(data))
+	copy(out, data)
+	return out, nil
+}
+
 // CleanupDroppedShm unlinks a UID-verified POSIX shared-memory object on macOS.
 func CleanupDroppedShm(name string) error {
 	if _, err := inspectShmObject(name); err != nil {

@@ -10,6 +10,10 @@ func inspectShmObject(_ string) (shmInfo, error) {
 	return shmInfo{}, errShmUnsupported
 }
 
+func readShmObject(_ string, _ int64) ([]byte, error) {
+	return nil, errShmUnsupported
+}
+
 // CleanupDroppedShm is a no-op stub returning errShmUnsupported on unsupported platforms.
 func CleanupDroppedShm(_ string) error {
 	return errShmUnsupported

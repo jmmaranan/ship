@@ -102,20 +102,42 @@ func newTabRoot(tabID string, initialLeaf *Node) *Node {
 	return root
 }
 
+// ReserveID allocates a unique ID with prefix against machine's current LayoutDoc.
+func (s *Session) ReserveID(machine, prefix string) string {
+	var doc *LayoutDoc
+	if md, ok := s.docs[machine]; ok {
+		doc = &md.Doc
+	}
+	return s.nextID(prefix, doc)
+}
+
 // CreateSpace appends a new workspace with an initial tab (Root NodeRow with ID == tabID)
 // and optional terminal leaf, focusing it immediately.
 func (s *Session) CreateSpace(machine, name, folder, initialTabName, initialTerminalLocalID string) (spaceID, tabID, nodeID string) {
+	spaceID = s.ReserveID(machine, "sp")
+	tabID = s.ReserveID(machine, "tb")
+	nodeID = s.CreateSpaceWithIDs(machine, spaceID, name, folder, tabID, initialTabName, initialTerminalLocalID)
+	return spaceID, tabID, nodeID
+}
+
+// CreateSpaceWithIDs creates or updates spaceID/tabID with the requested name,
+// folder, and initial tab name. If a concurrent 'created' event pre-adopted
+// initialTerminalLocalID into spaceID/tabID with placeholder names, those names
+// are updated in place and the leaf is focused.
+func (s *Session) CreateSpaceWithIDs(
+	machine, spaceID, name, folder, tabID, initialTabName, initialTerminalLocalID string,
+) (nodeID string) {
 	md := s.ensureDoc(machine)
 	md.Loaded = true
-	if initialTerminalLocalID != "" {
-		delete(s.dismissed, QualifyAddr(initialTerminalLocalID, machine))
-		if sp, tb, existing := md.Doc.FindTerminal(initialTerminalLocalID); existing != nil {
-			s.FocusNode(machine, sp.ID, tb.ID, existing.ID)
-			return sp.ID, tb.ID, existing.ID
-		}
+	if spaceID == "" {
+		spaceID = s.nextID("sp", &md.Doc)
 	}
-	spaceID = s.nextID("sp", &md.Doc)
-	tabID = s.nextID("tb", &md.Doc)
+	if tabID == "" {
+		tabID = s.nextID("tb", &md.Doc)
+	}
+	if existingID, ok := s.focusPreAdoptedSpace(machine, md, spaceID, name, folder, tabID, initialTabName, initialTerminalLocalID); ok {
+		return existingID
+	}
 	var initialLeaf *Node
 	if initialTerminalLocalID != "" {
 		nodeID = s.nextID("nd", &md.Doc)
@@ -125,19 +147,66 @@ func (s *Session) CreateSpace(machine, name, folder, initialTabName, initialTerm
 			Content: &NodeContent{Terminal: initialTerminalLocalID},
 		}
 	}
-	sp := Space{
-		ID:     spaceID,
-		Name:   name,
-		Folder: folder,
-		Tabs:   []Tab{{ID: tabID, Name: initialTabName, Root: newTabRoot(tabID, initialLeaf)}},
-	}
-	md.Doc.Spaces = append(md.Doc.Spaces, sp)
+	s.upsertSpaceTab(md, spaceID, name, folder, tabID, initialTabName, initialLeaf)
 	s.activeMachine = machine
 	s.activeSpaceID = spaceID
 	s.activeTabID = tabID
 	s.activeNodeID = nodeID
 	s.markDirty(md)
-	return spaceID, tabID, nodeID
+	return nodeID
+}
+
+func (s *Session) focusPreAdoptedSpace(
+	machine string,
+	md *MachineDoc,
+	spaceID, name, folder, tabID, initialTabName, localID string,
+) (string, bool) {
+	if localID == "" {
+		return "", false
+	}
+	delete(s.dismissed, QualifyAddr(localID, machine))
+	sp, tb, existing := md.Doc.FindTerminal(localID)
+	if existing == nil {
+		return "", false
+	}
+	if sp.ID == spaceID || findSpaceIndex(&md.Doc, spaceID) < 0 {
+		sp.Name = name
+		sp.Folder = folder
+	}
+	if tb.ID == tabID || findTabIndex(sp, tabID) < 0 {
+		tb.Name = initialTabName
+	}
+	s.FocusNode(machine, sp.ID, tb.ID, existing.ID)
+	s.markDirty(md)
+	return existing.ID, true
+}
+
+func (s *Session) upsertSpaceTab(
+	md *MachineDoc,
+	spaceID, name, folder, tabID, initialTabName string,
+	initialLeaf *Node,
+) {
+	spIdx := findSpaceIndex(&md.Doc, spaceID)
+	if spIdx < 0 {
+		md.Doc.Spaces = append(md.Doc.Spaces, Space{
+			ID:     spaceID,
+			Name:   name,
+			Folder: folder,
+			Tabs:   []Tab{{ID: tabID, Name: initialTabName, Root: newTabRoot(tabID, initialLeaf)}},
+		})
+		return
+	}
+	sp := &md.Doc.Spaces[spIdx]
+	sp.Name = name
+	sp.Folder = folder
+	if tbIdx := findTabIndex(sp, tabID); tbIdx >= 0 {
+		sp.Tabs[tbIdx].Name = initialTabName
+		if initialLeaf != nil {
+			sp.Tabs[tbIdx].Root = newTabRoot(tabID, initialLeaf)
+		}
+		return
+	}
+	sp.Tabs = append(sp.Tabs, Tab{ID: tabID, Name: initialTabName, Root: newTabRoot(tabID, initialLeaf)})
 }
 
 // RenameSpace updates a workspace's name and marks the machine doc dirty.
@@ -185,6 +254,16 @@ func (s *Session) DeleteSpace(machine, spaceID string) (terminalAddrs []string, 
 
 // CreateTab appends a new tab (Root NodeRow with ID == tabID) to spaceID on machine and focuses it.
 func (s *Session) CreateTab(machine, spaceID, name, initialTerminalLocalID string) (tabID, nodeID string, ok bool) {
+	tabID = s.ReserveID(machine, "tb")
+	return s.CreateTabWithID(machine, spaceID, tabID, name, initialTerminalLocalID)
+}
+
+// CreateTabWithID creates or updates tabID inside spaceID with name. If a
+// concurrent 'created' event pre-adopted initialTerminalLocalID into tabID with
+// a placeholder name, that name is updated in place and the leaf is focused.
+func (s *Session) CreateTabWithID(
+	machine, spaceID, tabID, name, initialTerminalLocalID string,
+) (outTabID, nodeID string, ok bool) {
 	md, exists := s.docs[machine]
 	if !exists {
 		return "", "", false
@@ -193,14 +272,20 @@ func (s *Session) CreateTab(machine, spaceID, name, initialTerminalLocalID strin
 	if spIdx < 0 {
 		return "", "", false
 	}
+	if tabID == "" {
+		tabID = s.nextID("tb", &md.Doc)
+	}
 	if initialTerminalLocalID != "" {
 		delete(s.dismissed, QualifyAddr(initialTerminalLocalID, machine))
 		if sp, tb, existing := md.Doc.FindTerminal(initialTerminalLocalID); existing != nil {
+			if tb.ID == tabID || findTabIndex(sp, tabID) < 0 {
+				tb.Name = name
+			}
 			s.FocusNode(machine, sp.ID, tb.ID, existing.ID)
+			s.markDirty(md)
 			return tb.ID, existing.ID, true
 		}
 	}
-	tabID = s.nextID("tb", &md.Doc)
 	var initialLeaf *Node
 	if initialTerminalLocalID != "" {
 		nodeID = s.nextID("nd", &md.Doc)
@@ -210,11 +295,20 @@ func (s *Session) CreateTab(machine, spaceID, name, initialTerminalLocalID strin
 			Content: &NodeContent{Terminal: initialTerminalLocalID},
 		}
 	}
-	md.Doc.Spaces[spIdx].Tabs = append(md.Doc.Spaces[spIdx].Tabs, Tab{
-		ID:   tabID,
-		Name: name,
-		Root: newTabRoot(tabID, initialLeaf),
-	})
+	sp := &md.Doc.Spaces[spIdx]
+	if tbIdx := findTabIndex(sp, tabID); tbIdx >= 0 {
+		tb := &sp.Tabs[tbIdx]
+		tb.Name = name
+		if initialLeaf != nil {
+			tb.Root = newTabRoot(tabID, initialLeaf)
+		}
+	} else {
+		sp.Tabs = append(sp.Tabs, Tab{
+			ID:   tabID,
+			Name: name,
+			Root: newTabRoot(tabID, initialLeaf),
+		})
+	}
 	s.activeMachine = machine
 	s.activeSpaceID = spaceID
 	s.activeTabID = tabID
@@ -388,6 +482,60 @@ func (s *Session) UnstackFocused() bool {
 	}
 	tb.Root = newRoot
 	delete(s.zoomNodeByTab, zoomKey(s.activeMachine, tb.ID))
+	s.markDirty(md)
+	return true
+}
+
+// ReplaceNodeTerminal swaps nodeID's terminal in place to newTerminalLocalID,
+// removing any pre-adopted duplicate mount of newTerminalLocalID, dismissing
+// oldAddr, and marking the machine doc dirty without changing tree topology.
+func (s *Session) ReplaceNodeTerminal(machine, nodeID, newTerminalLocalID string) (oldAddr string, ok bool) {
+	md, exists := s.docs[machine]
+	if !exists || nodeID == "" || newTerminalLocalID == "" {
+		return "", false
+	}
+	delete(s.dismissed, QualifyAddr(newTerminalLocalID, machine))
+	if _, _, existing := md.Doc.FindTerminal(newTerminalLocalID); existing != nil && existing.ID != nodeID {
+		s.removeNodeWithoutDismiss(machine, md, existing.ID)
+	}
+	for i := range md.Doc.Spaces {
+		sp := &md.Doc.Spaces[i]
+		for j := range sp.Tabs {
+			tb := &sp.Tabs[j]
+			target := tb.Root.FindByID(nodeID)
+			if target == nil || target.Type != NodeBlock {
+				continue
+			}
+			oldAddr = s.nodeTerminalAddr(machine, target)
+			if oldAddr != "" && oldAddr != QualifyAddr(newTerminalLocalID, machine) {
+				s.dismissed[oldAddr] = true
+			}
+			target.Content = &NodeContent{Terminal: newTerminalLocalID}
+			s.activeMachine = machine
+			s.activeSpaceID = sp.ID
+			s.activeTabID = tb.ID
+			s.activeNodeID = target.ID
+			s.markDirty(md)
+			return oldAddr, true
+		}
+	}
+	return "", false
+}
+
+// SwapFocused swaps the active leaf with its neighbor in dir inside the real
+// machine LayoutDoc and marks the document dirty.
+func (s *Session) SwapFocused(dir NavDir) bool {
+	md, tb := s.activeLocation()
+	if tb == nil || tb.Root == nil || s.activeNodeID == "" {
+		return false
+	}
+	target := Navigate(tb.Root, s.activeNodeID, dir)
+	if target == "" || target == s.activeNodeID {
+		return false
+	}
+	if !SwapNodes(tb.Root, s.activeNodeID, target) {
+		return false
+	}
 	s.markDirty(md)
 	return true
 }

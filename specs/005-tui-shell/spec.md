@@ -1,0 +1,416 @@
+# 005: TUI Multiplexer Shell, Configuration & Initial Entrypoint (`tui/`, `toml/`, `cmd/ship`)
+
+## Objective
+
+Implement the single-writer **`ultraviolet` (`uv.TerminalScreen`) multiplexer shell (`tui/`)**, the **TOML configuration, built-in palette & live Omarchy theme subpackage (`toml/`)**, and the **initial runnable binary entrypoint (`cmd/ship/main.go` → `bin/ship2`)**, keeping every `.go` file `<= 800` LOC and strictly preserving Ben Johnson's inward dependency DAG.
+
+`005-tui-shell` is the **first interactive runnable milestone** of `ship` v2 (`bin/ship2 --session ship-v2-dev`). It connects the pure i3 layout & reducer domain (`001`–`002`), the framed `herdr-core` wire client (`003-hc-client`), and the `cvt` + `ultraviolet` virtual terminal engine (`004-vt-engine`) into a live, zero-idle-CPU terminal workspace multiplexer with atomic DEC Mode 2026 + Kitty Graphics compositing, immediate-mode `HitMap` mouse routing, `Spaces` & `HERD` triage sidebar, and full optimistic-CAS `LayoutDoc` synchronization.
+
+Polymorphic overlays (`Modal` stack) and live IPC control (`ship.Controller`) are wired and tested here as first-class extension seams so `006-modals-and-board` (Command Palette, Launcher, Rename/Confirm/Machines/Help modals, Copy Mode search/links, Kanban board) and `007-control-and-cli` (`control/` Unix socket + `cli/` subcommands) plug in without modifying the core render or event loop.
+
+This specification builds on **[001-core-domain/spec.md](../001-core-domain/spec.md)**, **[002-i3-layout-tree/spec.md](../002-i3-layout-tree/spec.md)**, **[003-hc-client/spec.md](../003-hc-client/spec.md)**, and **[004-vt-engine/spec.md](../004-vt-engine/spec.md)**, and follows **[project-layout.md](../project-layout.md)**. For the single-writer event loop, atomic frame flush pipeline, and `HitMap` surface topology, see **[diagram.html](./diagram.html)**.
+
+---
+
+## Scope, Dependencies & Files to Create
+
+### Module Dependencies (`go.mod`)
+
+`005-tui-shell` adds two external packages (keeping `charm.land/bubbles/v2` deferred to `006-modals-and-board` where interactive text-input modals are introduced):
+
+- `github.com/BurntSushi/toml v1.6.0` — Used **exclusively** inside `toml/` to decode/encode `~/.config/ship/config.toml` and Omarchy `colors.toml` theme files.
+- `charm.land/lipgloss/v2 v2.1.1` — Used inside `tui/` alongside `github.com/charmbracelet/ultraviolet` (`v0.0.0-20261216112014-4a8c41abade1`) and `github.com/charmbracelet/x/ansi` (`v0.12.1`) for `image/color.Color`-native chrome styling.
+
+### Files to Create / Update
+
+```text
+/home/jmmaranan/workspace/ship/
+├── error.go                    (add ErrRefused ErrorKind = "refused" for self-attach refusal)
+├── go.mod & go.sum             (add github.com/BurntSushi/toml v1.6.0, charm.land/lipgloss/v2 v2.1.1)
+├── taskfile.yaml               (extend layout:check for ./toml, ./tui, and ./cmd/ship on Linux + darwin/arm64)
+├── vt/
+│   ├── freeze.go               (export SyncActive() and ExpireTimers() so sync timeout never breaks collapseHold)
+│   └── kitty_gfx.go            (add HostID/PayloadBytes/DroppedShm to HostGraphicBatch, ImgW/ImgH to DirectPlacement)
+├── toml/
+│   ├── config.go               (DefaultPath, Load, Decode, Encode, atomic 0700/0600 Save, keybind override merge)
+│   ├── keybinds.go             (DefaultKeybinds, NormalizeKeySpec, canonical action registry & chord validation)
+│   ├── themes.go               (BuiltinThemes, ResolvePalette, Rec. 709 contrast helpers, built-in palettes)
+│   ├── omarchy.go              (XDG state/config Omarchy colors.toml loader, semantic + ANSI color0..15 fallback)
+│   ├── watch.go                (zero-dep stat & symlink-generation Watcher for config.toml + live Omarchy reload)
+│   └── toml_test.go            (Load/Save 0600 perms, unknown-key errors, keybind merge/unbind, Omarchy swap, Watcher)
+├── tui/
+│   ├── app.go                  (App, Options, TerminalBackend seam, single-writer Run loop, post queue, panic restore)
+│   ├── sync.go                 (race-free Subscribe+Machines+DocGet bootstrap, CAS DocSet retry, LabelSyncs, orphan mount)
+│   ├── pane_runtime.go         (per-terminal Stream + PaneVT pump, hidden credit drain, kind-6 replies, freeze watchdogs)
+│   ├── graphics.go             (hostGraphics implementing vt.GraphicsSink, Kitty probe, 64 MiB LRU, direct a=p clip/diff)
+│   ├── surface.go              (Surface & Modal interfaces, Modal stack, Toast banner, outer chrome rect solver)
+│   ├── hitmap.go               (HitMap immediate-mode Z-ordered click/wheel/drag router + active drag capture latch)
+│   ├── topbar.go               (1-row TopBar surface: brand, machine state, space/tab pills, [+], Herd badges, mode pill)
+│   ├── sidebar.go              (Spaces tree + Herd priority triage list, dynamic spinner, keyboard & drag-resize support)
+│   ├── panes.go                (SolveActiveTab renderer: NodeStack union tab strips, pane headers, dividers, Blit, exit banner)
+│   ├── input.go                (compiled uv.KeyPressEvent keymap, Kitty/legacy shift parity, prefix/resize/scroll modes, 64-key burst coalescing, mouse selection + OSC 52)
+│   ├── actions.go              (canonical multiplexer actions, Keep/Caller-safe close_pane, herdr.seen auto-ack)
+│   ├── controller.go           (ship.Controller Execute("ping"|"status"|"do") marshaled onto single-writer loop)
+│   ├── app_test.go             (headless TerminalBackend + mock.CoreClient lifecycle, CAS conflict, hidden stream credits)
+│   ├── render_test.go          (uv.TerminalScreen / uv.Buffer tests for TopBar, Sidebar, NodeStack union header, modals)
+│   ├── input_test.go           (prefix chords, Kitty vs legacy shifted keys, resize/scroll modes, HitMap drag, OSC 52 copy)
+│   └── live_hc_test.go         (isolated temp HC_SESSION end-to-end attach, split, input, DocSet, and clean detach test)
+└── cmd/
+    └── ship/
+        ├── main.go             (flags --session/--socket/--config/--theme/--doc/--version, cross-session Caller guard, wiring)
+        └── main_test.go        (flag validation, --version, cross-session Caller stripping, config/theme override tests)
+```
+
+### Package & Complexity Guardrails (`task layout:check`)
+
+1. **`./toml` inward import rule:**
+   - Production and internal test files may import **only** Go stdlib packages, `github.com/jmmaranan/ship`, and `github.com/BurntSushi/toml` (external tests in `package toml_test` may also import `github.com/jmmaranan/ship/toml`).
+   - Zero imports of `tui/`, `vt/`, `hc/`, `ultraviolet`, `lipgloss`, or `fsnotify`.
+2. **`./tui` inward import rule:**
+   - Production and internal test files may import **only** Go stdlib packages, `github.com/jmmaranan/ship`, `github.com/jmmaranan/ship/vt`, `github.com/charmbracelet/ultraviolet` (and `ultraviolet/*`), `github.com/charmbracelet/x/ansi` (and `x/ansi/*`), and `charm.land/lipgloss/v2` (and `lipgloss/v2/*`).
+   - External tests (`package tui_test`) may additionally import `github.com/jmmaranan/ship/tui`, `github.com/jmmaranan/ship/mock`, and `github.com/jmmaranan/ship/hc` (for `live_hc_test.go` against an isolated temp `HC_SESSION`).
+   - Zero imports of `toml/`, `control/`, `cli/`, `cvt`, or `tcell` in `tui/` production code.
+3. **`./cmd/ship` composition root rule:**
+   - Imports Go stdlib, `github.com/jmmaranan/ship`, `github.com/jmmaranan/ship/hc`, `github.com/jmmaranan/ship/toml`, and `github.com/jmmaranan/ship/tui`.
+4. **Cross-platform & LOC ceiling:**
+   - All `layout:check` import assertions run for both the host OS and `GOOS=darwin GOARCH=arm64`.
+   - Every `.go` file stays `<= 800` LOC and satisfies `.golangci.yml` (`gocyclo <= 15`, `gocognit <= 20`, `nestif <= 4`, `funlen`, `gosec`, `bidichk`, `govulncheck`).
+
+---
+
+## 1. Configuration, Themes & Live Omarchy Watcher (`toml/`)
+
+### 1.1 TOML Configuration Schema & Atomic Persistence (`toml/config.go`)
+
+```go
+package toml
+
+import (
+	"context"
+	"time"
+
+	"github.com/jmmaranan/ship"
+)
+
+// DefaultPath returns $XDG_CONFIG_HOME/ship/config.toml (or ~/.config/ship/config.toml).
+func DefaultPath() (string, error)
+
+// Load reads path (returning ship.DefaultConfig() populated with DefaultKeybinds() when
+// path does not exist), validates all fields and keybindings, and wraps any syntax,
+// unknown-key, or validation failure as *ship.Error{Kind: ship.ErrInvalid}.
+func Load(path string) (ship.Config, error)
+
+// Decode parses TOML bytes onto ship.DefaultConfig() + DefaultKeybinds().
+func Decode(data []byte) (ship.Config, error)
+
+// Encode serializes cfg to canonical TOML bytes.
+func Encode(cfg ship.Config) ([]byte, error)
+
+// Save persists cfg atomically to path (creating parent dir with 0700 and writing via
+// os.CreateTemp + Chmod(0600) + Sync + Close + Rename).
+func Save(path string, cfg ship.Config) error
+```
+
+#### TOML Wire Format & Merge Rules
+
+```toml
+prefix_key = "ctrl+b"
+theme = "auto"               # "auto", "default", "omarchy", or built-in theme slug
+sidebar_visible = true
+sidebar_width = 28           # clamped to [18, 60]
+mouse = true
+animate_spinner = true
+dim_inactive_panes = true
+kitty_graphics = true
+scrollback_lines = 10000     # clamped to [100, 100000]
+
+[[keybinds]]
+key = "prefix+v"
+action = "split_right"
+
+[[keybinds]]
+key = "prefix+1"
+action = "select_tab"
+args = { index = "1" }
+```
+
+1. **Missing file vs. malformed file:**
+   - When `Load(path)` encounters `os.ErrNotExist`, it returns `ship.DefaultConfig()` with `Theme: "auto"` (or normalized `"default"`) and `Keybinds: DefaultKeybinds()`, with `err == nil`.
+   - Syntax errors, unknown TOML keys (`len(meta.Undecoded()) > 0`), invalid `prefix_key`, unknown `theme`, or invalid `[[keybinds]]` chords/actions return `*ship.Error{Kind: ship.ErrInvalid, Op: "toml.Decode", Message: ..., Hint: ...}`.
+2. **Ergonomic `[[keybinds]]` override & unbind merge:**
+   - Decoding starts from `DefaultKeybinds()`.
+   - Each user `[[keybinds]]` entry normalizes `Key` via `NormalizeKeySpec`. If a binding with that normalized `Key` already exists, it replaces it in place; otherwise it appends it.
+   - Setting `action = "none"` or `action = ""` removes any default binding for that normalized `Key` so users can unbind individual chords without copying the entire default table.
+
+### 1.2 Keybind Syntax & Canonical Actions (`toml/keybinds.go`)
+
+```go
+func DefaultKeybinds() []ship.Keybind
+func NormalizeKeySpec(spec string) (normalized string, withPrefix bool, err error)
+func ValidateAction(action string) bool
+```
+
+- **Chord normalization (`NormalizeKeySpec`):**
+  - Case-insensitively strips optional leading `prefix+`, sorts modifiers into canonical order `ctrl+alt+shift+super+<key>`, normalizes aliases (`escape` → `esc`, `return` → `enter`, `pageup` → `pgup`, `pagedown` → `pgdn`, `minus` → `-`, `plus` → `+`), and canonicalizes shifted ASCII letters (`"prefix+R"` and `"prefix+shift+r"` both normalize to `"prefix+shift+r"`).
+  - Rejects empty keys, duplicate modifiers, `prefix+` inside `Config.PrefixKey` itself, or unknown key tokens with `*ship.Error{Kind: ship.ErrInvalid}`.
+- **Default Multiplexer Keybindings (`DefaultKeybinds()`):**
+  - **Session & Chrome:** `prefix+q` (`detach`), `prefix+shift+r` (`reload_config`), `prefix+w` (`toggle_sidebar`), `prefix+a` (`focus_sidebar`), `prefix+o` (`jump_attention`).
+  - **Spaces & Tabs:** `prefix+shift+n` (`new_space`), `prefix+(` (`prev_space`), `prefix+)` (`next_space`), `prefix+c` (`new_tab`), `prefix+n` (`next_tab`), `prefix+p` (`prev_tab`), `prefix+1`..`prefix+9` (`select_tab` with `args: {"index": "1".."9"}`), `prefix+shift+x` (`close_tab`).
+  - **Panes & i3 Tree:** `prefix+v` & `prefix+%` (`split_right`), `prefix+-` & `prefix+"` (`split_down`), `prefix+s` (`stack_pane`), `prefix+shift+s` (`unstack_pane`), `prefix+}` & `prefix+]` (`stack_next`), `prefix+{` (`stack_prev`), `prefix+h`/`prefix+left` (`focus_left`), `prefix+j`/`prefix+down` (`focus_down`), `prefix+k`/`prefix+up` (`focus_up`), `prefix+l`/`prefix+right` (`focus_right`), `prefix+shift+h/j/k/l` (`swap_left`/`swap_down`/`swap_up`/`swap_right`), `prefix+z` (`toggle_zoom`), `prefix+=` (`equalize_panes`), `prefix+r` (`resize_mode`), `prefix+x` (`close_pane`), `prefix+[` (`scroll_mode`).
+  - **Triage Labels:** `prefix+*` (`toggle_pin`), `prefix+u` (`mark_seen`).
+  - **Reserved `006-modals-and-board` actions** (validated now so `config.toml` forward-compatibility holds): `prefix+ctrl+p` (`command_palette`), `prefix+t` (`open_launcher`), `prefix+m` (`open_machines`), `prefix+i` (`toggle_board`), `prefix+?` (`open_help`), `prefix+/` (`search_scrollback`), `prefix+shift+w` (`rename_space`), `prefix+shift+t` (`rename_tab`), `prefix+shift+p` (`rename_pane`).
+
+### 1.3 Built-in Palettes, Live Omarchy Resolver & File Watcher (`toml/themes.go`, `toml/omarchy.go`, `toml/watch.go`)
+
+```go
+func BuiltinThemes() []string
+func ResolvePalette(theme string) (ship.Palette, error)
+func LoadOmarchyPalette() (pal ship.Palette, sourceTheme string, ok bool)
+func LoadOmarchyPaletteFrom(colorsPath, themeName string) (ship.Palette, bool)
+func OmarchySignature() string
+
+type WatchOptions struct {
+	ConfigPath string
+	Interval   time.Duration // Defaults to 1500ms when <= 0
+	OnChange   func(cfg ship.Config, pal ship.Palette, err error)
+}
+
+func Watch(ctx context.Context, opts WatchOptions) error
+```
+
+1. **Built-in themes (`themes.go`):**
+   - Normalized slugs (`-` and `_` treated equivalently): `"auto"`, `"default"` (resolves `"auto"` so out-of-the-box `ship.DefaultConfig()` picks up Omarchy when present and `"catppuccin"` otherwise), `"omarchy"`, `"catppuccin"`, `"catppuccin_latte"`, `"tokyo_night"`, `"tokyo_night_day"`, `"dracula"`, `"nord"`, `"gruvbox"`, `"gruvbox_light"`, `"one_dark"`, `"solarized"`.
+   - Every `ship.Palette` field is populated with a non-nil opaque `color.RGBA` (`A: 0xff`), with `AccentFg` computed via Rec. 709 relative luminance (`0.2126*R + 0.7152*G + 0.0722*B >= 130` → dark ink, else light ink).
+   - Unknown theme names return `*ship.Error{Kind: ship.ErrInvalid}`.
+2. **Omarchy desktop integration (`omarchy.go`):**
+   - Probes `$XDG_STATE_HOME/omarchy/current/theme/colors.toml` (default `~/.local/state/omarchy/current/theme/colors.toml`), then `$XDG_CONFIG_HOME/omarchy/current/theme/colors.toml` (default `~/.config/omarchy/current/theme/colors.toml`), reading sibling `theme.name` and `theme.generation` when present.
+   - Supports both modern Omarchy semantic keys (`mode`, `background`, `dark_background`, `lighter_background`, `foreground`, `bright_foreground`, `muted`, `accent`, `selection`, `selection_background`, `orange`, `red`, `yellow`, `green`, `blue`, `magenta`, `cyan`) and legacy `color0`..`color15` keys, selecting a light (`catppuccin_latte`) vs. dark (`catppuccin`) fallback base from `mode == "light"` or background luminance `>= 135`, and choosing a distinct `Focus` color (`orange` → `bright_yellow` → `magenta` → `red`) whenever `focus == accent`.
+   - When `theme == "omarchy"` is explicitly requested on a non-Omarchy machine, `ResolvePalette` falls back cleanly to `"catppuccin"`.
+3. **Symlink-safe live watcher (`watch.go`):**
+   - Polls a lightweight stat signature (`config.toml` path + mtime + size, paired with `OmarchySignature()` combining `colorsPath`, `theme.generation`, `theme.name`, and `colors.toml` mtime + size) on `opts.Interval` (`1500ms` default) until `ctx.Done()`.
+   - Handles atomic symlink swaps (`omarchy theme set`) and atomic temp-file renames (`Save`) identically on Linux and macOS without `fsnotify` descriptor invalidation.
+   - When `Load` or `ResolvePalette` fails after a change (e.g. user saved a syntax error in `config.toml`), `Watch` invokes `OnChange( ship.Config{}, ship.Palette{}, err )` and records the bad file's stat signature so it emits the error once per edit instead of spamming every `1500ms`.
+
+---
+
+## 2. Single-Writer Multiplexer Event Loop & `TerminalBackend` (`tui/app.go`)
+
+```go
+package tui
+
+import (
+	"context"
+
+	uv "github.com/charmbracelet/ultraviolet"
+
+	"github.com/jmmaranan/ship"
+)
+
+// TerminalBackend abstracts the outer host terminal so App runs identically against
+// a real controlling TTY (uv.Terminal) and deterministic headless CI buffers.
+type TerminalBackend interface {
+	Screen() *uv.TerminalScreen
+	Events() <-chan uv.Event
+	GetWinsize() (*uv.Winsize, error)
+	Start() error
+	Stop() error
+}
+
+// Options configures a tui.App instance.
+type Options struct {
+	Client      ship.CoreClient
+	Reconnect   func(ctx context.Context) (ship.CoreClient, error) // Optional; redials herdr-core on EventStream drop
+	Config      ship.Config
+	Palette     ship.Palette
+	DocName     string          // Defaults to ship.DocHerdrApp when empty
+	Caller      string          // Verified same-core host terminal ID ($HC_TERMINAL_ID), or "" across sessions
+	Backend     TerminalBackend // Optional; defaults to uv.ControllingTerminal() / uv.DefaultTerminal()
+	NoAutoSpawn bool            // Suppresses default space/shell bootstrap on an empty session (for unit tests)
+	OnReload    func() (ship.Config, ship.Palette, error)
+}
+
+type App struct { /* single-writer state owned exclusively by Run(ctx) */ }
+
+func New(opts Options) (*App, error)
+func (a *App) Run(ctx context.Context) error
+func (a *App) ReloadConfig(cfg ship.Config, pal ship.Palette)
+func (a *App) PushModal(m Modal)
+func (a *App) PopModal(id string) bool
+func (a *App) ShowToast(msg string, isError bool)
+func (a *App) Execute(ctx context.Context, req ship.ControlRequest) (any, error)
+```
+
+### Single-Writer & Concurrency Invariants
+
+1. **Exclusive state ownership & deadlock-free `post` queue:**
+   - `*ship.Session`, `map[string]*paneRuntime`, the `Modal` stack, `HitMap`, `Config`/`Palette`, and `*uv.TerminalScreen` are read and mutated **exclusively** on the `App.Run(ctx)` goroutine (`outerFocused` starts `true` until a `uv.BlurEvent` arrives).
+   - `ReloadConfig`, `PushModal`, `PopModal`, `ShowToast`, and `Execute` are safe to call from any goroutine (including from inside `App.Run` callbacks): `a.post(func())` uses a mutex-guarded unbounded FIFO slice (`postMu` + `[]func()` + 1-buffered `postWake chan struct{}`) rather than a bounded channel so loop-to-self posts and shutdown drains can never deadlock. `Execute` selects on its reply channel, `ctx.Done()`, and `a.done`.
+2. **4ms Frame Coalescing & Zero-Idle-CPU Timers:**
+   - High-frequency PTY writes (`FrameData`) never flood `a.post`: per-pane stream readers write directly into `pane.VT.Write(data)` (thread-safe under `PaneVT.mu`), grant `stream.SendCredit(uint32(len(data)))`, and trip an `atomic.Bool` dirty flag + 1-buffered `frameWake` channel when the pane is currently visible (or rang BEL).
+   - `App.Run` uses a **leading-edge + trailing-edge `4ms` frame coalescer** (~250 FPS ceiling): forwarded pane keystrokes/mouse perform zero redundant pre-echo `renderFrame()` work on the input path, and the first PTY echo after `>= 4ms` idle renders immediately (`0ms` latency) while bursts coalesce at `4ms`.
+   - **Zero periodic idle timers & non-clobbering freeze watchdogs:**
+     - The `100ms` spinner ticker starts **only** when `cfg.AnimateSpinner` is true and at least one live terminal has `TriageState() == "working"`, and calls `Stop()` immediately when the working count drops to `0`.
+     - `vt/freeze.go` exports `(p *PaneVT) SyncActive() bool` and `(p *PaneVT) ExpireTimers() bool`: `ExpireTimers` closes timed-out Mode 2026 sync (`>= cvt.SyncTimeout`) **without** calling `unfreezeLocked()` on an unexpired `1500ms` post-resize `collapseHold`, and releases `resizeUntil` only once `now.After(resizeUntil)`.
+     - `DocSet` debounce/retry (`50ms` normal; `250ms..5s` backoff on failure), PTY resize debounce (`16ms`), toast expiry (`3s`), attach-hold release (`50ms` quiet / `250ms` cap → `UnfreezeViewport`), Mode 2026 sync watchdog (`1050ms` when `pane.VT.SyncActive()`, calling `ExpireTimers()`), and post-resize collapse-freeze watchdog (`1550ms`, calling `ExpireTimers()`) are all **one-shot timers** armed only while pending.
+3. **Race-Free Mode 2027 Setup & Panic-Safe Outer Terminal Teardown:**
+   - **Preventing `ultraviolet`'s Mode 2027 reader race:** Before `Backend.Start()`, `App.Run` MUST call `scr.SetWidthMethod(ansi.GraphemeWidth)` so `uv.Terminal`'s input-reader goroutine never concurrently mutates/flushes `scr` on a `ModeReportEvent(2027)` while `App.Run` calls `scr.Write`. `App.Run` writes `\x1b[?2027h` (Unicode core mode) and `\x1b[?1004h` (focus reporting) itself on the single-writer loop alongside `scr.EnterAltScreen()`, `scr.SetSynchronizedUpdates(true)`, `scr.EnableBracketedPaste()`, `scr.SetMouseEncoding(uv.MouseEncodingSGR)`, `scr.SetMouseMode(uv.MouseModeDrag)` (when `cfg.Mouse`), and `scr.SetKeyboardEnhancements(&uv.KeyboardEnhancements{DisambiguateEscapeCodes: true, ReportEventTypes: true, ReportAlternateKeys: true})`.
+   - On clean detach/shutdown, `App.Run` waits (up to `500ms`) for any in-flight `DocSet` goroutines to complete and apply `MarkSaved`, performs one final synchronous `DocSet` flush for remaining `DirtyMachines()`, and only **then** cancels `bgCtx()`.
+   - A `defer` guard in `App.Run` catches panics, closes all `paneRuntime` instances (`Stream.Close()`, `PaneVT.Close()`), cleans up any remaining local `/dev/shm` probe or dropped shm segments via `vt.CleanupDroppedShm`, resets `\x1b[?1004l\x1b[?2027l` + deletes host Kitty graphics (`\x1b_Ga=d,d=A,q=2\x1b\\` when outer Kitty graphics were confirmed), calls **`scr.ShowCursor()` before `scr.Reset()`**, calls `scr.Flush()` and `Backend.Stop()`, and re-panics if recovering a panic.
+4. **Dynamic Outer Mouse & Kitty Keyboard Upgrade:**
+   - When the currently focused `PaneVT` enables `?1003h` (`MouseAnyMotionEnabled()`), `App` upgrades the outer `scr` from `uv.MouseModeDrag` to `uv.MouseModeMotion`, and downgrades back to `uv.MouseModeDrag` when focus leaves that pane.
+   - Baseline outer `KeyboardEnhancements` enables `DisambiguateEscapeCodes` and `ReportAlternateKeys` only (keeping `ReportEventTypes` off during normal shell typing so outer terminals do not double every keystroke with key-release escapes); `App` dynamically enables `ReportEventTypes` (`kittyFlags & 0x02 != 0`) and `ReportAllKeysAsEscapeCodes` + `ReportAssociatedText` (`kittyFlags & 0x08 != 0`) to match the currently focused `PaneVT`.
+
+---
+
+## 3. Atomic Outer-TTY Frame & Kitty Graphics Pipeline (`tui/graphics.go`)
+
+1. **Per-pane `GraphicsSink` wrapper & `hostGraphics` (`vt.GraphicsSink` contract):**
+   - `vt.HostGraphicBatch` carries `HostID uint32`, `PayloadBytes int`, and `DroppedShm []string`, and `vt.DirectPlacement` carries `ImgW, ImgH int` (source image pixel dimensions for accurate scaled-image cropping).
+   - Each attached `PaneVT` receives a lightweight per-pane `paneGraphicsSink` wrapper binding `(hostGraphics, paneAddr, *vt.PaneVT)` so `hostGraphics` maps every uploaded `HostID` and byte count to its owning `*vt.PaneVT`.
+   - `AllocHostID() uint32`: lock-free `atomic.Uint32` cycling through `1 .. 0x00FFFFFD` (`0x00FFFFFE` and `0x00FFFFFF` are reserved for the outer-host `t=d` and `t=s` startup capability probes). Safe to invoke while `PaneVT.mu` is held; never calls back into `PaneVT`.
+   - `SendGraphics(batch vt.HostGraphicBatch)`: protected by `hostGraphics.mu` (never acquired while calling into `PaneVT`). Cleans up any `batch.DroppedShm` names via `vt.CleanupDroppedShm`, queues `batch.Data` into `preGfxBytes`, enforces a global **64 MiB** outer-host retained image budget via LRU eviction (collecting evicted `(pane, hostID)` pairs, releasing `hostGraphics.mu`, calling `pane.EvictHostGraphicsID(hostID)`, and queuing `vt.AppendHostDeleteSeq`), and marks the frame dirty.
+2. **Dual Outer-Host Kitty Capability Probes (`t=d` + `t=s`) & Deferred Pane Activation:**
+   - **Keep pane Kitty graphics disabled (`KittyGraphics: false`) until `hostKittyConfirmed` is proven!** That prevents panes from falsely answering `OK` to inner Kitty graphics queries on non-Kitty hosts and prevents unbounded `preGfxBytes` buffering when no `KittyGraphicsEvent` arrives.
+   - When `cfg.KittyGraphics` is true, startup emits two separate probes:
+     1. Direct-payload probe `i=16777214` (`0xFFFFFE`): `\x1b_Gi=16777214,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\`. On `uv.KittyGraphicsEvent` `OK` for `i=16777214`, sets `hostKittyConfirmed = true` and calls `pane.VT.SetGraphicsConfig(true, paneSink)` on all attached panes.
+     2. Separate POSIX `/dev/shm` probe `i=16777215` (`0xFFFFFF`, per `004-vt-engine` spec): creates a tiny 1×1 PNG shm object via `vt.CreateLocalShmProbe(probeName, png1x1)` and emits `\x1b_Gi=16777215,a=q,t=s,f=100;<b64(probeName)>\x1b\\` (scheduling `vt.CleanupDroppedShm(probeName)` after probe reply or `2s` timeout). Only when `uv.KittyGraphicsEvent` replies `OK` for `i=16777215` (`hostShmConfirmed = true`) does `App` enable `pane.VT.SetGraphicsShmEnabled(true)` **strictly on local panes (`machine == ""`)** — never on remote panes (`machine != ""`) and never when running over SSH where `t=d` passes but `t=s` fails!
+3. **Ghost-Free Direct-Placement (`a=p`) Clipping, Resize Reset & Modal/Toast Occlusion:**
+   - **Outer resize reset:** Because `scr.Resize(w, h)` calls `rend.Erase()` (emitting `ESC[2J` on the next `Render()`, which clears all Kitty direct placements on the outer terminal), `hostGraphics` MUST clear `prevPlacements` on every `scr.Resize` so all visible direct placements re-emit cleanly on the resized frame.
+   - For every visible pane blitted in the current frame, `App` reads `pane.VT.DirectPlacementsSnapshot()` and `pane.VT.ScrollOffset()`:
+     - Shifts live-screen `dp.Row` by `+scrollOffset` (on primary screen), uses `dp.ImgW`/`dp.ImgH` (falling back to `Cols*cellPxW`/`Rows*cellPxH` when 0) to proportionally crop `SrcX/SrcY/SrcW/SrcH` and `(Col, Row, Cols, Rows)` against the pane's inner `uv.Rectangle`, and drops any placement completely outside the inner rect or overlapped by any active `Modal` **or visible floating `Toast`** bounds.
+     - Assigns unnamed placements (`dp.PlacementID == 0`) a deterministic synthetic non-zero host `PlacementID` (`0x400000 + slotIndex`) so repeated `a=p` updates replace in place instead of stacking duplicate unnamed Kitty placements.
+     - Compares the frame's active placements map against `prevPlacements`: any `(HostID, EffectivePlacementID)` that vanished appends `vt.AppendHostDirectPlacementDeleteSeq` to `preGfxBytes`, while newly visible or moved placements append `\x1b[<row>;<col>H` + `vt.AppendHostDirectPutSeq` to `postGfxBytes`.
+4. **Single-Write Mode 2026 Flush Order (`uv.TerminalScreen`):**
+   - Draws `TopBar`, `Sidebar` (when visible), `PaneLayer`, `Modal` stack (with dimmed backdrop), and floating `Toast` into `scr` (`*uv.TerminalScreen`), filling background regions with non-zero `uv.Cell`s (`Content: " ", Width: 1`) so `TerminalScreen.Render()` overwrites stale cells cleanly.
+   - Keeps `scr.HideCursor()` set on `TerminalScreen` (bypassing `ultraviolet`'s un-flushed `s.rend.MoveTo` in `TerminalScreen.Flush()`) and emits explicit `DECRC`/`DECSC` (`\x1b8` before `Render()`, `\x1b7` after `Render()`) plus explicit `\x1b[<Y+1>;<X+1>H` (`CUP`) and diffed style/color/`?25h`/`?25l` directly into `scr.Write` after `scr.Render()` and `postGfxBytes` so the outer cursor never lingers on background animated cells (e.g. Claude Code `/snow`).
+   - Executes in exact buffer order:
+     1. `if hostKittyConfirmed && len(preGfxBytes) > 0 { _, _ = scr.Write(preGfxBytes) }`
+     2. `scr.Render()` (writes minimal cell diff into `scr`'s internal buffer)
+     3. `if hostKittyConfirmed && len(postGfxBytes) > 0 { scr.WriteString("\x1b7"); _, _ = scr.Write(postGfxBytes); scr.WriteString("\x1b8") }` (restores `scr.rend.Position()` before `Flush()` applies final cursor positioning!)
+     4. `_ = scr.Flush()` (wraps non-empty buffer in `\x1b[?2026h` ... `\x1b[?2026l` via `SetSynchronizedUpdates(true)` and commits to the TTY in a single `Write`).
+
+---
+
+## 4. `herdr-core` Synchronization, CAS Persistence & Stream Lifecycle (`tui/sync.go`, `tui/pane_runtime.go`)
+
+1. **Race-Free Startup Bootstrap, Late Peer Discovery & Disconnect Recovery (`sync.go`):**
+   - Subscribes via unfiltered `Client.Subscribe(ctx)` first so both terminal and `doc` events buffer from `InitialSeq()`.
+   - Applies `session.ApplyInitial(es.InitialSeq(), es.InitialTerminals())`.
+   - Fetches `Client.ListMachines(ctx)` → `session.ApplyMachines(machines)`.
+   - Tracks `maxSeenDocVersion map[string]uint64` updated by every `DocNotice` emitted from `session.ApplyEvent(&ev)`, **resetting `maxSeenDocVersion[machine] = 0` whenever a peer `Machine.ID` changes or is forgotten** and capping follow-up `DocGet` refetches to `3` per burst so a replaced remote host with a lower doc version never loops infinitely.
+   - Fetches `Client.DocGet(ctx, session.DocName(), machine)` for `""` and every `"connected"` peer machine. When a `DocGet` reply arrives on `a.post`, drains any queued `EventStream` notifications, calls `session.ApplyRemoteDoc(machine, snap)`, and if `snap.Version < maxSeenDocVersion[machine]` (within the 3-retry cap), schedules a follow-up `DocGet`.
+   - **Late-connecting peers:** Because `herdr-core` emits `"created"`/`"doc"` events for newly connected peers without a separate machine event, whenever any incoming `ship.Event` references a non-empty machine (`ev.Machine` or `SplitAddr(ev.Terminal)`) whose `session.Doc(machine).Loaded` is `false`, `App` asynchronously triggers `Client.ListMachines` + `Client.DocGet` for that machine.
+   - **Core disconnect path:** When `EventStream.Done()` closes while `ctx.Err() == nil`, `App` closes active `Stream`s (keeping `PaneVT` scrollback visible). If `opts.Reconnect != nil`, `App` displays a reconnecting toast and retries `opts.Reconnect` with capped exponential backoff (`250ms..2s`), re-running bootstrap and re-attaching live panes on success; if `opts.Reconnect == nil`, `App.Run` restores the outer terminal and returns `EventStream.Err()` cleanly.
+   - **Placement labels on every `RunTerminal`:** Every `Client.RunTerminal` call (initial auto-bootstrap, `split_right`, `split_down`, `stack_pane`, `new_tab`, `new_space`, or respawn) MUST populate `Labels: {herdr.space: spaceID, herdr.tab: tabID, where: where}` at spawn time so a concurrent CAS `ErrConflict` reload adopts the new terminal into its target tab rather than dropping it.
+2. **Optimistic-CAS `DocSet` Backoff & `PendingLabelSyncs`:**
+   - Debounces `session.DirtyMachines()` writes (`50ms` timer) using `session.SnapshotForSave(machine)` → async `Client.DocSet`.
+   - On success: `notice := session.MarkSaved(machine, saveGen, newVer)`, resets backoff to `50ms`, refetches if `notice != nil`, and re-arms save if newer local mutations kept `Dirty == true`.
+   - On `ship.IsErrorKind(err, ship.ErrConflict)` (up to 3 consecutive retries per burst): fetches authoritative `Client.DocGet` and applies `session.ForceApplyRemoteDoc(machine, snap)` (preserving viewer-local `FocusOrder` and re-running orphan adoption), surfacing a toast if conflicts persist beyond 3 retries.
+   - On non-conflict RPC errors: calls `session.AbortSave(machine, saveGen)` (which leaves `Dirty == true` so remote docs remain safely deferred), displays an error toast on the initial failure, and **re-arms the save timer with capped exponential backoff (`250ms` → `500ms` → `1s` → `2s` → `5s`)** until `DocSet` succeeds.
+   - Deduplicates in-flight `session.PendingLabelSyncs()` per terminal address before dispatching async `Client.SetLabels`.
+3. **Stream Attachment, Self-Attach `ErrRefused`, Hidden-Pane Credits & `'size'` Event Sync (`pane_runtime.go`):**
+   - Attaches live, non-lost mounted terminals via `Client.Attach` (`ResizeNotifications: true`, `History: uint32(cfg.ScrollbackLines)`, `Caller: opts.Caller`, `Display: &display`).
+   - **Self-attach `ErrRefused` guard:** Root `error.go` defines `ErrRefused ErrorKind = "refused"`. When `Client.Attach` returns `ship.IsErrorKind(err, ship.ErrRefused)` (e.g. a layout tile points at `opts.Caller`), `App` marks that pane permanently self-refused (no retry loop) and renders a clean placeholder (`"[current ship host terminal — self-attach suppressed]"`).
+   - Wires `pane.VT.DrainReplies` to `stream.SendAutomaticInput` (when `stream.SupportsAutomaticInput()`, else drops without resetting `draft_wait`) and `pane.VT.SetGraphicsReplyHandler` to `stream.SendAutomaticInput` (falling back to `stream.SendInput` only on older cores lacking automatic input).
+   - **Hidden/stacked pane credit rule:** Attached panes on inactive tabs or inactive `NodeStack` slots keep their stream reader goroutine active (`pane.VT.Write(ev.Data)` + `stream.SendCredit(uint32(len(ev.Data)))`) while skipping `Blit`, ensuring `herdr-core` never stalls PTY output or withholds exit `FrameClose` frames.
+   - **Empty-reason `FrameClose` & remote `"removed"` reconciliation:** Refreshes `Client.ListMachines(ctx)` asynchronously whenever a remote terminal emits `"removed"` or an empty-reason `FrameClose` so `Session` only flushes `pendingRemotePrunes` when the host is confirmed `"connected"` with matching `Machine.ID`. Re-attaches automatically (`Resumed: true`) upon `"restarted"` events.
+   - **Authoritative `'size'` event & multi-viewer PTY resize:** Because `herdr-core` (`0.1.23`) lets the last-active viewer set PTY size and broadcasts changes via `Event{Type: "size", Terminal: addr, Data: {cols, rows}}` rather than `FrameResize`, whenever a `"size"` event (or `FrameResize`) reports `(cols, rows)` differing from `pane.VT.Size()`, `App` resizes **only** the local emulator (`pane.VT.FreezeForResize()` + `pane.VT.ResizeWithFreeze(int(cols), int(rows))`, **never** echoing `stream.Resize` back on an incoming size event, which would feedback-loop with in-flight resizes). Conversely, when `outerFocused == true` and the user resizes/splits/zooms or actively types into `ship`, `App` claims the tile's inner dimensions via `FreezeForPendingResize(innerCols, innerRows)` + `stream.Resize(uint16(innerCols), uint16(innerRows))` + `ResizeWithFreeze(innerCols, innerRows)`.
+
+---
+
+## 5. Composable Surfaces, `HitMap`, Input Modes & `ship.Controller` (`tui/surface.go` .. `tui/controller.go`)
+
+### 5.1 `Surface`, `Modal` & `HitMap` Contracts (`tui/surface.go`, `tui/hitmap.go`)
+
+```go
+type Surface interface {
+	Draw(scr uv.Screen, area uv.Rectangle, hits *HitMap) *uv.Cursor
+}
+
+type Modal interface {
+	Surface
+	ID() string
+	HandleKey(ev uv.KeyPressEvent) (handled, closeModal bool)
+	HandlePaste(ev uv.PasteEvent) bool
+}
+```
+
+- **`HitMap`:** Cleared before every frame's `Draw` pass. Surfaces register `OnClick`, `OnWheel`, `OnDrag` (`OnMove`/`OnEnd` latched across the pointer drag lifetime), and `OnPaneBody`. Hit lookup walks registered regions in **reverse registration order** (topmost Z first); pushing a `Modal` registers a full-screen backdrop hit region before calling `modal.Draw`, automatically isolating underlying surfaces from stray clicks/scrolls.
+
+### 5.2 Chrome Surfaces (`tui/topbar.go`, `tui/sidebar.go`, `tui/panes.go`)
+
+1. **`TopBar` (1 row at `Y = 0`):**
+   - Left: `ship` badge, active machine pill (`local` or `<machine>` + state dot), active `Space` name, numbered `Tab` pills (`1:<name>`..`N:<name>`, `[Z]` badge when zoomed, `[+]` new-tab button).
+   - Right: global `HERD` attention counters (`!N` blocked/error in `Palette.Red`, `⠋N` working in `Palette.Blue`, `●N` unseen done in `Palette.Green`) and active mode pill (`PREFIX`, `RESIZE`, `SCROLL +N`, or `SIDEBAR`).
+2. **`Sidebar` (`W = cfg.SidebarWidth` at `X = 0`, `Y = 1..H-1` when `cfg.SidebarVisible` and outer `Width >= cfg.SidebarWidth + 20`):**
+   - 1-cell draggable right border (`HitMap.OnDrag`) resizing `SidebarWidth` within `[18, 60]`.
+   - Top section (`SPACES`): machines (`local` first, then sorted `session.Machines()`) and their `Spaces` (tab count + attention dot; click selects space, `[+]` creates a space).
+   - **Bottom section (`HERD`):** live/lost terminals (plus mounted finished panes awaiting dismissal; unmounted `"finished"` shells are omitted) sorted deterministically by triage priority: pinned boost within attention tier, `blocked`/`error` → `unseen done` → `working` (Braille spinner when `AnimateSpinner`) → `lost` → `idle` → `finished`. Clicking or pressing `Enter` on an entry focuses its mounted pane (or mounts an unmounted live terminal into a new tab on its machine) and advances `herdr.seen`.
+3. **`PaneLayer` (`SolveActiveTab` over remaining viewport) & Shell Exit Lifecycle:**
+   - Draws 1-cell `SplitDivider`s (`│` / `─` with clean box-drawing intersections, highlighted with `Palette.Focus` along the active tile's border) and wires each divider to `HitMap.OnDrag` → `session.ResizeDivider`.
+   - Honors `SolveRects`'s nested-stack contract: groups tiles sharing a non-empty `StackNodeID`, renders the clickable `NodeStack` tab strip (`StackMembers`, highlighting `ActiveID`) across row `unionRect.Y` of their bounding union rectangle, and insets top-row tiles by 1 row.
+   - Renders a 1-row tile header (when `H >= 2` and not already covered by a 1-pane stack tab strip, or showing title/cwd/status pill) and blits `PaneVT.Blit` into the inner `uv.Rectangle` with `DimInactive: cfg.DimInactivePanes && !isFocused`.
+   - When a mounted non-`Keep` terminal finishes via clean exit (`exit 0`), interactive login shell exit (`exit`/`Ctrl+D`, where arguments after `argv[0]` are only `-l`/`-i`/`-il`/`-li`/`--login`), or external kill/signal/close, `App` auto-closes its mounted pane (calling `RemoveTerminal` only for mounted interactive shells so unmounted background `hc` jobs and `Rm: false` layout persistence across daemon restarts remain intact), deletes any `Space` whose last tab closed, and exits `ship` cleanly when the very last `Space` closes.
+   - Non-shell commands exiting non-zero (or `Keep == true` terminals) stay mounted and overlay a non-destructive 1-row recovery banner at the bottom of `IsLost()` or `"finished"` panes (`Enter`: respawn shell in place; `x`: close pane) without obscuring scrollback.
+
+### 5.3 Keyboard Modes, Kitty/Legacy Parity, Mouse Selection & `close_pane` Rules (`tui/input.go`, `tui/actions.go`)
+
+1. **Kitty vs. Legacy Shifted Key Parity:**
+   - Keymap matching normalizes `uv.KeyPressEvent` across both Kitty keyboard protocol (`Code: 'r', Mod: ModShift, ShiftedCode: 'R'`) and legacy xterm input (`Code: 'R', Text: "R", Mod: 0`, or shifted punctuation `?`, `{`, `}`, `"`, `%`, `*`) so `prefix+shift+r`, `prefix+?`, `prefix+{`, and `prefix+}` match identically in every terminal.
+2. **Input Dispatch & 64-Key Burst Coalescing:**
+   - Priority order: topmost `Modal` → armed `prefix+` chord (`prefix+<prefix>` sends literal prefix key; `Esc` cancels) → sticky `ResizeMode` (`h/j/k/l`/arrows resize `±2` cells, `Shift+` `±6` cells, `=` equalizes, `Esc`/`Enter`/`q` exits) → `ScrollMode` (`j/k`/arrows/`u`/`d`/`PgUp`/`PgDn`/`g`/`G`, `q`/`Esc` snaps to bottom and exits) → `SidebarFocus` (`j/k`/arrows, `Tab` section toggle, `Enter` select, `*` pin, `u` mark seen, `Esc` exit) → direct global keybinds → active `PaneVT`.
+   - Consecutive pane keystrokes queued in `Backend.Events()` coalesce (up to 64 events / 4 KiB) into a single `Stream.SendInput` call; typing into a scrolled-up primary-screen pane snaps `ScrollToBottom()` first.
+   - Focusing a terminal or sending human input to it checks `term.ShouldAdvanceSeen(term.Turn)` and asynchronously updates `LabelSeen` via `Client.SetLabels`.
+3. **Mouse Forwarding vs. Scrollback & OSC 52 Copy:**
+   - Inside a pane's inner viewport, left-click focuses the pane. When `!Shift` and `pane.VT.MouseTrackingEnabled()` (or wheel under alt-screen `?1007h`), forwards `pane.VT.EncodeMouse(ev, col, row)` via `Stream.SendInput`.
+   - Otherwise, wheel scrolls `pane.VT.ScrollBy(±3)`, and left-drag selects text (`WordBoundsAt` on double-click, `LineBoundsAt` on triple-click), copying non-empty `ExtractSelection` text to the outer terminal clipboard via OSC 52 (`\x1b]52;c;<base64>\x07`) on release.
+4. **Safe `close_pane` / `close_tab` / `delete_space` Terminal Disposition:**
+   - Unmounts target node(s) from `Session` (recording `dismissed` and dirtying `LayoutDoc`) and closes attached `paneRuntime` streams.
+   - For each closed terminal `addr`:
+     - If `addr == opts.Caller` (our own host terminal in the same session!) or `term.Keep == true`: **never kills** the process — clears placement labels (`herdr.space: ""`, `herdr.tab: ""`, `where: ""`) via `Client.SetLabels` so the terminal stays alive in `HERD`.
+     - Otherwise (`Keep == false` and `addr != opts.Caller`): calls `Client.KillTerminal` (if `IsLive() && !IsLost()`) followed by `Client.RemoveTerminal`.
+
+### 5.4 Live `ship.Controller` Contract (`tui/controller.go`)
+
+`App.Execute(ctx, req)` marshals `ship.ControlRequest` onto the single-writer event loop and returns:
+- `Op == "ping"`: `map[string]any{"ok": true}`
+- `Op == "status"`: deterministic `StatusSnapshot` struct (`ActiveMachine`, `ActiveSpaceID`, `ActiveTabID`, `ActiveNodeID`, `ActiveTerminal`, `Zoomed`, `SidebarVisible`, `Theme`, `SpaceCount`, `TerminalCount`)
+- `Op == "do"`: executes `req.Action` with `req.Args` through the same action dispatcher used by keybindings (`split_right`, `split_down`, `stack_pane`, `unstack_pane`, `new_tab`, `close_tab`, `select_tab`, `new_space`, `select_space`, `focus_left/down/up/right`, `focus_terminal`, `toggle_zoom`, `equalize_panes`, `toggle_sidebar`, `close_pane`, `reload_config`, `toast`, `detach`), returning `*ship.Error{Kind: ship.ErrInvalid}` on unknown ops/actions.
+
+---
+
+## 6. Initial Binary Entrypoint (`cmd/ship/main.go` → `bin/ship2`)
+
+```text
+bin/ship2 [--session <name>] [--socket <path>] [--config <path>] [--theme <name>] [--doc <name>] [--version]
+```
+
+1. **Flags & Environment Isolation:**
+   - `--session` / `-s`: target `HC_SESSION` passed to `hc.ConnectOptions.Session` (e.g. `bin/ship2 --session ship-v2-dev`).
+   - `--socket`: explicit Unix socket path passed to `hc.ConnectOptions.Socket`.
+   - `--config` / `-c`: config file path (defaults to `toml.DefaultPath()`).
+   - `--theme`: runtime theme override passed to `toml.ResolvePalette`.
+   - `--doc`: layout document key (`herdr-app` default, or `ship-layout`).
+   - `--version` / `-v`: prints `ship <version>` (`v2.0.0-dev` default, overridable via `-ldflags "-X main.version=..."`) and exits `0`.
+2. **Verified Cross-Session `Caller` Guard (`resolveCaller`):**
+   - Matching `herdr-core`'s own `client.rs` (`terminal_id()`), `resolveCaller` compares the target core socket (from `--socket`, `--session`, `$HC_SOCKET`, `$HC_SESSION`, or ambient default) against `$HC_TERMINAL_SOCKET`, retaining `$HC_TERMINAL_ID` **only** when the target socket resolves to `$HC_TERMINAL_SOCKET` (and `GetTerminal` confirms ownership), and stripping `Caller` to `""` whenever `--session`, `HC_SESSION`, `--socket`, or `HC_SOCKET` redirects `ship` to another daemon.
+3. **Startup, Reconnect Wiring & Live Config Watch:**
+   - Loads `toml.Load` (on `ErrInvalid` at startup, prints a formatted error + hint to `stderr` and exits `2`), resolves `toml.ResolvePalette`, dials `hc.Connect` with a `10s` handshake timeout, passes a `Reconnect` closure calling `hc.Connect` into `tui.Options`, launches `toml.Watch` in a background goroutine wired to `app.ReloadConfig` / `app.ShowToast`, and runs `app.Run(sigCtx)`.
+
+---
+
+## 7. Verification Criteria
+
+1. **`toml/` Unit Suite (`toml/toml_test.go`):**
+   - Missing `config.toml` default fallback; round-trip `Save` (`0700` dir, `0600` file) + `Load`; unknown TOML key & invalid chord `*ship.Error{Kind: ship.ErrInvalid}`; partial `[[keybinds]]` override & `action = "none"` unbind; all built-in palettes non-nil RGB + contrast `AccentFg`; `LoadOmarchyPaletteFrom` (modern semantic + legacy `color0`..`color15` + light/dark auto-detection + distinct `Focus`); and `Watch` live reload across atomic symlink swaps and invalid-edit error recovery without goroutine leaks.
+2. **`tui/` Headless Deterministic Suites (`app_test.go`, `render_test.go`, `input_test.go`):**
+   - `HeadlessBackend` (`*uv.TerminalScreen` over capture buffer) + `mock.CoreClient`:
+     - Race-free bootstrap when `EventStream` emits a newer `"doc"` version while initial `DocGet` is in flight; first-run empty-session space/shell bootstrap; `ErrConflict` CAS `DocSet` reload-retry via `ForceApplyRemoteDoc`; and `PendingLabelSyncs` deduplication.
+     - Hidden-tab and inactive-`NodeStack` attached panes continue draining `FrameData` and sending `SendCredit` while off-screen.
+     - Mode 2026 atomic frame output verification: unconfirmed outer host suppresses `\x1b_G` APCs; `uv.KittyGraphicsEvent` confirms host support, rehydrates retained images, enables `/dev/shm` `t=s` only on local (`machine == ""`) panes, assigns non-zero synthetic `p=` IDs to unnamed direct `a=p` placements, clips/suppresses direct placements under modals, and wraps `\x1b7` + `postGfxBytes` + `\x1b8` cleanly inside `\x1b[?2026h ... \x1b[?2026l`.
+     - `PaneVT` post-resize collapse freeze stays intact across `> 100ms` (not broken prematurely before `1500ms`) and releases cleanly on dense redraw or after the `1550ms` one-shot watchdog; zero-idle-CPU spinner ticker stops when working count hits `0`.
+     - `NodeStack` containing a split `NodeRow` subtree renders a single union stack tab strip across `unionRect.Y`; `HitMap` routes tab clicks, sidebar clicks, split-divider drags, scrollback wheel, double/triple-click selection + OSC 52 copy, Kitty vs. legacy shifted prefix chords (`prefix+shift+r`, `prefix+?`, `prefix+{`), and `close_pane` `Keep`/`Caller` safety (`Caller` and `Keep == true` terminals are never killed).
+     - `App.Execute` (`ping`, `status`, `do`) exercises `ship.Controller` concurrently under `-race`.
+3. **Isolated Live `herdr-core` End-to-End Test (`tui/live_hc_test.go`) & `cmd/ship` Tests (`cmd/ship/main_test.go`):**
+   - Spins up a dedicated temporary `HC_SESSION` (`ship-v2-tui-test-<pid>` with isolated temp `XDG_STATE_HOME`/`XDG_RUNTIME_DIR` and `HC_SOCKET=""`, leaving the user's `default` session untouched), boots `tui.App` with a real `hc.Client`, verifies initial shell spawn + PTY output blitting into `TerminalScreen`, splits a second pane via `Execute("do", "split_right")`, sends keystrokes, verifies persisted `herdr-app` `LayoutDoc` via `DocGet`, detaches cleanly, and stops only the temporary test daemon.
+   - `mise exec -- task build` produces `bin/ship2` and `mise exec -- task check` passes with `0` issues across Linux and `darwin/arm64`.

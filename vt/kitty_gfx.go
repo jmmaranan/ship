@@ -24,8 +24,11 @@ const (
 // HostGraphicBatch holds pre-formatted outer-host Kitty graphics APC sequences
 // emitted by a PaneVT during Write, Resize, or Close.
 type HostGraphicBatch struct {
-	Data   []byte
-	Delete bool
+	HostID       uint32
+	PayloadBytes int
+	Data         []byte
+	Delete       bool
+	DroppedShm   []string
 }
 
 // GraphicsSink receives virtualized outer-host Kitty graphics batches and
@@ -54,6 +57,8 @@ type DirectPlacement struct {
 	SrcY        int
 	SrcW        int
 	SrcH        int
+	ImgW        int
+	ImgH        int
 	Z           int
 }
 
@@ -162,6 +167,15 @@ func (g *kittyGraphics) drainPending() (batches []HostGraphicBatch, replies [][]
 		batches = g.pendingBatches
 		g.pendingBatches = nil
 	}
+	if len(g.droppedShm) > 0 {
+		dropped := g.droppedShm
+		g.droppedShm = nil
+		if len(batches) > 0 {
+			batches[len(batches)-1].DroppedShm = append(batches[len(batches)-1].DroppedShm, dropped...)
+		} else {
+			batches = []HostGraphicBatch{{Delete: true, DroppedShm: dropped}}
+		}
+	}
 	if len(g.pendingReplies) > 0 {
 		replies = g.pendingReplies
 		g.pendingReplies = nil
@@ -191,16 +205,30 @@ func (g *kittyGraphics) allocHostID() uint32 {
 }
 
 func (g *kittyGraphics) queueBatch(data []byte, isDelete bool) {
+	g.queueBatchMeta(0, 0, data, isDelete)
+}
+
+func (g *kittyGraphics) queueBatchMeta(hostID uint32, payloadBytes int, data []byte, isDelete bool) {
 	if len(data) == 0 {
 		return
 	}
-	g.pendingBatches = append(g.pendingBatches, HostGraphicBatch{Data: data, Delete: isDelete})
+	g.pendingBatches = append(g.pendingBatches, HostGraphicBatch{
+		HostID:       hostID,
+		PayloadBytes: payloadBytes,
+		Data:         data,
+		Delete:       isDelete,
+	})
 }
 
 func (g *kittyGraphics) releaseAll() []HostGraphicBatch {
 	if len(g.images) == 0 {
 		g.direct = nil
 		g.upload = kittyUploadState{}
+		if len(g.droppedShm) > 0 {
+			dropped := g.droppedShm
+			g.droppedShm = nil
+			return []HostGraphicBatch{{Delete: true, DroppedShm: dropped}}
+		}
 		return nil
 	}
 	var buf []byte
@@ -210,6 +238,8 @@ func (g *kittyGraphics) releaseAll() []HostGraphicBatch {
 			g.droppedShm = append(g.droppedShm, img.shmName)
 		}
 	}
+	dropped := g.droppedShm
+	g.droppedShm = nil
 	clear(g.images)
 	clear(g.hostToPane)
 	clear(g.numberToPane)
@@ -218,7 +248,7 @@ func (g *kittyGraphics) releaseAll() []HostGraphicBatch {
 	g.direct = nil
 	g.retainedBytes = 0
 	g.upload = kittyUploadState{}
-	return []HostGraphicBatch{{Data: buf, Delete: true}}
+	return []HostGraphicBatch{{Data: buf, Delete: true, DroppedShm: dropped}}
 }
 
 func (g *kittyGraphics) evictHostID(hostID uint32) bool {
@@ -258,20 +288,20 @@ func (g *kittyGraphics) removeImage(paneID uint32) {
 
 func (g *kittyGraphics) dropDirectForImage(paneID, placementID uint32) {
 	kept := g.direct[:0]
-	for _, dp := range g.direct {
-		if dp.ImageID == paneID && (placementID == 0 || dp.PlacementID == placementID) {
+	for i := range g.direct {
+		if g.direct[i].ImageID == paneID && (placementID == 0 || g.direct[i].PlacementID == placementID) {
 			continue
 		}
-		kept = append(kept, dp)
+		kept = append(kept, g.direct[i])
 	}
 	g.direct = kept
 }
 
 func (g *kittyGraphics) clearDirectOnScreen(screen int) {
 	kept := g.direct[:0]
-	for _, dp := range g.direct {
-		if dp.Screen != screen {
-			kept = append(kept, dp)
+	for i := range g.direct {
+		if g.direct[i].Screen != screen {
+			kept = append(kept, g.direct[i])
 		}
 	}
 	g.direct = kept
@@ -477,8 +507,10 @@ func (p *PaneVT) DirectPlacementsSnapshot() []DirectPlacement {
 	return slices.Clone(src)
 }
 
-// RehydrateHostGraphics re-emits retained non-shm host image uploads (preserving
-// virtual placeholder cols/rows/placementID metadata).
+// RehydrateHostGraphics re-emits retained host image uploads (preserving
+// virtual placeholder cols/rows/placementID metadata). For shm-backed images,
+// it re-emits t=s if the shm object still exists, or falls back to t=d from
+// the retained base64 backup if the host terminal already shm_unlinked it.
 func (p *PaneVT) RehydrateHostGraphics() bool {
 	p.mu.Lock()
 	if !p.gfx.enabled || p.gfx.sink == nil || len(p.gfx.images) == 0 {
@@ -487,11 +519,23 @@ func (p *PaneVT) RehydrateHostGraphics() bool {
 	}
 	var batches []HostGraphicBatch
 	for _, img := range p.gfx.images {
+		src := img
 		if img.isShm {
-			continue
+			if _, err := inspectShmObject(img.shmName); err != nil {
+				if len(img.payload) == 0 {
+					continue
+				}
+				cp := *img
+				cp.isShm = false
+				src = &cp
+			}
 		}
-		seq := buildHostTransmitSeq(img, img.hasVirtual, img.virtCols, img.virtRows, img.virtPlaceID)
-		batches = append(batches, HostGraphicBatch{Data: seq})
+		seq := buildHostTransmitSeq(src, src.hasVirtual, src.virtCols, src.virtRows, src.virtPlaceID)
+		batches = append(batches, HostGraphicBatch{
+			HostID:       src.hostID,
+			PayloadBytes: len(src.payload),
+			Data:         seq,
+		})
 	}
 	sink := p.gfx.sink
 	p.mu.Unlock()

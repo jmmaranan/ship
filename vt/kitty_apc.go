@@ -255,10 +255,10 @@ func (g *kittyGraphics) handleTransmit(kp *kittyParams, payload []byte, emu *cvt
 		cols, rows = g.resolvePlacementCells(kp, img, g.cellPxW(), g.cellPxH())
 	}
 	seq := buildHostTransmitSeq(img, isVirt, cols, rows, kp.placement)
-	g.queueBatch(seq, false)
+	g.queueBatchMeta(img.hostID, len(img.payload), seq, false)
 	if kp.action == 'T' && !kp.virtual {
 		img.directActive = true
-		g.recordDirectPlacement(kp, img.hostID, paneID, cols, rows, emu)
+		g.recordDirectPlacement(kp, img, cols, rows, emu)
 		if !kp.doNotMoveCursor {
 			g.queueCursorAdvance(cols, rows)
 		}
@@ -309,12 +309,19 @@ func (g *kittyGraphics) populateShmPayload(img *retainedImage, payload []byte) s
 	if info.IsPNG && img.width == 0 {
 		img.width, img.height = info.Width, info.Height
 	}
+	// Keep a base64 backup when within budget so LRU tracks real byte cost and
+	// RehydrateHostGraphics can fall back to t=d if the host already shm_unlinked.
+	if info.Size > 0 && info.Size <= maxKittyChunkBytes {
+		if raw, rErr := readShmObject(info.Name, maxKittyChunkBytes); rErr == nil && len(raw) > 0 {
+			img.payload = []byte(base64.StdEncoding.EncodeToString(raw))
+		}
+	}
 	return ""
 }
 
 func (g *kittyGraphics) storeRetainedImage(img *retainedImage) {
 	if old, exists := g.images[img.paneID]; exists {
-		g.queueBatch(AppendHostDeleteSeq(nil, old.hostID), true)
+		g.queueBatchMeta(old.hostID, 0, AppendHostDeleteSeq(nil, old.hostID), true)
 		g.removeImage(img.paneID)
 	}
 	for len(g.images) >= maxRetainedImages || g.retainedBytes+len(img.payload) > maxRetainedBytes {
@@ -329,7 +336,7 @@ func (g *kittyGraphics) storeRetainedImage(img *retainedImage) {
 		if oldest == nil {
 			break
 		}
-		g.queueBatch(AppendHostDeleteSeq(nil, oldest.hostID), true)
+		g.queueBatchMeta(oldest.hostID, 0, AppendHostDeleteSeq(nil, oldest.hostID), true)
 		g.removeImage(oldestID)
 	}
 	g.nextSeq++
@@ -378,19 +385,18 @@ func (g *kittyGraphics) handlePut(kp *kittyParams, emu *cvt.Emulator) {
 		return
 	}
 	img.directActive = true
-	dp := g.recordDirectPlacement(kp, img.hostID, paneID, cols, rows, emu)
-	g.queueBatch(AppendHostDirectPutSeq(nil, &dp), false)
+	g.recordDirectPlacement(kp, img, cols, rows, emu)
 	if !kp.doNotMoveCursor {
 		g.queueCursorAdvance(cols, rows)
 	}
 	g.sendReply(kp, "OK")
 }
 
-func (g *kittyGraphics) recordDirectPlacement(kp *kittyParams, hostID, paneID uint32, cols, rows int, emu *cvt.Emulator) DirectPlacement {
+func (g *kittyGraphics) recordDirectPlacement(kp *kittyParams, img *retainedImage, cols, rows int, emu *cvt.Emulator) {
 	pos := emu.CursorPosition()
 	dp := DirectPlacement{
-		HostID:      hostID,
-		ImageID:     paneID,
+		HostID:      img.hostID,
+		ImageID:     img.paneID,
 		PlacementID: kp.placement,
 		Screen:      activeScreenIdx(emu),
 		Col:         pos.X,
@@ -403,13 +409,15 @@ func (g *kittyGraphics) recordDirectPlacement(kp *kittyParams, hostID, paneID ui
 		SrcY:        kp.srcY,
 		SrcW:        kp.srcW,
 		SrcH:        kp.srcH,
+		ImgW:        img.width,
+		ImgH:        img.height,
 		Z:           kp.z,
 	}
 	if kp.placement != 0 {
 		for i := range g.direct {
-			if g.direct[i].ImageID == paneID && g.direct[i].PlacementID == kp.placement && g.direct[i].Screen == dp.Screen {
+			if g.direct[i].ImageID == img.paneID && g.direct[i].PlacementID == kp.placement && g.direct[i].Screen == dp.Screen {
 				g.direct[i] = dp
-				return dp
+				return
 			}
 		}
 	}
@@ -417,7 +425,6 @@ func (g *kittyGraphics) recordDirectPlacement(kp *kittyParams, hostID, paneID ui
 		g.direct = g.direct[1:]
 	}
 	g.direct = append(g.direct, dp)
-	return dp
 }
 
 func (g *kittyGraphics) handleDelete(kp *kittyParams, emu *cvt.Emulator) {
@@ -477,15 +484,16 @@ func (g *kittyGraphics) handlePositionalOrZDelete(kp *kittyParams, emu *cvt.Emul
 	uppercase := kp.deleteKey >= 'A' && kp.deleteKey <= 'Z'
 	var removed []DirectPlacement
 	kept := g.direct[:0]
-	for _, dp := range g.direct {
-		if dp.Screen == scr && matchDeleteSelector(kp, &dp, pos.X, pos.Y) {
-			removed = append(removed, dp)
+	for i := range g.direct {
+		if g.direct[i].Screen == scr && matchDeleteSelector(kp, &g.direct[i], pos.X, pos.Y) {
+			removed = append(removed, g.direct[i])
 			continue
 		}
-		kept = append(kept, dp)
+		kept = append(kept, g.direct[i])
 	}
 	g.direct = kept
-	for _, dp := range removed {
+	for i := range removed {
+		dp := &removed[i]
 		g.queueBatch(AppendHostDirectPlacementDeleteSeq(nil, dp.HostID, dp.PlacementID), true)
 		if !uppercase {
 			continue
@@ -512,8 +520,8 @@ func matchDeleteSelector(kp *kittyParams, dp *DirectPlacement, curX, curY int) b
 }
 
 func (g *kittyGraphics) hasDirectForImage(paneID uint32) bool {
-	for _, dp := range g.direct {
-		if dp.ImageID == paneID {
+	for i := range g.direct {
+		if g.direct[i].ImageID == paneID {
 			return true
 		}
 	}

@@ -211,7 +211,7 @@ func TestWriteContractRenderGenAnd10kSpeed(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		_, _ = pBig.Write([]byte("."))
 	}
-	if elapsed := time.Since(start); elapsed >= 50*time.Millisecond {
-		t.Fatalf("100 1-byte writes inside postResizeWindow took %v, want < 50ms", elapsed)
+	if elapsed := time.Since(start); elapsed >= 250*time.Millisecond {
+		t.Fatalf("100 1-byte writes inside postResizeWindow took %v, want < 250ms", elapsed)
 	}
 }

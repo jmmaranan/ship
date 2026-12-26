@@ -101,6 +101,39 @@ func (p *PaneVT) IsCollapseHolding() bool {
 	return p.freeze.collapseHold
 }
 
+// SyncActive reports whether a DEC Mode 2026 synchronized update is currently open.
+func (p *PaneVT) SyncActive() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.isSyncActiveLocked()
+}
+
+// ExpireTimers closes timed-out DEC Mode 2026 sync state (>= cvt.SyncTimeout)
+// and advances post-resize freeze evaluation without prematurely breaking an
+// active 1500ms collapse hold. Returns true if visible state changed.
+func (p *PaneVT) ExpireTimers() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	changed := false
+	now := p.nowTime()
+	if !p.freeze.syncOpenedAt.IsZero() && now.Sub(p.freeze.syncOpenedAt) >= cvt.SyncTimeout {
+		p.freeze.syncOpenedAt = time.Time{}
+		p.gfx.endSyncSnapshot()
+		p.flushSyncClusterCarryLocked()
+		_, _ = p.emu.WriteString("\x1b[?2026l")
+		p.evaluateFreezeAfterWriteLocked()
+		changed = true
+	}
+	if p.freeze.active && !p.freeze.attachHold && !p.freeze.resizeUntil.IsZero() && !now.Before(p.freeze.resizeUntil) {
+		p.releaseFreezeLocked()
+		changed = true
+	}
+	if changed {
+		p.renderGen.Add(1)
+	}
+	return changed
+}
+
 // FreezeViewport snapshots the current non-empty visible grid.
 func (p *PaneVT) FreezeViewport() bool {
 	p.mu.Lock()

@@ -1,0 +1,373 @@
+// Package toml loads, validates, encodes, persists, and watches ship TOML
+// configuration and Omarchy desktop color palettes.
+package toml
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+
+	btoml "github.com/BurntSushi/toml"
+
+	"github.com/jmmaranan/ship"
+)
+
+const (
+	opDecode = "toml.Decode"
+	opSave   = "toml.Save"
+
+	minSidebarWidth    = 18
+	maxSidebarWidth    = 60
+	minScrollbackLines = 100
+	maxScrollbackLines = 100000
+)
+
+type rawKeybind struct {
+	Key    string            `toml:"key"`
+	Action string            `toml:"action"`
+	Args   map[string]string `toml:"args,omitempty"`
+}
+
+type rawConfig struct {
+	PrefixKey        *string      `toml:"prefix_key,omitempty"`
+	Theme            *string      `toml:"theme,omitempty"`
+	SidebarVisible   *bool        `toml:"sidebar_visible,omitempty"`
+	SidebarWidth     *int         `toml:"sidebar_width,omitempty"`
+	Mouse            *bool        `toml:"mouse,omitempty"`
+	AnimateSpinner   *bool        `toml:"animate_spinner,omitempty"`
+	DimInactivePanes *bool        `toml:"dim_inactive_panes,omitempty"`
+	KittyGraphics    *bool        `toml:"kitty_graphics,omitempty"`
+	ScrollbackLines  *int         `toml:"scrollback_lines,omitempty"`
+	Keybinds         []rawKeybind `toml:"keybinds,omitempty"`
+}
+
+type encodeConfig struct {
+	PrefixKey        string       `toml:"prefix_key"`
+	Theme            string       `toml:"theme"`
+	SidebarVisible   bool         `toml:"sidebar_visible"`
+	SidebarWidth     int          `toml:"sidebar_width"`
+	Mouse            bool         `toml:"mouse"`
+	AnimateSpinner   bool         `toml:"animate_spinner"`
+	DimInactivePanes bool         `toml:"dim_inactive_panes"`
+	KittyGraphics    bool         `toml:"kitty_graphics"`
+	ScrollbackLines  int          `toml:"scrollback_lines"`
+	Keybinds         []rawKeybind `toml:"keybinds,omitempty"`
+}
+
+// DefaultPath returns $XDG_CONFIG_HOME/ship/config.toml (or ~/.config/ship/config.toml).
+func DefaultPath() (string, error) {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(xdg, "ship", "config.toml"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", &ship.Error{
+			Kind:    ship.ErrIO,
+			Op:      "toml.DefaultPath",
+			Message: "resolve home directory",
+			Err:     err,
+		}
+	}
+	return filepath.Join(home, ".config", "ship", "config.toml"), nil
+}
+
+// Load reads path (returning ship.DefaultConfig() with DefaultKeybinds() when
+// path does not exist), validates all fields and keybindings, and wraps syntax,
+// unknown-key, or validation errors as *ship.Error{Kind: ship.ErrInvalid}.
+func Load(path string) (ship.Config, error) {
+	if strings.TrimSpace(path) == "" {
+		return ship.Config{}, &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      "toml.Load",
+			Message: "config path is empty",
+		}
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // G304: user-supplied config file path
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return defaultConfigWithKeybinds(), nil
+		}
+		return ship.Config{}, &ship.Error{
+			Kind:    ship.ErrIO,
+			Op:      "toml.Load",
+			Message: "read config file",
+			Hint:    path,
+			Err:     err,
+		}
+	}
+	return Decode(data)
+}
+
+// Decode parses TOML bytes onto ship.DefaultConfig() + DefaultKeybinds().
+func Decode(data []byte) (ship.Config, error) {
+	var raw rawConfig
+	meta, err := btoml.Decode(string(data), &raw)
+	if err != nil {
+		return ship.Config{}, &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opDecode,
+			Message: fmt.Sprintf("parse TOML: %v", err),
+			Hint:    "check ~/.config/ship/config.toml syntax",
+			Err:     err,
+		}
+	}
+	if undecoded := meta.Undecoded(); len(undecoded) > 0 {
+		names := make([]string, len(undecoded))
+		for i, k := range undecoded {
+			names[i] = k.String()
+		}
+		return ship.Config{}, &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opDecode,
+			Message: fmt.Sprintf("unknown config key(s): %s", strings.Join(names, ", ")),
+			Hint:    "remove unsupported keys or check spelling against ship documentation",
+		}
+	}
+
+	cfg := defaultConfigWithKeybinds()
+	applyRawScalars(&cfg, &raw)
+	if err := validateConfigFields(&cfg); err != nil { //nolint:govet // intentional err check inside tight scope
+		return ship.Config{}, err
+	}
+	merged, err := mergeKeybinds(cfg.Keybinds, raw.Keybinds)
+	if err != nil {
+		return ship.Config{}, err
+	}
+	cfg.Keybinds = merged
+	return cfg, nil
+}
+
+// Encode serializes cfg to canonical TOML bytes.
+//
+//nolint:gocritic // hugeParam: signature fixed by 005-tui-shell spec
+func Encode(cfg ship.Config) ([]byte, error) {
+	if err := validateConfigFields(&cfg); err != nil {
+		return nil, err
+	}
+	enc := encodeConfig{
+		PrefixKey:        cfg.PrefixKey,
+		Theme:            cfg.Theme,
+		SidebarVisible:   cfg.SidebarVisible,
+		SidebarWidth:     cfg.SidebarWidth,
+		Mouse:            cfg.Mouse,
+		AnimateSpinner:   cfg.AnimateSpinner,
+		DimInactivePanes: cfg.DimInactivePanes,
+		KittyGraphics:    cfg.KittyGraphics,
+		ScrollbackLines:  cfg.ScrollbackLines,
+		Keybinds:         make([]rawKeybind, 0, len(cfg.Keybinds)),
+	}
+	for _, kb := range cfg.Keybinds {
+		norm, _, err := NormalizeKeySpec(kb.Key)
+		if err != nil {
+			return nil, err
+		}
+		act := strings.TrimSpace(kb.Action)
+		if act != "" && act != "none" && !ValidateAction(act) {
+			return nil, &ship.Error{
+				Kind:    ship.ErrInvalid,
+				Op:      "toml.Encode",
+				Message: fmt.Sprintf("unknown keybind action %q for %q", act, norm),
+			}
+		}
+		enc.Keybinds = append(enc.Keybinds, rawKeybind{
+			Key:    norm,
+			Action: act,
+			Args:   maps.Clone(kb.Args),
+		})
+	}
+	var buf bytes.Buffer
+	if err := btoml.NewEncoder(&buf).Encode(enc); err != nil {
+		return nil, &ship.Error{
+			Kind:    ship.ErrIO,
+			Op:      "toml.Encode",
+			Message: "encode TOML",
+			Err:     err,
+		}
+	}
+	return buf.Bytes(), nil
+}
+
+// Save persists cfg atomically to path using a 0700 parent directory and 0600 temp file.
+//
+//nolint:gocritic // hugeParam: signature fixed by 005-tui-shell spec
+func Save(path string, cfg ship.Config) error {
+	if strings.TrimSpace(path) == "" {
+		return &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opSave,
+			Message: "config path is empty",
+		}
+	}
+	data, err := Encode(cfg)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return &ship.Error{
+			Kind:    ship.ErrIO,
+			Op:      opSave,
+			Message: "create config directory",
+			Hint:    dir,
+			Err:     err,
+		}
+	}
+	return writeFileAtomic(dir, path, data)
+}
+
+func writeFileAtomic(dir, path string, data []byte) error {
+	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
+	if err != nil {
+		return &ship.Error{
+			Kind:    ship.ErrIO,
+			Op:      opSave,
+			Message: "create temp file",
+			Err:     err,
+		}
+	}
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return &ship.Error{Kind: ship.ErrIO, Op: opSave, Message: "chmod temp file", Err: err}
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return &ship.Error{Kind: ship.ErrIO, Op: opSave, Message: "write temp file", Err: err}
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return &ship.Error{Kind: ship.ErrIO, Op: opSave, Message: "sync temp file", Err: err}
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return &ship.Error{Kind: ship.ErrIO, Op: opSave, Message: "close temp file", Err: err}
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		cleanup()
+		return &ship.Error{Kind: ship.ErrIO, Op: opSave, Message: "rename temp file", Err: err}
+	}
+	return nil
+}
+
+func defaultConfigWithKeybinds() ship.Config {
+	cfg := ship.DefaultConfig()
+	cfg.Keybinds = DefaultKeybinds()
+	return cfg
+}
+
+func applyRawScalars(cfg *ship.Config, raw *rawConfig) {
+	if raw.PrefixKey != nil {
+		cfg.PrefixKey = *raw.PrefixKey
+	}
+	if raw.Theme != nil {
+		cfg.Theme = *raw.Theme
+	}
+	if raw.SidebarVisible != nil {
+		cfg.SidebarVisible = *raw.SidebarVisible
+	}
+	if raw.SidebarWidth != nil {
+		cfg.SidebarWidth = *raw.SidebarWidth
+	}
+	if raw.Mouse != nil {
+		cfg.Mouse = *raw.Mouse
+	}
+	if raw.AnimateSpinner != nil {
+		cfg.AnimateSpinner = *raw.AnimateSpinner
+	}
+	if raw.DimInactivePanes != nil {
+		cfg.DimInactivePanes = *raw.DimInactivePanes
+	}
+	if raw.KittyGraphics != nil {
+		cfg.KittyGraphics = *raw.KittyGraphics
+	}
+	if raw.ScrollbackLines != nil {
+		cfg.ScrollbackLines = *raw.ScrollbackLines
+	}
+}
+
+func validateConfigFields(cfg *ship.Config) error {
+	if cfg.PrefixKey == "" {
+		cfg.PrefixKey = ship.DefaultConfig().PrefixKey
+	}
+	normPrefix, withPrefix, err := NormalizeKeySpec(cfg.PrefixKey)
+	if err != nil {
+		return &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opDecode,
+			Message: fmt.Sprintf("invalid prefix_key %q: %v", cfg.PrefixKey, err),
+			Hint:    "use a key chord such as \"ctrl+b\" or \"ctrl+space\" without prefix+",
+		}
+	}
+	if withPrefix {
+		return &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opDecode,
+			Message: fmt.Sprintf("prefix_key %q must not include prefix+", cfg.PrefixKey),
+			Hint:    "set prefix_key to a bare chord such as \"ctrl+b\"",
+		}
+	}
+	cfg.PrefixKey = normPrefix
+
+	if strings.TrimSpace(cfg.Theme) == "" {
+		cfg.Theme = ship.DefaultConfig().Theme
+	}
+	if _, err := ResolvePalette(cfg.Theme); err != nil {
+		return err
+	}
+	cfg.SidebarWidth = max(minSidebarWidth, min(maxSidebarWidth, cfg.SidebarWidth))
+	cfg.ScrollbackLines = max(minScrollbackLines, min(maxScrollbackLines, cfg.ScrollbackLines))
+	return nil
+}
+
+func mergeKeybinds(base []ship.Keybind, overrides []rawKeybind) ([]ship.Keybind, error) {
+	out := make([]ship.Keybind, len(base))
+	index := make(map[string]int, len(base))
+	for i, kb := range base {
+		kb.Args = maps.Clone(kb.Args)
+		out[i] = kb
+		index[kb.Key] = i
+	}
+	for _, ov := range overrides {
+		norm, _, err := NormalizeKeySpec(ov.Key)
+		if err != nil {
+			return nil, err
+		}
+		act := strings.TrimSpace(ov.Action)
+		if act == "" || act == "none" {
+			if idx, ok := index[norm]; ok {
+				out[idx].Action = ""
+			}
+			continue
+		}
+		if !ValidateAction(act) {
+			return nil, &ship.Error{
+				Kind:    ship.ErrInvalid,
+				Op:      opDecode,
+				Message: fmt.Sprintf("unknown keybind action %q for %q", act, norm),
+				Hint:    "check valid ship action names",
+			}
+		}
+		kb := ship.Keybind{Key: norm, Action: act, Args: maps.Clone(ov.Args)}
+		if idx, ok := index[norm]; ok {
+			out[idx] = kb
+		} else {
+			index[norm] = len(out)
+			out = append(out, kb)
+		}
+	}
+	filtered := make([]ship.Keybind, 0, len(out))
+	for _, kb := range out {
+		if kb.Action != "" {
+			filtered = append(filtered, kb)
+		}
+	}
+	return filtered, nil
+}

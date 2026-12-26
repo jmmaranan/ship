@@ -243,14 +243,17 @@ func TestHelloEdgeCases(t *testing.T) {
 }
 
 func TestCoalescedPostHelloAndEarlyFramesAndUnknownKind(t *testing.T) {
-	// Coalesce a channel-0 control frame right behind the hello newline to verify
-	// the single bufio.Reader preserves post-hello bytes.
-	fHelloCoalesced, _ := EncodeFrame(0, ship.FrameData, []byte(`{"jsonrpc":"2.0","id":1,"result":{"templates":[]}}`))
+	// Coalesce a 5,000-byte unknown-kind frame right behind the hello newline to
+	// verify the single bufio.Reader preserves post-hello bytes without corrupting
+	// framing or racing RPC registration.
+	fHelloCoalesced, _ := EncodeFrame(0, 7, bytes.Repeat([]byte("x"), 5000))
 	client, fs := newFakePipe(t, fHelloCoalesced)
 	go func() {
-		if req := fs.readReq(); req.Method != "templates.list" {
-			t.Errorf("got method %q, want templates.list", req.Method)
+		req1 := fs.readReq()
+		if req1.Method != "templates.list" {
+			t.Errorf("got method %q, want templates.list", req1.Method)
 		}
+		fs.sendJSON(req1.ID, map[string]any{"templates": []any{}})
 		req := fs.readReq()
 		if req.Method != "terminal.attach" {
 			t.Errorf("got method %q, want terminal.attach", req.Method)

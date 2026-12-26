@@ -209,7 +209,8 @@ func (g *kittyGraphics) scrollDirectInRegion(screen, top, bot, left, right, delt
 		return
 	}
 	kept := g.direct[:0]
-	for _, dp := range g.direct {
+	for i := range g.direct {
+		dp := g.direct[i]
 		if dp.Screen != screen {
 			kept = append(kept, dp)
 			continue
@@ -241,7 +242,8 @@ func (g *kittyGraphics) eraseDirectInDisplay(emu *cvt.Emulator, mode int) {
 	}
 	pos := emu.CursorPosition()
 	kept := g.direct[:0]
-	for _, dp := range g.direct {
+	for i := range g.direct {
+		dp := g.direct[i]
 		if dp.Screen != scr {
 			kept = append(kept, dp)
 			continue

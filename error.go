@@ -36,6 +36,7 @@ const (
 	ErrNeedsUpdate           ErrorKind = "needs_update"
 	ErrNotFound              ErrorKind = "not_found"
 	ErrNotText               ErrorKind = "not_text"
+	ErrRefused               ErrorKind = "refused"
 	ErrSpawnFailed           ErrorKind = "spawn_failed"
 	ErrStatusMismatch        ErrorKind = "status_mismatch"
 	ErrUnavailable           ErrorKind = "unavailable"
