@@ -1,0 +1,21 @@
+//go:build !linux && !(darwin && (arm64 || amd64))
+
+package vt
+
+import "errors"
+
+var errShmUnsupported = errors.New("posix shm passthrough unsupported on this platform")
+
+func inspectShmObject(_ string) (shmInfo, error) {
+	return shmInfo{}, errShmUnsupported
+}
+
+// CleanupDroppedShm is a no-op stub returning errShmUnsupported on unsupported platforms.
+func CleanupDroppedShm(_ string) error {
+	return errShmUnsupported
+}
+
+// CreateLocalShmProbe returns errShmUnsupported on unsupported platforms.
+func CreateLocalShmProbe(_ string, _ []byte) error {
+	return errShmUnsupported
+}

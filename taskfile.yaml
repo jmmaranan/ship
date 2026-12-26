@@ -33,7 +33,10 @@ tasks:
   # 1. Root package ship imports only Go standard library packages.
   # 2. Subpackages ./hc and ./mock import only stdlib and github.com/jmmaranan/ship
   #    (plus their own package path in XTestImports), never each other or external modules.
-  # 3. Every .go file stays at or below the MAX_LOC (800-line) ceiling.
+  # 3. Subpackage ./vt imports only stdlib, github.com/jmmaranan/ship, charm.land/cvt,
+  #    github.com/charmbracelet/ultraviolet(/...), github.com/charmbracelet/x/ansi(/...),
+  #    and golang.org/x/sys/unix (checked on both host Linux and darwin/arm64).
+  # 4. Every .go file stays at or below the MAX_LOC (800-line) ceiling.
   layout:check:
     desc: Verify inward import DAG and <= 800 LOC file cap
     cmds:
@@ -72,6 +75,38 @@ tasks:
             exit 1
           fi
         done
+      - |
+        if [ -d ./vt ]; then
+          vt_allow='^({{.MODULE}}|charm\.land/cvt|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|golang\.org/x/sys/unix)$'
+          vt_xallow='^({{.MODULE}}|{{.MODULE}}/vt|charm\.land/cvt|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|golang\.org/x/sys/unix)$'
+          for target in "" "GOOS=darwin GOARCH=arm64"; do
+            if [ -n "$target" ]; then
+              vt_imp="$(env $target go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./vt)"
+            else
+              vt_imp="$(go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./vt)"
+            fi
+            bad_vt="$(printf '%s\n' "$vt_imp" | grep '\.' | grep -vxE "$vt_allow" || true)"
+            if [ -n "$bad_vt" ]; then
+              echo "Subpackage ./vt ($target) has disallowed imports:"
+              echo "$bad_vt"
+              exit 1
+            fi
+          done
+          vt_test="$(go list -f '{{ "{{range .TestImports}}{{.}}\n{{end}}" }}' ./vt)"
+          bad_vt_t="$(printf '%s\n' "$vt_test" | grep '\.' | grep -vxE "$vt_allow" || true)"
+          if [ -n "$bad_vt_t" ]; then
+            echo "Internal tests in ./vt have disallowed imports:"
+            echo "$bad_vt_t"
+            exit 1
+          fi
+          vt_xtest="$(go list -f '{{ "{{range .XTestImports}}{{.}}\n{{end}}" }}' ./vt)"
+          bad_vt_x="$(printf '%s\n' "$vt_xtest" | grep '\.' | grep -vxE "$vt_xallow" || true)"
+          if [ -n "$bad_vt_x" ]; then
+            echo "External tests in ./vt have disallowed imports:"
+            echo "$bad_vt_x"
+            exit 1
+          fi
+        fi
       - |
         failed=0
         for file in $(find . -name '*.go' -not -path './.git/*' | sort); do
