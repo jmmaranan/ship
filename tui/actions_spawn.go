@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 
+	uv "github.com/charmbracelet/ultraviolet"
+
 	"github.com/jmmaranan/ship"
 )
 
@@ -127,7 +129,16 @@ func (a *App) respawnFocusedPane() {
 
 func (a *App) spawnTerminalForAction(target *spawnTarget) {
 	disp := envDisplay(&a.pal, 8, 16)
-	cols, rows := max(20, a.width/2), max(6, a.height-2)
+	full := uv.Rect(0, 0, max(20, a.width), max(6, a.height))
+	layout := computeBentoLayout(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth, a.drawerOpen, a.drawerWidth, a.cfg.StatusBar)
+	paneArea := layout.panes
+	cols, rows := max(20, paneArea.Dx()-2), max(6, paneArea.Dy()-2)
+	switch target.kind {
+	case spawnSplitRow:
+		cols = max(20, paneArea.Dx()/2-2)
+	case spawnSplitCol:
+		rows = max(6, paneArea.Dy()/2-2)
+	}
 	labels := map[string]string{}
 	if target.spaceID != "" {
 		labels[ship.LabelSpace] = target.spaceID
@@ -238,6 +249,10 @@ func (a *App) closeFocusedPane() {
 
 func (a *App) closeActiveTab() {
 	machine, _, tabID, _ := a.session.ActiveCursor()
+	a.closeTabByID(machine, tabID)
+}
+
+func (a *App) closeTabByID(machine, tabID string) {
 	if tabID == "" {
 		return
 	}
@@ -250,6 +265,7 @@ func (a *App) closeActiveTab() {
 	a.reconcileAttachments()
 	a.syncPaneSizes()
 	a.syncTimers()
+	a.markFrameDirty()
 }
 
 func (a *App) deleteActiveSpace() {
@@ -368,7 +384,7 @@ func (a *App) togglePinTerminal(addr string) {
 
 func (a *App) activeCwdOrDefault() string {
 	if rt := a.activeRuntime(); rt != nil {
-		if cwd := rt.vt.ReportedCwd(); cwd != "" {
+		if cwd := localReportedCwd(rt.vt.ReportedCwd()); cwd != "" {
 			return cwd
 		}
 		if t, ok := a.session.Terminal(rt.addr); ok && t.EffectiveCwd() != "" {

@@ -4,31 +4,34 @@ import (
 	"fmt"
 	"strconv"
 
-	uv "github.com/charmbracelet/ultraviolet"
-
 	"github.com/jmmaranan/ship"
 )
 
 func (a *App) dispatchAction(action string, args map[string]any) (any, error) {
 	switch action {
-	case "detach":
+	case hintLabelDetach:
 		a.requestQuit(nil)
 		return map[string]any{"ok": true}, nil
 	case "reload_config":
 		return a.actionReloadConfig()
 	case "toggle_sidebar":
-		a.cfg.SidebarVisible = !a.cfg.SidebarVisible
-		a.syncPaneSizes()
-		a.markFrameDirty()
+		a.actionToggleSidebar()
 		return map[string]any{"sidebar_visible": a.cfg.SidebarVisible}, nil
 	case "focus_sidebar":
 		if !a.cfg.SidebarVisible {
 			a.cfg.SidebarVisible = true
 			a.syncPaneSizes()
 		}
-		a.sidebarFocus = true
-		a.clampSidebarCursor()
+		if a.isSidebarRendered() {
+			a.sidebarFocus = true
+			a.clampSidebarCursor()
+		} else {
+			a.sidebarFocus = false
+		}
 		return map[string]any{"ok": true}, nil
+	case "toggle_drawer":
+		a.actionToggleDrawer()
+		return map[string]any{"drawer_open": a.drawerOpen}, nil
 	case "jump_attention":
 		a.actionJumpAttention()
 		return map[string]any{"ok": true}, nil
@@ -185,9 +188,39 @@ func (a *App) actionReloadConfig() (any, error) {
 	return map[string]any{"ok": true}, nil
 }
 
+func (a *App) isSidebarRendered() bool {
+	return !a.currentBentoLayout().side.Empty()
+}
+
+func (a *App) isDrawerRendered() bool {
+	return !a.currentBentoLayout().drawer.Empty()
+}
+
+func (a *App) actionToggleSidebar() {
+	a.cfg.SidebarVisible = !a.cfg.SidebarVisible
+	if !a.isSidebarRendered() {
+		a.sidebarFocus = false
+	}
+	a.syncPaneSizes()
+	a.markFrameDirty()
+}
+
+func (a *App) actionToggleDrawer() {
+	a.drawerOpen = !a.drawerOpen
+	if a.drawerOpen {
+		a.drawer.loaded = false // always show a fresh listing on open
+		a.maybeRefreshDrawer()
+	}
+	a.syncPaneSizes()
+	a.markFrameDirty()
+}
+
 func (a *App) moveFocusDir(dir ship.NavDir) {
 	if _, addr, ok := a.session.FocusDir(dir); ok && addr != "" {
 		a.maybeAdvanceSeen(addr)
+		if a.session.IsZoomed() {
+			a.syncPaneSizes()
+		}
 	}
 	a.updateOuterMouseMode()
 	a.updateOuterKeyboardMode()
@@ -212,9 +245,8 @@ func (a *App) resizeFocusedPane(axis ship.NodeType, delta int) {
 	if !found {
 		return
 	}
-	full := uv.Rect(0, 0, a.width, a.height)
-	_, _, paneArea := splitOuterViewport(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth)
-	_, divs := a.session.SolveActiveTab(toShipRect(paneArea), 1)
+	paneArea := a.currentBentoLayout().panes
+	_, divs := a.session.SolveActiveTabSeam(toShipRect(paneArea))
 	spanCells := 0
 	for _, d := range divs {
 		if d.ParentID == parentID && d.Index == divIdx {

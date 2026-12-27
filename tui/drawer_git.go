@@ -1,0 +1,152 @@
+package tui
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path"
+	"sort"
+	"strings"
+	"time"
+)
+
+const (
+	maxDrawerFiles    = 200
+	maxDirScan        = 5000
+	maxDrawerChanges  = 100
+	maxGitStatusBytes = 64 << 10
+	gitStatusTimeout  = 2 * time.Second
+)
+
+type drawerFileEntry struct {
+	relPath string
+	name    string
+	depth   int
+	isDir   bool
+}
+
+type drawerChangeEntry struct {
+	code string
+	path string
+}
+
+func readDrawerFiles(cwd string, expanded map[string]bool) (files []drawerFileEntry, errMsg string) {
+	root, err := os.OpenRoot(cwd)
+	if err != nil {
+		return nil, "(unreadable directory)"
+	}
+	defer func() { _ = root.Close() }()
+
+	var out []drawerFileEntry
+	appendDirEntries(root, ".", 0, expanded, &out)
+	return out, ""
+}
+
+func appendDirEntries(root *os.Root, relDir string, depth int, expanded map[string]bool, out *[]drawerFileEntry) {
+	if len(*out) >= maxDrawerFiles || depth > 4 {
+		return
+	}
+	f, err := root.Open(relDir)
+	if err != nil {
+		return
+	}
+	entries, err := f.ReadDir(maxDirScan) // sort a big folder before cutting it to maxDrawerFiles
+	_ = f.Close()
+	if err != nil {
+		return
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		di, dj := entries[i].IsDir(), entries[j].IsDir()
+		if di != dj {
+			return di
+		}
+		return entries[i].Name() < entries[j].Name()
+	})
+	for _, ent := range entries {
+		if len(*out) >= maxDrawerFiles {
+			return
+		}
+		name := ent.Name()
+		if name == ".git" {
+			continue
+		}
+		rel := name
+		if relDir != "." {
+			rel = path.Join(relDir, name)
+		}
+		isDir := ent.IsDir()
+		*out = append(*out, drawerFileEntry{relPath: rel, name: name, depth: depth, isDir: isDir})
+		if isDir && expanded[rel] {
+			appendDirEntries(root, rel, depth+1, expanded, out)
+		}
+	}
+}
+
+func readDrawerGitStatus(ctx context.Context, cwd string) (branch string, changes []drawerChangeEntry, errMsg string) {
+	gitCtx, cancel := context.WithTimeout(ctx, gitStatusTimeout)
+	defer cancel()
+	// Never let a repository's own config start programs, never take index.lock, and use
+	// NUL-separated names so non-ASCII paths arrive unquoted.
+	cmd := exec.CommandContext(gitCtx, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", cwd, "status", "--porcelain=v1", "-b", "-z") //nolint:gosec // G204: fixed git binary with local workspace cwd
+	cmd.WaitDelay = 200 * time.Millisecond                                                                                                            // a grandchild holding the pipe must not block quit
+	out := &cappedBuffer{limit: maxGitStatusBytes}
+	cmd.Stdout = out
+	err := cmd.Run()
+	switch {
+	case gitCtx.Err() != nil:
+		return "", nil, "(git status timed out)"
+	case errors.Is(err, exec.ErrNotFound):
+		return "", nil, "(git unavailable)"
+	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
+		return "", nil, "(not a git repository)"
+	}
+	return parseGitPorcelain(out.whole())
+}
+
+// cappedBuffer keeps the first limit bytes and discards the rest, so git never blocks on a full pipe.
+type cappedBuffer struct {
+	b     bytes.Buffer
+	limit int
+	cut   bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	n := min(len(p), c.limit-c.b.Len())
+	c.b.Write(p[:n])
+	c.cut = c.cut || n < len(p)
+	return len(p), nil
+}
+
+// whole returns the kept bytes without a half-written last record.
+func (c *cappedBuffer) whole() []byte {
+	b := c.b.Bytes()
+	if c.cut {
+		b = b[:bytes.LastIndexByte(b, 0)+1]
+	}
+	return b
+}
+
+func parseGitPorcelain(raw []byte) (branch string, changes []drawerChangeEntry, errMsg string) {
+	recs := strings.Split(string(raw), "\x00")
+	for i := 0; i < len(recs); i++ {
+		line := recs[i]
+		if b, ok := strings.CutPrefix(line, "## "); ok {
+			b, _, _ = strings.Cut(b, "...")
+			branch = strings.TrimSpace(b)
+			continue
+		}
+		if len(line) < 4 {
+			continue
+		}
+		code := strings.TrimSpace(line[:2])
+		if strings.ContainsAny(code, "RC") {
+			i++ // the next record is the old name
+		}
+		if len(changes) < maxDrawerChanges {
+			changes = append(changes, drawerChangeEntry{code: code, path: line[3:]})
+		}
+	}
+	return branch, changes, ""
+}

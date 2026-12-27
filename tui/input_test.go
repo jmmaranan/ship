@@ -228,10 +228,15 @@ func TestInputMouseSelectionAndOSC52Copy(t *testing.T) {
 	}
 
 	// Double-click inside inner pane on the row containing "shipworld".
-	hb.send(uv.MouseClickEvent{X: 35, Y: row, Button: uv.MouseLeft})
-	hb.send(uv.MouseReleaseEvent{X: 35, Y: row, Button: uv.MouseLeft})
-	hb.send(uv.MouseClickEvent{X: 35, Y: row, Button: uv.MouseLeft})
-	hb.send(uv.MouseReleaseEvent{X: 35, Y: row, Button: uv.MouseLeft})
+	idx := strings.Index(lines[row], "shipworld")
+	if idx < 0 {
+		t.Fatal("shipworld missing on matched row")
+	}
+	col := len([]rune(lines[row][:idx])) + 2
+	hb.send(uv.MouseClickEvent{X: col, Y: row, Button: uv.MouseLeft})
+	hb.send(uv.MouseReleaseEvent{X: col, Y: row, Button: uv.MouseLeft})
+	hb.send(uv.MouseClickEvent{X: col, Y: row, Button: uv.MouseLeft})
+	hb.send(uv.MouseReleaseEvent{X: col, Y: row, Button: uv.MouseLeft})
 
 	wantEnc := base64.StdEncoding.EncodeToString([]byte("shipworld"))
 	waitCond(t, 2*time.Second, func() bool {

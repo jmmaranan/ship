@@ -23,24 +23,117 @@ type Modal interface {
 	HandlePaste(ev uv.PasteEvent) bool
 }
 
+const (
+	chevronLeft  = " < "
+	chevronRight = " > "
+)
+
+func foldChevron(folded bool) string {
+	if folded {
+		return chevronRight
+	}
+	return chevronLeft
+}
+
 type toastState struct {
 	visible bool
 	text    string
 	isError bool
 }
 
-func splitOuterViewport(full uv.Rectangle, sidebarVisible bool, sidebarWidth int) (top, side, panes uv.Rectangle) {
+// minColumnRows is the shortest body the two stacked side boxes can be drawn in.
+const minColumnRows = 6
+
+type bentoLayout struct {
+	side      uv.Rectangle // Left SPACES + HERD column (Y = 0..bodyMaxY), empty when hidden/narrow
+	sideGap   uv.Rectangle // 1-col breathing & drag-resize gutter between side and main
+	tabBar    uv.Rectangle // Top of main column (3 rows when bodyH >= 7, 1 row fallback when < 7)
+	panes     uv.Rectangle // Below tabBar in main column
+	drawerGap uv.Rectangle // 1-col breathing & drag-resize gutter between main and drawer
+	drawer    uv.Rectangle // Right FILES + CHANGES column (Y = 0..bodyMaxY), empty when closed/narrow
+	bottom    uv.Rectangle // Full-width 1-row status bar at full.Max.Y-1
+}
+
+func computeBentoLayout(
+	full uv.Rectangle,
+	sidebarVisible bool,
+	sidebarWidth int,
+	drawerOpen bool,
+	drawerWidth int,
+	statusBar bool,
+) bentoLayout {
 	if full.Empty() {
-		return uv.Rectangle{}, uv.Rectangle{}, uv.Rectangle{}
+		return bentoLayout{}
 	}
-	top = uv.Rect(full.Min.X, full.Min.Y, full.Dx(), 1)
-	rest := uv.Rect(full.Min.X, full.Min.Y+1, full.Dx(), max(0, full.Dy()-1))
-	if sidebarVisible && sidebarWidth > 0 && rest.Dx() >= sidebarWidth+20 {
-		side = uv.Rect(rest.Min.X, rest.Min.Y, sidebarWidth, rest.Dy())
-		panes = uv.Rect(rest.Min.X+sidebarWidth, rest.Min.Y, max(0, rest.Dx()-sidebarWidth), rest.Dy())
-		return top, side, panes
+	var out bentoLayout
+	bodyMaxY := full.Max.Y
+	if statusBar && full.Dy() >= 12 {
+		bodyMaxY = full.Max.Y - 1
+		out.bottom = uv.Rect(full.Min.X, bodyMaxY, full.Dx(), 1)
 	}
-	return top, uv.Rectangle{}, rest
+	bodyH := max(0, bodyMaxY-full.Min.Y)
+	if bodyH == 0 {
+		return out
+	}
+
+	x := full.Min.X
+	availW := full.Dx()
+	fits := bodyH >= minColumnRows
+	if fits && sidebarVisible && sidebarWidth > 0 && availW >= sidebarWidth+1+24 {
+		out.side = uv.Rect(x, full.Min.Y, sidebarWidth, bodyH)
+		out.sideGap = uv.Rect(x+sidebarWidth, full.Min.Y, 1, bodyH)
+		x += sidebarWidth + 1
+		availW -= sidebarWidth + 1
+	}
+	if dw := min(drawerWidth, availW-1-28); fits && drawerOpen && dw >= minDrawerWidth {
+		out.drawer = uv.Rect(x+availW-dw, full.Min.Y, dw, bodyH)
+		out.drawerGap = uv.Rect(out.drawer.Min.X-1, full.Min.Y, 1, bodyH)
+		availW -= dw + 1
+	}
+
+	tabH := 1
+	if bodyH >= 7 {
+		tabH = 3
+	}
+	out.tabBar = uv.Rect(x, full.Min.Y, availW, min(tabH, bodyH))
+	out.panes = uv.Rect(x, full.Min.Y+out.tabBar.Dy(), availW, max(0, bodyH-out.tabBar.Dy()))
+	return out
+}
+
+func (a *App) currentBentoLayout() bentoLayout {
+	full := uv.Rect(0, 0, a.width, a.height)
+	return computeBentoLayout(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth, a.drawerOpen, a.drawerWidth, a.cfg.StatusBar)
+}
+
+func drawRoundedBox(scr uv.Screen, area uv.Rectangle, borderSt, fillSt uv.Style) {
+	if area.Dx() < 2 || area.Dy() < 2 {
+		fillRect(scr, area, fillSt)
+		return
+	}
+	fillRect(scr, area, fillSt)
+	topY, botY := area.Min.Y, area.Max.Y-1
+	leftX, rightX := area.Min.X, area.Max.X-1
+	innerW := area.Dx() - 2
+	drawTextAt(scr, leftX, topY, 1, "╭", borderSt)
+	drawTextAt(scr, leftX+1, topY, innerW, repeatChar('─', innerW), borderSt)
+	drawTextAt(scr, rightX, topY, 1, "╮", borderSt)
+	drawTextAt(scr, leftX, botY, 1, "╰", borderSt)
+	drawTextAt(scr, leftX+1, botY, innerW, repeatChar('─', innerW), borderSt)
+	drawTextAt(scr, rightX, botY, 1, "╯", borderSt)
+	for y := topY + 1; y < botY; y++ {
+		drawTextAt(scr, leftX, y, 1, "│", borderSt)
+		drawTextAt(scr, rightX, y, 1, "│", borderSt)
+	}
+}
+
+func drawBoxDivider(scr uv.Screen, area uv.Rectangle, y int, borderSt uv.Style) {
+	if area.Dx() < 2 || y <= area.Min.Y || y >= area.Max.Y-1 {
+		return
+	}
+	innerW := area.Dx() - 2
+	drawTextAt(scr, area.Min.X, y, 1, "├", borderSt)
+	drawTextAt(scr, area.Min.X+1, y, innerW, repeatChar('─', innerW), borderSt)
+	drawTextAt(scr, area.Max.X-1, y, 1, "┤", borderSt)
 }
 
 func toShipRect(r uv.Rectangle) ship.Rect {
@@ -151,28 +244,34 @@ func (a *App) drawModals(scr uv.Screen, full uv.Rectangle, hits *HitMap) []uv.Re
 	return rects
 }
 
-func (a *App) drawToast(scr uv.Screen, full uv.Rectangle) uv.Rectangle {
+func (a *App) drawToast(scr uv.Screen, full, bottom uv.Rectangle) uv.Rectangle {
 	if !a.toast.visible || a.toast.text == "" || full.Dx() < 10 || full.Dy() < 3 {
 		return uv.Rectangle{}
 	}
-	msg := truncateText(" "+a.toast.text+" ", max(6, full.Dx()-4))
-	w := ansi.StringWidth(msg)
+	msg := truncateText(" "+a.toast.text+" ", max(6, full.Dx()-5))
+	w := ansi.StringWidth(msg) + 1
 	x := full.Max.X - w - 2
 	if x < full.Min.X {
 		x = full.Min.X
 	}
 	y := full.Max.Y - 2
+	if !bottom.Empty() {
+		y = bottom.Min.Y - 1
+	}
 	bg := a.pal.SurfaceHi
+	barFg := a.pal.Accent
 	fg := a.pal.Text
 	if a.toast.isError {
-		bg = a.pal.Red
-		fg = a.pal.AccentFg
+		bg = a.theme.RedSubtle
+		barFg = a.pal.Red
+		fg = a.pal.Text
 	}
 	// Ensure lipgloss style helper stays wired for chrome theming.
 	_ = badgeStyle(fg, bg, a.toast.isError)
 	st := uv.Style{Fg: fg, Bg: bg, Attrs: uv.AttrBold}
 	rect := uv.Rect(x, y, w, 1)
 	fillRect(scr, rect, st)
-	drawTextAt(scr, x, y, w, msg, st)
+	drawTextAt(scr, x, y, 1, "▎", uv.Style{Fg: barFg, Bg: bg})
+	drawTextAt(scr, x+1, y, w-1, msg, st)
 	return rect
 }

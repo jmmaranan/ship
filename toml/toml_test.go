@@ -378,3 +378,42 @@ func waitForEvent(t *testing.T, mu *sync.Mutex, pred func() bool) {
 	}
 	t.Fatal("timed out waiting for watch event")
 }
+
+func TestVisualConfigFieldsDefaultsAndRoundTrip(t *testing.T) {
+	cfg, err := toml.Decode([]byte(""))
+	if err != nil {
+		t.Fatalf("Decode empty: %v", err)
+	}
+	if cfg.IconStyle != "unicode" || cfg.PillStyle != "tonal" || !cfg.StatusBar {
+		t.Fatalf("unexpected visual defaults: icon_style=%q pill_style=%q status_bar=%v", cfg.IconStyle, cfg.PillStyle, cfg.StatusBar)
+	}
+
+	in := "icon_style = \"  NERD \"\npill_style = \"Plain\"\nstatus_bar = false\n"
+	dec, err := toml.Decode([]byte(in))
+	if err != nil {
+		t.Fatalf("Decode visual fields: %v", err)
+	}
+	if dec.IconStyle != "nerd" || dec.PillStyle != "plain" || dec.StatusBar {
+		t.Fatalf("unexpected normalized visual config: %+v", dec)
+	}
+	enc, err := toml.Encode(dec)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	dec2, err := toml.Decode(enc)
+	if err != nil {
+		t.Fatalf("Decode round-trip: %v", err)
+	}
+	if dec2.IconStyle != "nerd" || dec2.PillStyle != "plain" || dec2.StatusBar {
+		t.Fatalf("round-trip mismatch: %+v", dec2)
+	}
+}
+
+func TestVisualConfigFieldsRejectInvalidEnums(t *testing.T) {
+	if _, err := toml.Decode([]byte(`icon_style = "emoji"`)); !ship.IsErrorKind(err, ship.ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for bad icon_style, got %v", err)
+	}
+	if _, err := toml.Decode([]byte(`pill_style = "bubble"`)); !ship.IsErrorKind(err, ship.ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for bad pill_style, got %v", err)
+	}
+}

@@ -257,6 +257,7 @@ func (a *App) applyConfig(cfg *ship.Config, pal *ship.Palette) {
 	prevMouse := a.cfg.Mouse
 	a.cfg = *cfg
 	a.pal = *pal
+	a.theme = deriveTheme(&a.pal)
 	a.keymap = compileKeymap(cfg.PrefixKey, cfg.Keybinds)
 	a.gfx.setEnabled(cfg.KittyGraphics)
 	gfxOn := cfg.KittyGraphics && a.gfx.isConfirmed()
@@ -273,6 +274,9 @@ func (a *App) applyConfig(cfg *ship.Config, pal *ship.Palette) {
 			a.scr.SetMouseMode(uv.MouseModeNone)
 			a.outerMouseAny = false
 		}
+	}
+	if !a.isSidebarRendered() {
+		a.sidebarFocus = false
 	}
 	a.syncPaneSizes()
 	a.syncTimers()

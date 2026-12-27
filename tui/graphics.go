@@ -450,21 +450,31 @@ func (a *App) renderFrame() {
 	}
 	a.hitmap.Reset()
 	full := uv.Rect(0, 0, a.width, a.height)
-	fillRect(a.scr, full, uv.Style{Bg: a.pal.Bg})
+	fillRect(a.scr, full, uv.Style{Bg: a.theme.CanvasBg})
 
-	topArea, sideArea, paneArea := splitOuterViewport(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth)
-	a.drawTopBar(a.scr, topArea, &a.hitmap)
-	if !sideArea.Empty() {
-		a.drawSidebar(a.scr, sideArea, &a.hitmap)
+	layout := a.currentBentoLayout()
+	if layout.side.Empty() {
+		a.sidebarFocus = false
 	}
-	visPanes, cur := a.drawPaneLayer(a.scr, paneArea, &a.hitmap)
+	if !layout.side.Empty() {
+		a.drawSidebar(a.scr, layout.side, layout.sideGap, &a.hitmap)
+	}
+	a.drawTabBar(a.scr, layout.tabBar, &a.hitmap)
+	visPanes, cur := a.drawPaneLayer(a.scr, layout.panes, &a.hitmap)
+	if !layout.drawer.Empty() {
+		a.maybeRefreshDrawer()
+		a.drawDrawer(a.scr, layout.drawer, layout.drawerGap, &a.hitmap)
+	}
+	if !layout.bottom.Empty() {
+		a.drawStatusBar(a.scr, layout.bottom, &a.hitmap)
+	}
 
 	var occluders []uv.Rectangle
 	if len(a.modals) > 0 {
 		cur = nil
 		occluders = a.drawModals(a.scr, full, &a.hitmap)
 	}
-	if toastRect := a.drawToast(a.scr, full); !toastRect.Empty() {
+	if toastRect := a.drawToast(a.scr, full, layout.bottom); !toastRect.Empty() {
 		occluders = append(occluders, toastRect)
 	}
 

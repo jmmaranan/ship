@@ -35,6 +35,7 @@ var validActions = map[string]struct{}{
 	"reload_config":  {},
 	"toggle_sidebar": {},
 	"focus_sidebar":  {},
+	"toggle_drawer":  {},
 	"jump_attention": {},
 	"toast":          {},
 	// Spaces & tabs
@@ -125,6 +126,7 @@ func DefaultKeybinds() []ship.Keybind {
 		{Key: "prefix+shift+r", Action: "reload_config"},
 		{Key: "prefix+w", Action: "toggle_sidebar"},
 		{Key: "prefix+a", Action: "focus_sidebar"},
+		{Key: "prefix+e", Action: "toggle_drawer"},
 		{Key: "prefix+o", Action: "jump_attention"},
 		// Spaces & Tabs
 		{Key: "prefix+shift+n", Action: "new_space"},
@@ -175,6 +177,10 @@ func DefaultKeybinds() []ship.Keybind {
 		{Key: "prefix+shift+t", Action: "rename_tab"},
 		{Key: "prefix+shift+p", Action: "rename_pane"},
 	}
+	return appendTabSelectKeybinds(binds)
+}
+
+func appendTabSelectKeybinds(binds []ship.Keybind) []ship.Keybind {
 	for i := 1; i <= 9; i++ {
 		idx := strconv.Itoa(i)
 		binds = append(binds, ship.Keybind{

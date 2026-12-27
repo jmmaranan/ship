@@ -282,3 +282,37 @@ func inBounds(outer, inner ship.Rect) bool {
 func rectsOverlap(a, b ship.Rect) bool {
 	return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
 }
+
+func TestSolveRectsSeamDividersAndSessionHelper(t *testing.T) {
+	s := ship.NewSession(ship.SessionOptions{DocName: ship.DocHerdrApp})
+	s.ApplyInitial(0, []ship.Terminal{
+		{Address: "t1", State: "live"},
+		{Address: "t2", State: "live"},
+		{Address: "t3", State: "live"},
+	})
+	s.CreateSpaceWithIDs("", "sp1", "main", "/tmp", "tb1", "1", "t1")
+	_, _ = s.SplitFocused(ship.NodeRow, "t2")
+	_, _ = s.SplitFocused(ship.NodeColumn, "t3")
+
+	vp := ship.Rect{X: 0, Y: 0, W: 80, H: 24}
+	tiles, divs := s.SolveActiveTabSeam(vp)
+	if len(tiles) != 3 || len(divs) != 2 {
+		t.Fatalf("SolveActiveTabSeam = (%d tiles, %d divs), want (3, 2)", len(tiles), len(divs))
+	}
+	// Adjacent tiles touch with zero gap cells; total tile area == full viewport area.
+	area := 0
+	for _, tp := range tiles {
+		area += tp.Rect.W * tp.Rect.H
+	}
+	if area != vp.W*vp.H {
+		t.Fatalf("seam tile area = %d, want full viewport %d", area, vp.W*vp.H)
+	}
+	// Vertical seam divider is 2 cols wide straddling right edge of tile 0 and left edge of tile 1.
+	if divs[0].Axis != ship.NodeRow || divs[0].Rect.W != 2 || divs[0].Rect.X != tiles[0].Rect.X+tiles[0].Rect.W-1 {
+		t.Fatalf("unexpected vertical seam divider: %+v (t0=%+v)", divs[0], tiles[0].Rect)
+	}
+	// Horizontal seam divider is 2 rows tall straddling bottom edge of tile 1 and top edge of tile 2.
+	if divs[1].Axis != ship.NodeColumn || divs[1].Rect.H != 2 || divs[1].Rect.Y != tiles[1].Rect.Y+tiles[1].Rect.H-1 {
+		t.Fatalf("unexpected horizontal seam divider: %+v (t1=%+v)", divs[1], tiles[1].Rect)
+	}
+}

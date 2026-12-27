@@ -88,6 +88,21 @@ func (s *Session) SolveActiveTab(viewport Rect, dividerCells int) ([]TilePlaceme
 	})
 }
 
+// SolveActiveTabSeam projects the active tab's root onto viewport with zero
+// empty gap cells and 2-cell border-straddling SeamDividers.
+func (s *Session) SolveActiveTabSeam(viewport Rect) ([]TilePlacement, []SplitDivider) {
+	_, tb := s.activeLocation()
+	if tb == nil || tb.Root == nil {
+		return nil, nil
+	}
+	return SolveRects(tb.Root, viewport, SolveOptions{
+		Machine:      s.activeMachine,
+		ZoomNodeID:   s.zoomNodeByTab[zoomKey(s.activeMachine, tb.ID)],
+		DividerCells: -1,
+		SeamDividers: true,
+	})
+}
+
 func newTabRoot(tabID string, initialLeaf *Node) *Node {
 	children := []*Node{}
 	if initialLeaf != nil {

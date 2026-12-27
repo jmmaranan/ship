@@ -129,6 +129,7 @@ type App struct {
 	session           *ship.Session
 	cfg               ship.Config
 	pal               ship.Palette
+	theme             themeTokens
 	keymap            *compiledKeymap
 	runtimes          map[string]*paneRuntime
 	modals            []modalEntry
@@ -149,13 +150,20 @@ type App struct {
 	lastRenderAt      time.Time
 	gfx               *hostGraphics
 
-	// Input modes
+	// Input modes & Bento panel state
 	prefixArmed   bool
 	resizeMode    bool
 	scrollMode    bool
 	sidebarFocus  bool
 	sidebarSec    int // 0 = spaces, 1 = herd
 	sidebarCursor int
+	spacesFolded  bool
+	herdFolded    bool
+	drawerOpen    bool
+	drawerWidth   int
+	filesFolded   bool
+	changesFolded bool
+	drawer        drawerState
 	spinnerFrame  int
 
 	// Sync & persistence tracking
@@ -251,9 +259,12 @@ func New(opts Options) (*App, error) {
 		session:             ship.NewSession(ship.SessionOptions{DocName: docName}),
 		cfg:                 cfg,
 		pal:                 pal,
+		theme:               deriveTheme(&pal),
 		keymap:              compileKeymap(cfg.PrefixKey, cfg.Keybinds),
 		runtimes:            make(map[string]*paneRuntime),
 		outerFocused:        true,
+		drawerWidth:         defaultDrawerWidth,
+		drawer:              newDrawerState(),
 		knownMachineIDs:     make(map[string]string),
 		maxSeenDocVersion:   make(map[string]uint64),
 		docFollowupTries:    make(map[string]int),

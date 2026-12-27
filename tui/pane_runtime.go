@@ -6,8 +6,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	uv "github.com/charmbracelet/ultraviolet"
-
 	"github.com/jmmaranan/ship"
 	"github.com/jmmaranan/ship/vt"
 )
@@ -491,32 +489,30 @@ func (a *App) syncPaneSizes() {
 	if !a.outerFocused {
 		return
 	}
-	full := uv.Rect(0, 0, a.width, a.height)
-	_, _, paneArea := splitOuterViewport(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth)
-	tiles, _ := a.session.SolveActiveTab(toShipRect(paneArea), 1)
+	paneArea := a.currentBentoLayout().panes
+	tiles, _ := a.session.SolveActiveTabSeam(toShipRect(paneArea))
 	_, stackHeaders := buildStackGroups(tiles)
 	for _, tp := range tiles {
 		rt := a.runtimes[tp.TerminalAddr]
 		if rt == nil || rt.isRefused() {
 			continue
 		}
-		_, inner := paneHeaderAndInner(toUVRect(tp.Rect), stackHeaders[tp.NodeID])
+		_, inner := paneCardInner(toUVRect(tp.Rect), stackHeaders[tp.NodeID])
 		rt.resizeIfNeeded(inner.Dx(), inner.Dy(), a.outerFocused)
 	}
 }
 
 func (a *App) desiredPaneSize(addr string) (cols, rows int) {
-	full := uv.Rect(0, 0, a.width, a.height)
-	_, _, paneArea := splitOuterViewport(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth)
-	tiles, _ := a.session.SolveActiveTab(toShipRect(paneArea), 1)
+	paneArea := a.currentBentoLayout().panes
+	tiles, _ := a.session.SolveActiveTabSeam(toShipRect(paneArea))
 	_, stackHeaders := buildStackGroups(tiles)
 	for _, tp := range tiles {
 		if tp.TerminalAddr == addr {
-			_, inner := paneHeaderAndInner(toUVRect(tp.Rect), stackHeaders[tp.NodeID])
+			_, inner := paneCardInner(toUVRect(tp.Rect), stackHeaders[tp.NodeID])
 			return max(1, inner.Dx()), max(1, inner.Dy())
 		}
 	}
-	return max(1, paneArea.Dx()), max(1, paneArea.Dy()-1)
+	return max(1, paneArea.Dx()-2), max(1, paneArea.Dy()-2)
 }
 
 func safeUint16(v int) uint16 {

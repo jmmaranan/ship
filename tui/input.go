@@ -23,6 +23,9 @@ func (a *App) handleEvent(ev uv.Event) {
 			a.width = e.Width
 			a.height = e.Height
 			a.scr.Resize(e.Width, e.Height)
+			if !a.isSidebarRendered() {
+				a.sidebarFocus = false
+			}
 			a.justResized = true
 			a.uiDirty = true
 			a.gfx.clearPrevPlacements()
@@ -319,8 +322,31 @@ func (a *App) handleScrollModeKey(ev uv.KeyPressEvent) {
 	}
 }
 
+// handleSidebarFoldKey folds (h/←) or opens (l/→/Enter) the focused box and reports whether it used the key.
+func (a *App) handleSidebarFoldKey(code rune) bool {
+	folded := &a.spacesFolded
+	if a.sidebarSec == 1 {
+		folded = &a.herdFolded
+	}
+	switch code {
+	case 'h', uv.KeyLeft:
+		*folded = true
+		return true
+	case 'l', uv.KeyRight, uv.KeyEnter:
+		if *folded {
+			*folded = false
+			return true
+		}
+	}
+	// Nothing in a folded box is on screen to act on.
+	return *folded && code != uv.KeyEscape && code != uv.KeyTab && code != 'n'
+}
+
 func (a *App) handleSidebarKey(ev uv.KeyPressEvent) {
 	k := ev.Key()
+	if a.handleSidebarFoldKey(k.Code) {
+		return
+	}
 	// S5: match Kitty/legacy '*' before switch on k.Code.
 	if k.Text == "*" || k.ShiftedCode == '*' || k.Code == '*' {
 		a.sidebarPinSelected()
@@ -339,6 +365,8 @@ func (a *App) handleSidebarKey(ev uv.KeyPressEvent) {
 		a.sidebarCursor = max(0, a.sidebarCursor-1)
 	case uv.KeyEnter:
 		a.activateSidebarCursor()
+	case 'n':
+		a.actionNewSpace()
 	case 'u':
 		a.sidebarMarkSeenSelected()
 	}
@@ -482,7 +510,11 @@ func (a *App) handleMouseClick(ev uv.MouseClickEvent) {
 			return
 		}
 	}
-	paneAddr, inner, handled := a.hitmap.dispatchClick(m.X, m.Y)
+	hit := a.hitmap.dispatchClick
+	if m.Button != uv.MouseLeft {
+		hit = a.hitmap.paneAt // other buttons belong to programs; they must not press ship's own buttons
+	}
+	paneAddr, inner, handled := hit(m.X, m.Y)
 	if !handled {
 		return
 	}
