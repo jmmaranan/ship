@@ -2,7 +2,6 @@ package tui
 
 import (
 	"slices"
-	"sort"
 	"strconv"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -12,6 +11,8 @@ import (
 )
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+type uvColor = interface{ RGBA() (r, g, b, a uint32) }
 
 type sidebarSpaceItem struct {
 	machine string
@@ -96,11 +97,6 @@ func allocateSidebarBoxes(area uv.Rectangle, spaceCount int, spacesFolded, herdF
 	return spRect, herdRect
 }
 
-// listStart returns the first row to draw so that row sel stays visible in a list of n rows.
-func listStart(n, rows, sel int) int {
-	return max(0, min(sel-rows+1, n-rows))
-}
-
 func (a *App) drawSpacesBox(scr uv.Screen, box uv.Rectangle, items []sidebarSpaceItem, hits *HitMap) {
 	if box.Empty() || box.Dy() < 3 {
 		return
@@ -125,14 +121,67 @@ func (a *App) drawSpacesBox(scr uv.Screen, box uv.Rectangle, items []sidebarSpac
 	// Row 2 aligns horizontally with Tab Bar bottom border.
 	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
 	innerX, innerW := box.Min.X+1, box.Dx()-2
+	y, maxY := box.Min.Y+3, box.Max.Y-1
+	visible := max(0, maxY-y)
 	cur := a.clampPanelCursor(panelSpaces)
-	sel := slices.IndexFunc(items, func(it sidebarSpaceItem) bool { return it.machine == activeM && it.space.ID == activeS })
-	if focused {
-		sel = cur
-	}
-	for i, y := listStart(len(items), box.Dy()-4, sel), box.Min.Y+3; i < len(items) && y < box.Max.Y-1; i, y = i+1, y+1 {
+	activeIdx := slices.IndexFunc(items, func(it sidebarSpaceItem) bool { return it.machine == activeM && it.space.ID == activeS })
+	syncListScroll(&a.spacesScroll, &a.spacesScrollManual, &a.syncSpacesScroll, &a.lastSpacesActive, activeM+"/"+activeS, activeIdx, cur, len(items), visible, focused)
+	start, itemRows, more := drawerListWindow(&a.spacesScroll, len(items), visible)
+	for i := start; i < len(items) && i < start+itemRows; i++ {
 		isActive := items[i].machine == activeM && items[i].space.ID == activeS
 		a.drawSpaceRow(scr, innerX, y, innerW, i, &items[i], isActive, focused && i == cur, hits)
+		y++
+	}
+	if more > 0 {
+		drawTextAt(scr, innerX+1, y, max(1, innerW-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, innerW-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
+	}
+	hits.OnWheel(box, func(_, _, delta int) {
+		a.spacesScrollManual = true
+		a.spacesScroll = clampScroll(a.spacesScroll-wheelScrollDelta(delta, visible), len(items), visible)
+		a.markFrameDirty()
+	})
+}
+
+func wheelScrollDelta(delta, visible int) int {
+	if delta == 0 {
+		return 0
+	}
+	step := max(1, min(3, visible-1))
+	if delta > 0 {
+		return min(delta, step)
+	}
+	return -min(-delta, step)
+}
+
+func syncListScroll(
+	scroll *int,
+	manual, syncFlag *bool,
+	lastActive *string,
+	activeKey string,
+	activeIdx, cur, total, visible int,
+	focused bool,
+) {
+	if activeKey != *lastActive {
+		*lastActive = activeKey
+		*manual = false
+		if activeIdx >= 0 {
+			ensureScrollShowsCursor(scroll, activeIdx, total, visible)
+		}
+	}
+	if *syncFlag {
+		*manual = false
+		ensureScrollShowsCursor(scroll, cur, total, visible)
+		*syncFlag = false
+		return
+	}
+	if !*manual {
+		sel := activeIdx
+		if focused {
+			sel = cur
+		}
+		if sel >= 0 {
+			ensureScrollShowsCursor(scroll, sel, total, visible)
+		}
 	}
 }
 
@@ -146,25 +195,31 @@ func (a *App) drawSpacesHeader(
 ) {
 	innerX, innerW, hdrY := box.Min.X+1, box.Dx()-2, box.Min.Y+1
 	hdrFg := a.pal.Text
+	countFg := a.theme.RailMuted
 	if focused {
 		hdrFg = a.pal.Focus
+		countFg = a.pal.Subtext
 	}
+	rightLimit := innerX + innerW - 3
 	cx := innerX + 1
-	cx += drawTextAt(scr, cx, hdrY, max(1, innerW-6), "SPACES", uv.Style{Fg: hdrFg, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
-	if cx+4 < innerX+innerW-3 {
-		pw := drawTextAt(scr, cx+1, hdrY, 3, " + ", uv.Style{Fg: a.theme.GreenOnSubtle, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
+	cx += drawTextAt(scr, cx, hdrY, max(1, rightLimit-cx), "SPACES", uv.Style{Fg: hdrFg, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
+	if cx < rightLimit {
+		cx += drawTextAt(scr, cx, hdrY, max(0, rightLimit-cx), " "+strconv.Itoa(len(items)), uv.Style{Fg: countFg, Bg: a.theme.RailBg})
+	}
+	if cx+3 <= rightLimit {
+		pw := drawTextAt(scr, cx, hdrY, 3, " + ", uv.Style{Fg: a.theme.GreenOnSubtle, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
 		if pw > 0 {
-			hits.OnClick(uv.Rect(cx+1, hdrY, pw, 1), func(_, _ int) { a.actionNewSpace() })
+			hits.OnClick(uv.Rect(cx, hdrY, pw, 1), func(_, _ int) { a.actionNewSpace() })
 		}
-		cx += 1 + pw
+		cx += pw
 	}
-	if a.spacesFolded && cx+2 < innerX+innerW-3 {
+	if a.spacesFolded && cx+1 < rightLimit {
 		if name := activeSpaceName(items, activeM, activeS); name != "" {
-			rem := innerX + innerW - 3 - cx - 1
-			drawTextAt(scr, cx+1, hdrY, max(0, rem), truncateText(name, max(0, rem)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
+			rem := max(0, rightLimit-cx-1)
+			drawTextAt(scr, cx, hdrY, rem, truncateText(name, rem), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 		}
 	}
-	chevX := innerX + innerW - 3
+	chevX := rightLimit
 	drawTextAt(scr, chevX, hdrY, 3, foldChevron(a.spacesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
 	hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) {
 		a.spacesFolded = !a.spacesFolded
@@ -230,175 +285,6 @@ func (a *App) clickSidebarItem(p panelID, idx int) {
 	a.focusPanel(p)
 }
 
-func (a *App) drawHerdBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) {
-	if box.Empty() || box.Dy() < 3 {
-		return
-	}
-	hits.OnClick(box, func(_, _ int) {
-		a.focusPanel(panelHerd)
-		a.markFrameDirty()
-	})
-	focused := a.panelFocus == panelHerd
-	borderFg := a.theme.Hairline
-	if focused {
-		borderFg = a.pal.Focus
-	}
-	borderSt := uv.Style{Fg: borderFg, Bg: a.theme.RailBg}
-	drawRoundedBox(scr, box, borderSt, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
-
-	terms := a.sortedHerdTerminals()
-	a.drawHerdHeader(scr, box, countLiveTerminals(terms), focused, hits)
-	if a.herdFolded || box.Dy() < 5 {
-		return
-	}
-	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
-	innerX, innerW := box.Min.X+1, box.Dx()-2
-	activeAddr := a.activeTerminalAddr()
-	cur := a.syncHerdCursor(terms)
-	sel := slices.IndexFunc(terms, func(t ship.Terminal) bool { return t.Address == activeAddr })
-	if focused {
-		sel = cur
-	}
-	for i, y := listStart(len(terms), box.Dy()-4, sel), box.Min.Y+3; i < len(terms) && y < box.Max.Y-1; i, y = i+1, y+1 {
-		t := &terms[i]
-		a.drawHerdRow(scr, innerX, y, innerW, i, t, t.Address == activeAddr, focused && i == cur, hits)
-	}
-}
-
-func countLiveTerminals(terms []ship.Terminal) int {
-	n := 0
-	for i := range terms {
-		if terms[i].IsLive() {
-			n++
-		}
-	}
-	return n
-}
-
-func (a *App) drawHerdHeader(scr uv.Screen, box uv.Rectangle, liveCount int, focused bool, hits *HitMap) {
-	innerX, innerW, hdrY := box.Min.X+1, box.Dx()-2, box.Min.Y+1
-	hdrFg := a.pal.Text
-	if focused {
-		hdrFg = a.pal.Focus
-	}
-	cx := innerX + 1
-	cx += drawTextAt(scr, cx, hdrY, max(1, innerW-6), "HERD", uv.Style{Fg: hdrFg, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
-	drawTextAt(scr, cx, hdrY, max(0, innerX+innerW-3-cx), " "+strconv.Itoa(liveCount), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
-	chevX := innerX + innerW - 3
-	drawTextAt(scr, chevX, hdrY, 3, foldChevron(a.herdFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
-	hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) {
-		a.herdFolded = !a.herdFolded
-		a.markFrameDirty()
-	})
-}
-
-func (a *App) herdRowStyle(isActive, isCursor, isBlocked bool) (bg, markerFg uvColor, hasMarker, bold bool) {
-	switch {
-	case isCursor:
-		return a.theme.CursorRowBg, a.pal.Focus, true, true
-	case isActive:
-		return a.theme.ActiveRowBg, a.pal.Accent, true, true
-	case isBlocked:
-		return a.theme.RailRedSubtle, a.theme.RailRedFg, true, false
-	default:
-		return a.theme.RailBg, a.theme.RailMuted, false, false
-	}
-}
-
-func (a *App) drawHerdRow(scr uv.Screen, x, y, w, idx int, t *ship.Terminal, isActive, isCursor bool, hits *HitMap) {
-	ts := t.TriageState()
-	isBlocked := t.IsLive() && (ts == triageBlocked || ts == triageError)
-	rowBg, markerFg, hasMarker, bold := a.herdRowStyle(isActive, isCursor, isBlocked)
-	rowSt := uv.Style{Fg: a.pal.Text, Bg: rowBg}
-	if bold {
-		rowSt.Attrs |= uv.AttrBold
-	}
-	fillRect(scr, uv.Rect(x, y, w, 1), rowSt)
-	if hasMarker {
-		drawTextAt(scr, x, y, 1, "▎", uv.Style{Fg: markerFg, Bg: rowBg})
-	}
-
-	cx := x + 1
-	glyph, gColor := a.triageGlyphFor(t, true)
-	cx += drawTextAt(scr, cx, y, 2, glyph, uv.Style{Fg: gColor, Bg: rowBg})
-	if cx < x+w {
-		cx += drawTextAt(scr, cx, y, 1, " ", rowSt)
-	}
-	icon, brand, _ := detectProgram(t, a.cfg.IconStyle, &a.theme, &a.pal)
-	if icon != "" && cx+2 < x+w {
-		cx += drawTextAt(scr, cx, y, 2, icon, uv.Style{Fg: brand, Bg: rowBg})
-		cx += drawTextAt(scr, cx, y, 1, " ", rowSt)
-	}
-	if t.IsPinned() && cx+2 < x+w {
-		cx += drawTextAt(scr, cx, y, 1, "★", uv.Style{Fg: a.pal.Yellow, Bg: rowBg})
-	}
-
-	rightTag, rightFg, rightBold := herdRightTag(t, isBlocked, w, &a.theme)
-	if (isActive || isCursor) && !isBlocked {
-		rightFg = a.pal.Subtext // RailMuted is only tuned for the plain rail, not the raised row
-	}
-	rightW := ansi.StringWidth(rightTag)
-	nameMax := max(1, x+w-cx-rightW-1)
-	drawTextAt(scr, cx, y, nameMax, truncateText(t.DisplayName(), nameMax), rowSt)
-	if rightW > 0 {
-		rst := uv.Style{Fg: rightFg, Bg: rowBg}
-		if rightBold {
-			rst.Attrs |= uv.AttrBold
-		}
-		drawTextAt(scr, x+w-rightW-1, y, rightW, rightTag, rst)
-	}
-	addr := t.Address
-	hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) {
-		a.herdCursorAddr = addr
-		a.clickSidebarItem(panelHerd, idx)
-		a.focusOrMountTerminal(addr)
-	})
-}
-
-func herdRightTag(t *ship.Terminal, isBlocked bool, rowW int, th *themeTokens) (tag string, fg uvColor, bold bool) {
-	if isBlocked && rowW >= 20 {
-		return " wait", th.RailRedFg, true
-	}
-	if rowW >= 18 {
-		_, localID := ship.SplitAddr(t.Address)
-		if localID != "" && localID != t.DisplayName() {
-			return " " + localID, th.RailMuted, false
-		}
-	}
-	return "", th.RailMuted, false
-}
-
-func (a *App) triageGlyphFor(t *ship.Terminal, onRail bool) (glyph string, clr uvColor) {
-	muted := a.theme.CanvasMuted
-	red := a.theme.RedOnSubtle
-	if onRail {
-		muted = a.theme.RailMuted
-		red = a.theme.RailRedFg
-	}
-	if !t.IsLive() {
-		return "×", muted
-	}
-	if t.IsLost() {
-		return "?", a.theme.YellowOnSubtle
-	}
-	switch t.TriageState() {
-	case triageBlocked, triageError:
-		return "!", red
-	case triageDone:
-		return "●", a.theme.GreenOnSubtle
-	case triageWorking:
-		frame := spinnerFrames[0]
-		if a.cfg.AnimateSpinner {
-			frame = spinnerFrames[a.spinnerFrame%len(spinnerFrames)]
-		}
-		return frame, a.theme.BlueOnSubtle
-	default:
-		return "○", muted
-	}
-}
-
-type uvColor = interface{ RGBA() (r, g, b, a uint32) }
-
 func (a *App) sidebarSpacesList() []sidebarSpaceItem {
 	var out []sidebarSpaceItem
 	peers := a.session.Machines()
@@ -420,53 +306,6 @@ func (a *App) sidebarSpacesList() []sidebarSpaceItem {
 		}
 	}
 	return out
-}
-
-func (a *App) sortedHerdTerminals() []ship.Terminal {
-	mountedAll, _ := a.mountedAddrSets()
-	raw := a.session.Terminals()
-	terms := make([]ship.Terminal, 0, len(raw))
-	for i := range raw {
-		if !raw[i].IsLive() && !mountedAll[raw[i].Address] {
-			continue
-		}
-		terms = append(terms, raw[i])
-	}
-	sort.SliceStable(terms, func(i, j int) bool {
-		ri := herdPriority(&terms[i])
-		rj := herdPriority(&terms[j])
-		if ri != rj {
-			return ri < rj
-		}
-		if terms[i].IsPinned() != terms[j].IsPinned() {
-			return terms[i].IsPinned()
-		}
-		return terms[i].Address < terms[j].Address
-	})
-	return terms
-}
-
-func herdPriority(t *ship.Terminal) int {
-	if !t.IsLive() {
-		return 60
-	}
-	if t.IsLost() {
-		return 40
-	}
-	pinBoost := 0
-	if t.IsPinned() {
-		pinBoost = -1
-	}
-	switch t.TriageState() {
-	case triageBlocked, triageError:
-		return 10 + pinBoost
-	case triageDone:
-		return 20 + pinBoost
-	case triageWorking:
-		return 30 + pinBoost
-	default:
-		return 50 + pinBoost
-	}
 }
 
 func repeatChar(r rune, n int) string {

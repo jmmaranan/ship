@@ -17,23 +17,25 @@ import (
 )
 
 const (
-	frameCoalesceDelay  = 4 * time.Millisecond
-	docSaveDebounce     = 50 * time.Millisecond
-	resizeDebounce      = 16 * time.Millisecond
-	toastDuration       = 3 * time.Second
-	spinnerInterval     = 100 * time.Millisecond
-	syncTimeoutDelay    = 1050 * time.Millisecond
-	freezeWatchdogDelay = 1550 * time.Millisecond
-	attachQuietDelay    = 50 * time.Millisecond
-	attachCapDelay      = 250 * time.Millisecond
-	shutdownFlushBudget = 500 * time.Millisecond
-	reconnectMinDelay   = 250 * time.Millisecond
-	reconnectMaxDelay   = 2 * time.Second
-	reattachMinDelay    = 200 * time.Millisecond
-	reattachMaxDelay    = 2 * time.Second
-	docBackoffMinDelay  = 250 * time.Millisecond
-	docBackoffMaxDelay  = 5 * time.Second
-	maxDocFollowupTries = 3
+	frameCoalesceDelay     = 4 * time.Millisecond
+	docSaveDebounce        = 50 * time.Millisecond
+	resizeDebounce         = 16 * time.Millisecond
+	altResizeFallbackDelay = 40 * time.Millisecond
+	ownResizeEchoWindow    = 2 * time.Second
+	toastDuration          = 3 * time.Second
+	spinnerInterval        = 100 * time.Millisecond
+	syncTimeoutDelay       = 1050 * time.Millisecond
+	freezeWatchdogDelay    = 1550 * time.Millisecond
+	attachQuietDelay       = 50 * time.Millisecond
+	attachCapDelay         = 250 * time.Millisecond
+	shutdownFlushBudget    = 500 * time.Millisecond
+	reconnectMinDelay      = 250 * time.Millisecond
+	reconnectMaxDelay      = 2 * time.Second
+	reattachMinDelay       = 200 * time.Millisecond
+	reattachMaxDelay       = 2 * time.Second
+	docBackoffMinDelay     = 250 * time.Millisecond
+	docBackoffMaxDelay     = 5 * time.Second
+	maxDocFollowupTries    = 3
 
 	triageBlocked = "blocked"
 	triageError   = "error"
@@ -145,26 +147,36 @@ type App struct {
 	lastCursor        cursorSnapshot
 	cursorSaved       bool
 	justResized       bool
+	gfxNeedsRehydrate bool
 	remoteSizeYielded bool
 	uiDirty           bool
 	lastRenderAt      time.Time
 	gfx               *hostGraphics
 
 	// Input modes & Bento panel state
-	prefixArmed    bool
-	resizeMode     bool
-	scrollMode     bool
-	panelFocus     panelID
-	panelCursor    [panelCount]int
-	herdCursorAddr string
-	spacesFolded   bool
-	herdFolded     bool
-	drawerOpen     bool
-	drawerWidth    int
-	filesFolded    bool
-	changesFolded  bool
-	drawer         drawerState
-	spinnerFrame   int
+	prefixArmed        bool
+	resizeMode         bool
+	scrollMode         bool
+	panelFocus         panelID
+	panelCursor        [panelCount]int
+	spacesScroll       int
+	spacesScrollManual bool
+	lastSpacesActive   string
+	syncSpacesScroll   bool
+	herdScroll         int
+	herdScrollManual   bool
+	lastHerdActive     string
+	syncHerdScroll     bool
+	herdCursorKey      string
+	herdGroupCollapsed map[string]bool
+	spacesFolded       bool
+	herdFolded         bool
+	drawerOpen         bool
+	drawerWidth        int
+	filesFolded        bool
+	changesFolded      bool
+	drawer             drawerState
+	spinnerFrame       int
 
 	// Sync & persistence tracking
 	evStream            ship.EventStream
@@ -263,6 +275,7 @@ func New(opts Options) (*App, error) {
 		keymap:              compileKeymap(cfg.PrefixKey, cfg.Keybinds),
 		runtimes:            make(map[string]*paneRuntime),
 		outerFocused:        true,
+		herdGroupCollapsed:  make(map[string]bool),
 		drawerWidth:         defaultDrawerWidth,
 		drawer:              newDrawerState(),
 		knownMachineIDs:     make(map[string]string),

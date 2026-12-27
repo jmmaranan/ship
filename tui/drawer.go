@@ -467,7 +467,7 @@ func (a *App) drawFilesList(scr uv.Screen, box uv.Rectangle, x, y, w, maxY int, 
 		drawTextAt(scr, x+1, y, max(1, w-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, w-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 	}
 	hits.OnWheel(box, func(_, _, delta int) {
-		a.drawer.filesScroll = clampScroll(a.drawer.filesScroll-delta, len(a.drawer.files), visible)
+		a.drawer.filesScroll = clampScroll(a.drawer.filesScroll-wheelScrollDelta(delta, visible), len(a.drawer.files), visible)
 		a.markFrameDirty()
 	})
 }
@@ -557,7 +557,7 @@ func (a *App) drawChangesList(scr uv.Screen, box uv.Rectangle, x, y, w, maxY int
 		drawTextAt(scr, x+1, y, max(1, w-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, w-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 	}
 	hits.OnWheel(box, func(_, _, delta int) {
-		a.drawer.changesScroll = clampScroll(a.drawer.changesScroll-delta, len(a.drawer.changes), visible)
+		a.drawer.changesScroll = clampScroll(a.drawer.changesScroll-wheelScrollDelta(delta, visible), len(a.drawer.changes), visible)
 		a.markFrameDirty()
 	})
 }

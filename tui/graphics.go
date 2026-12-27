@@ -476,44 +476,39 @@ func (a *App) renderFrame() {
 		occluders = append(occluders, toastRect)
 	}
 
-	var preGfx, postGfx []byte
 	justResized := a.justResized
 	a.justResized = false
-	if a.gfx.isConfirmed() {
-		preGfx = a.gfx.takePreBytes()
+	rehydrateNow := (a.gfxNeedsRehydrate || justResized) && !a.resizeArmed
+	preGfx, postGfx := a.prepareFrameGraphics(rehydrateNow, visPanes, occluders)
+
+	a.updateOuterMouseMode()
+	a.updateOuterKeyboardMode()
+
+	a.flushScreenAndGraphics(justResized, rehydrateNow, preGfx, postGfx, cur)
+	a.lastRenderAt = time.Now()
+}
+
+func (a *App) prepareFrameGraphics(rehydrateNow bool, visPanes []visiblePanePlacement, occluders []uv.Rectangle) (preGfx, postGfx []byte) {
+	if !a.gfx.isConfirmed() {
+		return nil, nil
+	}
+	preGfx = a.gfx.takePreBytes()
+	switch {
+	case rehydrateNow:
+		a.gfx.clearPrevPlacements()
+		_, postGfx = a.gfx.computePlacementDiff(visPanes, occluders)
+	case !a.gfxNeedsRehydrate || !a.resizeArmed:
 		delBytes, putBytes := a.gfx.computePlacementDiff(visPanes, occluders)
 		if len(delBytes) > 0 {
 			preGfx = append(preGfx, delBytes...)
 		}
 		postGfx = putBytes
 	}
-
-	a.updateOuterMouseMode()
-	a.updateOuterKeyboardMode()
-
-	a.flushScreenAndGraphics(justResized, preGfx, postGfx, cur)
-	a.lastRenderAt = time.Now()
+	return preGfx, postGfx
 }
 
-func (a *App) flushScreenAndGraphics(justResized bool, preGfx, postGfx []byte, cur *uv.Cursor) {
-	if justResized {
-		// scr.Resize resets s.rend's cursor/SGR model and emits ESC[2J.
-		a.cursorSaved = false
-		a.lastCursor = cursorSnapshot{}
-		a.scr.Render()
-		a.writePostResizeGraphics(preGfx)
-	} else {
-		if a.cursorSaved {
-			// Restore outer terminal cursor + SGR pen to the exact post-Render state
-			// expected by ultraviolet's renderer.
-			_, _ = a.scr.WriteString("\x1b8")
-			a.cursorSaved = false
-		}
-		if len(preGfx) > 0 {
-			_, _ = a.scr.Write(preGfx)
-		}
-		a.scr.Render()
-	}
+func (a *App) flushScreenAndGraphics(justResized, rehydrateNow bool, preGfx, postGfx []byte, cur *uv.Cursor) {
+	a.renderOuterScreen(justResized, rehydrateNow, preGfx)
 	// Save s.rend's post-Render cursor + SGR once before postGfx and explicit cursor bytes.
 	_, _ = a.scr.WriteString("\x1b7")
 	a.cursorSaved = true
@@ -522,6 +517,32 @@ func (a *App) flushScreenAndGraphics(justResized bool, preGfx, postGfx []byte, c
 	}
 	a.writeOuterCursor(cur)
 	_ = a.scr.Flush()
+}
+
+func (a *App) renderOuterScreen(justResized, rehydrateNow bool, preGfx []byte) {
+	if justResized {
+		// scr.Resize resets s.rend's cursor/SGR model and emits ESC[2J.
+		a.cursorSaved = false
+		a.lastCursor = cursorSnapshot{}
+		a.scr.Render()
+		if rehydrateNow {
+			a.gfxNeedsRehydrate = false
+			a.writePostResizeGraphics(preGfx)
+		}
+		return
+	}
+	if a.cursorSaved {
+		_, _ = a.scr.WriteString("\x1b8")
+		a.cursorSaved = false
+	}
+	if len(preGfx) > 0 && !rehydrateNow {
+		_, _ = a.scr.Write(preGfx)
+	}
+	a.scr.Render()
+	if rehydrateNow {
+		a.gfxNeedsRehydrate = false
+		a.writePostResizeGraphics(preGfx)
+	}
 }
 
 func (a *App) writeOuterCursor(cur *uv.Cursor) {

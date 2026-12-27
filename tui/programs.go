@@ -21,15 +21,16 @@ type programSpec struct {
 	unicode   string
 	nerd      string
 	shortName string
+	isAgent   bool
 	colorFn   func(pal *ship.Palette, th *themeTokens) color.Color
 }
 
 var (
-	specClaude = programSpec{unicode: "✦", nerd: "\uf0e7", shortName: progClaude, colorFn: func(p *ship.Palette, _ *themeTokens) color.Color { return p.Focus }}
-	specAgy    = programSpec{unicode: "◈", nerd: "\uf135", shortName: progAgy, colorFn: func(p *ship.Palette, _ *themeTokens) color.Color { return p.Accent }}
-	specCodex  = programSpec{unicode: "⬢", nerd: "\uf121", shortName: progCodex, colorFn: func(p *ship.Palette, _ *themeTokens) color.Color { return p.Green }}
-	specGemini = programSpec{unicode: "❖", nerd: "\uf005", shortName: progGemini, colorFn: func(_ *ship.Palette, th *themeTokens) color.Color { return th.GeminiColor }}
-	specAgent  = programSpec{unicode: "◉", nerd: "\uf544", shortName: "", colorFn: func(p *ship.Palette, _ *themeTokens) color.Color { return p.Blue }}
+	specClaude = programSpec{unicode: "✦", nerd: "\uf0e7", shortName: progClaude, isAgent: true, colorFn: func(p *ship.Palette, _ *themeTokens) color.Color { return p.Focus }}
+	specAgy    = programSpec{unicode: "◈", nerd: "\uf135", shortName: progAgy, isAgent: true, colorFn: func(p *ship.Palette, _ *themeTokens) color.Color { return p.Accent }}
+	specCodex  = programSpec{unicode: "⬢", nerd: "\uf121", shortName: progCodex, isAgent: true, colorFn: func(p *ship.Palette, _ *themeTokens) color.Color { return p.Green }}
+	specGemini = programSpec{unicode: "❖", nerd: "\uf005", shortName: progGemini, isAgent: true, colorFn: func(_ *ship.Palette, th *themeTokens) color.Color { return th.GeminiColor }}
+	specAgent  = programSpec{unicode: "◉", nerd: "\uf544", shortName: "", isAgent: true, colorFn: func(p *ship.Palette, _ *themeTokens) color.Color { return p.Blue }}
 	specEditor = programSpec{unicode: "✎", nerd: "\ue62b", shortName: "", colorFn: func(p *ship.Palette, _ *themeTokens) color.Color { return p.Green }}
 	specGit    = programSpec{unicode: "⎇", nerd: "\ue702", shortName: "", colorFn: func(p *ship.Palette, _ *themeTokens) color.Color { return p.Focus }}
 	specShell  = programSpec{unicode: "❯", nerd: "\uf120", shortName: "", colorFn: func(p *ship.Palette, _ *themeTokens) color.Color { return p.Subtext }}
@@ -115,7 +116,7 @@ func firstNonEmptyCandidate(term *ship.Terminal) (spec programSpec, name string,
 	return spec, name, true
 }
 
-func detectProgram(term *ship.Terminal, iconStyle string, th *themeTokens, pal *ship.Palette) (icon string, brand color.Color, shortName string) {
+func detectProgramSpec(term *ship.Terminal) (spec programSpec, shortName string) {
 	spec, name, allowTitle := firstNonEmptyCandidate(term)
 	if allowTitle && term != nil && term.Title != "" {
 		if tSpec, tName := matchHint(term.Title); tName != "" {
@@ -125,6 +126,22 @@ func detectProgram(term *ship.Terminal, iconStyle string, th *themeTokens, pal *
 	if name == "" && term != nil {
 		name = term.DisplayName()
 	}
+	return spec, name
+}
+
+func isAgentTerminal(term *ship.Terminal) bool {
+	if term == nil || !term.IsLive() {
+		return false
+	}
+	spec, _ := detectProgramSpec(term)
+	if spec.isAgent {
+		return true
+	}
+	return spec.unicode != specShell.unicode && term.Status != nil && term.TriageState() != ""
+}
+
+func detectProgram(term *ship.Terminal, iconStyle string, th *themeTokens, pal *ship.Palette) (icon string, brand color.Color, shortName string) {
+	spec, name := detectProgramSpec(term)
 	shortName = name
 	brand = spec.colorFn(pal, th)
 	switch iconStyle {

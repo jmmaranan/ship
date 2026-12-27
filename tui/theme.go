@@ -48,32 +48,35 @@ type themeTokens struct {
 	GreenOnSubtle  color.Color
 	YellowOnSubtle color.Color
 	FocusOnSubtle  color.Color
+	FocusOnCursor  color.Color
+	CursorMuted    color.Color
+	ActiveMuted    color.Color
 	RailRedFg      color.Color
 	BarMuted       color.Color
 	RailMuted      color.Color
 	CanvasMuted    color.Color
 }
 
-func deriveTheme(pal *ship.Palette) themeTokens {
+func deriveBasePlanes(bg color.Color, bgLum float64, isLight bool) (railBg, barBg color.Color) {
 	black := color.RGBA{R: 0, G: 0, B: 0, A: 255}
+	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	switch {
+	case isLight:
+		return mixRGB(bg, black, 0.045), mixRGB(bg, black, 0.085)
+	case bgLum < nearBlackLuminance:
+		// Near-black Omarchy themes (e.g. vantablack, hackerman) elevate upward.
+		return mixRGB(bg, white, 0.045), mixRGB(bg, white, 0.075)
+	default:
+		return mixRGB(bg, black, 0.20), mixRGB(bg, black, 0.30)
+	}
+}
+
+func deriveTheme(pal *ship.Palette) themeTokens {
 	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
 	darkInk := color.RGBA{R: 0x11, G: 0x11, B: 0x1b, A: 255}
 	bgLum := luminance(pal.Bg)
 	isLight := bgLum >= 130
-
-	var railBg, barBg color.Color
-	switch {
-	case isLight:
-		railBg = mixRGB(pal.Bg, black, 0.045)
-		barBg = mixRGB(pal.Bg, black, 0.085)
-	case bgLum < nearBlackLuminance:
-		// Near-black Omarchy themes (e.g. vantablack, hackerman) elevate upward.
-		railBg = mixRGB(pal.Bg, white, 0.045)
-		barBg = mixRGB(pal.Bg, white, 0.075)
-	default:
-		railBg = mixRGB(pal.Bg, black, 0.20)
-		barBg = mixRGB(pal.Bg, black, 0.30)
-	}
+	railBg, barBg := deriveBasePlanes(pal.Bg, bgLum, isLight)
 
 	pole := color.Color(white)
 	if isLight {
@@ -86,6 +89,8 @@ func deriveTheme(pal *ship.Palette) themeTokens {
 	yellowSubtle := mixRGB(barBg, pal.Yellow, 0.18)
 	redSubtle := mixRGB(barBg, pal.Red, 0.20)
 	railRedSubtle := mixRGB(railBg, pal.Red, 0.16)
+	activeRowBg := mixRGB(railBg, pal.Accent, 0.16)
+	cursorRowBg := mixRGB(railBg, pal.Focus, 0.24)
 
 	return themeTokens{
 		isLight:        isLight,
@@ -93,8 +98,8 @@ func deriveTheme(pal *ship.Palette) themeTokens {
 		RailBg:         railBg,
 		BarBg:          barBg,
 		ChipBg:         mixRGB(barBg, pal.Text, 0.075),
-		ActiveRowBg:    mixRGB(railBg, pal.Accent, 0.16),
-		CursorRowBg:    mixRGB(railBg, pal.Focus, 0.24),
+		ActiveRowBg:    activeRowBg,
+		CursorRowBg:    cursorRowBg,
 		Hairline:       mixRGB(pal.Bg, pal.Border, 0.60),
 		AccentSubtle:   accentSubtle,
 		FocusSubtle:    focusSubtle,
@@ -109,6 +114,9 @@ func deriveTheme(pal *ship.Palette) themeTokens {
 		GreenOnSubtle:  ensureContrast(pal.Green, greenSubtle, pal.Text, pole, minPillContrast),
 		YellowOnSubtle: ensureContrast(pal.Yellow, yellowSubtle, pal.Text, pole, minPillContrast),
 		FocusOnSubtle:  ensureContrast(pal.Focus, focusSubtle, pal.Text, pole, minPillContrast),
+		FocusOnCursor:  ensureContrast(pal.Focus, cursorRowBg, pal.Text, pole, minMutedContrast),
+		CursorMuted:    ensureContrast(pal.Subtext, cursorRowBg, pal.Text, pole, minMutedContrast),
+		ActiveMuted:    ensureContrast(pal.Subtext, activeRowBg, pal.Text, pole, minMutedContrast),
 		RailRedFg:      ensureContrast(pal.Red, railRedSubtle, pal.Text, pole, minPillContrast),
 		BarMuted:       ensureContrast(pal.Muted, barBg, pal.Text, pole, minMutedContrast),
 		RailMuted:      ensureContrast(pal.Muted, railBg, pal.Text, pole, minMutedContrast),

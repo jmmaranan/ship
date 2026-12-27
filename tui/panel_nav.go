@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	uv "github.com/charmbracelet/ultraviolet"
-
-	"github.com/jmmaranan/ship"
 )
 
 type panelID uint8
@@ -263,35 +261,48 @@ func (a *App) initPanelCursorToActive(p panelID) {
 			a.panelCursor[panelSpaces] = idx
 		}
 	case panelHerd:
-		terms := a.sortedHerdTerminals()
-		activeAddr := a.activeTerminalAddr()
-		if idx := slices.IndexFunc(terms, func(t ship.Terminal) bool {
-			return t.Address == activeAddr
-		}); idx >= 0 {
-			a.panelCursor[panelHerd] = idx
-			a.herdCursorAddr = terms[idx].Address
+		rows := a.buildHerdRows()
+		if activeAddr := a.activeTerminalAddr(); activeAddr != "" {
+			a.herdCursorKey = activeAddr
 		}
+		a.syncHerdCursor(rows)
+		a.syncHerdScroll = true
 	}
 }
 
-func (a *App) syncHerdCursor(terms []ship.Terminal) int {
-	if len(terms) == 0 {
+func (a *App) syncHerdCursor(rows []herdRow) int {
+	if len(rows) == 0 {
 		a.panelCursor[panelHerd] = 0
-		a.herdCursorAddr = ""
+		a.herdCursorKey = ""
 		return 0
 	}
-	if a.herdCursorAddr != "" {
-		if idx := slices.IndexFunc(terms, func(t ship.Terminal) bool {
-			return t.Address == a.herdCursorAddr
-		}); idx >= 0 {
-			a.panelCursor[panelHerd] = idx
-			return idx
-		}
+	if idx, key, ok := a.findHerdRowByKey(rows, a.herdCursorKey); ok {
+		a.panelCursor[panelHerd] = idx
+		a.herdCursorKey = key
+		return idx
 	}
-	cur := max(0, min(a.panelCursor[panelHerd], len(terms)-1))
+	cur := max(0, min(a.panelCursor[panelHerd], len(rows)-1))
 	a.panelCursor[panelHerd] = cur
-	a.herdCursorAddr = terms[cur].Address
+	a.herdCursorKey = rows[cur].key
 	return cur
+}
+
+func (a *App) findHerdRowByKey(rows []herdRow, key string) (idx int, resolved string, ok bool) {
+	if key == "" {
+		return 0, "", false
+	}
+	if i := slices.IndexFunc(rows, func(r herdRow) bool { return r.key == key }); i >= 0 {
+		return i, key, true
+	}
+	t, exists := a.session.Terminal(key)
+	if !exists {
+		return 0, "", false
+	}
+	grpKey := herdGroupKey(herdTerminalGroupKey(&t))
+	if i := slices.IndexFunc(rows, func(r herdRow) bool { return r.key == grpKey }); i >= 0 {
+		return i, grpKey, true
+	}
+	return 0, "", false
 }
 
 func (a *App) panelFoldedPtr(p panelID) *bool {
@@ -314,7 +325,7 @@ func (a *App) panelItemCount(p panelID) int {
 	case panelSpaces:
 		return len(a.sidebarSpacesList())
 	case panelHerd:
-		return len(a.sortedHerdTerminals())
+		return len(a.buildHerdRows())
 	case panelFiles:
 		return len(a.drawer.files)
 	case panelChanges:
@@ -339,15 +350,16 @@ func (a *App) clampPanelCursor(p panelID) int {
 
 func (a *App) setPanelCursor(p panelID, idx int) {
 	if p == panelHerd {
-		terms := a.sortedHerdTerminals()
-		if len(terms) == 0 {
+		rows := a.buildHerdRows()
+		if len(rows) == 0 {
 			a.panelCursor[panelHerd] = 0
-			a.herdCursorAddr = ""
+			a.herdCursorKey = ""
 			return
 		}
-		cur := max(0, min(idx, len(terms)-1))
+		cur := max(0, min(idx, len(rows)-1))
 		a.panelCursor[panelHerd] = cur
-		a.herdCursorAddr = terms[cur].Address
+		a.herdCursorKey = rows[cur].key
+		a.syncHerdScroll = true
 		return
 	}
 	n := a.panelItemCount(p)
@@ -356,6 +368,9 @@ func (a *App) setPanelCursor(p panelID, idx int) {
 		return
 	}
 	a.panelCursor[p] = max(0, min(idx, n-1))
+	if p == panelSpaces {
+		a.syncSpacesScroll = true
+	}
 	a.markDrawerScrollSync(p)
 }
 
@@ -428,7 +443,7 @@ func (a *App) handlePanelFoldedKey(k uv.Key) bool {
 func (a *App) handlePanelMotionKey(k uv.Key) bool {
 	p := a.panelFocus
 	if p == panelHerd {
-		a.syncHerdCursor(a.sortedHerdTerminals())
+		a.syncHerdCursor(a.buildHerdRows())
 	}
 	if k.Text == "G" || k.ShiftedCode == 'G' || k.Code == 'G' || (k.Code == 'g' && k.Mod.Contains(uv.ModShift)) || k.Code == uv.KeyEnd {
 		a.setPanelCursor(p, max(0, a.panelItemCount(p)-1))
@@ -478,32 +493,71 @@ func (a *App) selectHighlightedSpace(exitPanel bool) {
 }
 
 func (a *App) handleHerdPanelKey(k uv.Key) {
+	rows := a.buildHerdRows()
+	if len(rows) == 0 {
+		if k.Code == 'h' || k.Code == uv.KeyLeft {
+			a.herdFolded = true
+		}
+		return
+	}
+	cur := a.syncHerdCursor(rows)
+	row := &rows[cur]
+	if row.isGroup {
+		a.handleHerdGroupKey(k, rows, cur)
+		return
+	}
 	if k.Text == "*" || k.ShiftedCode == '*' || k.Code == '*' {
-		a.herdActOnSelected(func(addr string) { a.togglePinTerminal(addr) })
+		a.togglePinHerdRow(rows, row)
 		return
 	}
 	switch k.Code {
 	case 'h', uv.KeyLeft:
-		a.herdFolded = true
+		parentKey := herdGroupKey(row.groupKey)
+		if idx := slices.IndexFunc(rows, func(r herdRow) bool { return r.key == parentKey }); idx >= 0 {
+			a.setPanelCursor(panelHerd, idx)
+		}
 	case 'l', uv.KeyRight:
-		a.herdActOnSelected(func(addr string) { a.focusOrMountTerminal(addr) })
+		a.focusOrMountTerminal(row.term.Address)
 	case uv.KeyEnter:
-		a.herdActOnSelected(func(addr string) {
-			a.panelFocus = panelNone
-			a.focusOrMountTerminal(addr)
-		})
+		a.panelFocus = panelNone
+		a.focusOrMountTerminal(row.term.Address)
 	case 'u':
-		a.herdActOnSelected(func(addr string) { a.maybeAdvanceSeen(addr) })
+		a.maybeAdvanceSeen(row.term.Address)
 	}
 }
 
-func (a *App) herdActOnSelected(fn func(addr string)) {
-	terms := a.sortedHerdTerminals()
-	if len(terms) == 0 {
-		return
+func (a *App) togglePinHerdRow(rows []herdRow, row *herdRow) {
+	a.herdCursorKey = row.term.Address
+	if !row.term.IsPinned() && a.herdGroupCollapsed[groupKeyPinned] {
+		pinKey := herdGroupKey(groupKeyPinned)
+		if idx := slices.IndexFunc(rows, func(r herdRow) bool { return r.key == pinKey }); idx >= 0 {
+			a.panelCursor[panelHerd] = idx
+			a.herdCursorKey = pinKey
+		}
 	}
-	cur := a.syncHerdCursor(terms)
-	fn(terms[cur].Address)
+	a.togglePinTerminal(row.term.Address)
+}
+
+func (a *App) handleHerdGroupKey(k uv.Key, rows []herdRow, cur int) {
+	row := &rows[cur]
+	switch k.Code {
+	case uv.KeyEnter, uv.KeySpace:
+		a.herdGroupCollapsed[row.groupKey] = !a.herdGroupCollapsed[row.groupKey]
+	case 'l', uv.KeyRight:
+		if a.herdGroupCollapsed[row.groupKey] {
+			a.herdGroupCollapsed[row.groupKey] = false
+			return
+		}
+		if cur+1 < len(rows) && !rows[cur+1].isGroup && rows[cur+1].groupKey == row.groupKey {
+			a.setPanelCursor(panelHerd, cur+1)
+		}
+	case 'h', uv.KeyLeft:
+		if !a.herdGroupCollapsed[row.groupKey] {
+			a.herdGroupCollapsed[row.groupKey] = true
+			return
+		}
+		a.herdFolded = true
+	}
 }
 
 func (a *App) handleFilesPanelKey(k uv.Key) {

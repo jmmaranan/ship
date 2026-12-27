@@ -24,7 +24,12 @@ func (a *App) handleEvent(ev uv.Event) {
 			a.height = e.Height
 			a.scr.Resize(e.Width, e.Height)
 			a.reconcilePanelFocus()
+			if a.outerFocused {
+				a.reclaimOwnedSizes()
+			}
+			a.syncPaneSizesMode(false)
 			a.justResized = true
+			a.gfxNeedsRehydrate = true
 			a.uiDirty = true
 			a.gfx.clearPrevPlacements()
 			a.scheduleResize()
@@ -87,14 +92,15 @@ func (a *App) handleKittyShmReply(okPayload bool) {
 
 func (a *App) handleFocusChange(focused bool) {
 	a.outerFocused = focused
+	if focused {
+		a.reclaimOwnedSizes()
+		a.syncPaneSizes()
+	}
 	// S4: herdr-core emits ESC[I / ESC[O itself on stream.Focus(bool).
 	if rt := a.activeRuntime(); rt != nil {
 		if s := rt.getStream(); s != nil {
 			_ = s.Focus(focused)
 		}
-	}
-	if focused {
-		a.syncPaneSizes()
 	}
 }
 
@@ -326,7 +332,7 @@ func (a *App) flushPendingResize() {
 			a.resizeArmed = false
 			stopTimer(a.resizeTimer)
 		}
-		a.remoteSizeYielded = false
+		a.reclaimOwnedSizes()
 		a.syncPaneSizes()
 		a.uiDirty = true
 	}

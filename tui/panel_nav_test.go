@@ -220,14 +220,15 @@ func TestPanelNavSpacesHerdLivePreviewVsEnterAndPrefixKey(t *testing.T) {
 		t.Fatalf("Enter in SPACES must select sp1 and exit panel focus: sp=%q focus=%v", spID, a.panelFocus)
 	}
 
-	// HERD: l previews t2 keeping panelHerd; Enter focuses t1 and exits panelHerd.
+	// HERD: row 0 is TERMINALS group header, row 1 is t1, row 2 is t2.
+	// Right previews t2 keeping panelHerd; k + Enter focuses t1 and exits panelHerd.
 	a.focusPanel(panelHerd)
-	a.panelCursor[panelHerd] = 1 // t2
+	a.setPanelCursor(panelHerd, 2) // t2
 	a.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyRight}))
 	if a.activeTerminalAddr() != "t2" || a.panelFocus != panelHerd {
 		t.Fatalf("Right in HERD must preview t2 while staying in panelHerd: addr=%q focus=%v", a.activeTerminalAddr(), a.panelFocus)
 	}
-	a.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'g'})) // Home -> t1
+	a.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'k'})) // up -> t1
 	a.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
 	if a.activeTerminalAddr() != "t1" || a.panelFocus != panelNone {
 		t.Fatalf("Enter in HERD must focus t1 and exit panel focus: addr=%q focus=%v", a.activeTerminalAddr(), a.panelFocus)
@@ -477,11 +478,11 @@ func TestPanelNavR2S1S2S3FocusReleaseAndHerdSortTracking(t *testing.T) {
 		t.Fatalf("S1: new_tab from panelFiles must release panelFocus, got %v", a.panelFocus)
 	}
 
-	// S2: HERD cursor on t2 tracks t2 when t4 becomes blocked and resorts to index 0.
+	// S2: HERD cursor on t2 tracks t2 when t4 becomes blocked and resorts to index 0 (and promotes to AGENTS).
 	a.focusPanel(panelHerd)
-	a.setPanelCursor(panelHerd, 1) // t2
-	if a.herdCursorAddr != "t2" {
-		t.Fatalf("expected herdCursorAddr=t2, got %q", a.herdCursorAddr)
+	a.setPanelCursor(panelHerd, 2) // row 0 = TERMINALS header, row 1 = t1, row 2 = t2
+	if a.herdCursorKey != "t2" {
+		t.Fatalf("expected herdCursorKey=t2, got %q", a.herdCursorKey)
 	}
 	a.session.ApplyInitial(1, []ship.Terminal{
 		{Address: "t1", State: "live", Cwd: "/tmp"},
