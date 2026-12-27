@@ -99,6 +99,13 @@ func (a *App) focusPanel(p panelID) {
 	a.clampPanelCursor(p)
 }
 
+func (a *App) focusPanelSyncActive(p panelID) {
+	if a.panelFocus != p {
+		a.initPanelCursorToActive(p)
+	}
+	a.focusPanel(p)
+}
+
 func (a *App) cyclePanelFocus(delta int) {
 	vis := a.visiblePanels()
 	if len(vis) == 0 {
@@ -108,14 +115,14 @@ func (a *App) cyclePanelFocus(delta int) {
 	idx := slices.Index(vis, a.panelFocus)
 	if idx < 0 {
 		if delta < 0 {
-			a.focusPanel(vis[len(vis)-1])
+			a.focusPanelSyncActive(vis[len(vis)-1])
 		} else {
-			a.focusPanel(vis[0])
+			a.focusPanelSyncActive(vis[0])
 		}
 		return
 	}
 	next := vis[(idx+delta+len(vis))%len(vis)]
-	a.focusPanel(next)
+	a.focusPanelSyncActive(next)
 }
 
 func (a *App) actionTogglePanel(target panelID) {
@@ -259,6 +266,7 @@ func (a *App) initPanelCursorToActive(p panelID) {
 			return it.machine == activeM && it.space.ID == activeS
 		}); idx >= 0 {
 			a.panelCursor[panelSpaces] = idx
+			a.syncSpacesScroll = true
 		}
 	case panelHerd:
 		rows := a.buildHerdRows()

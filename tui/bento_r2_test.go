@@ -282,18 +282,19 @@ func TestBentoR2B6SidebarKeyboardFoldAndB7RightClickGuard(t *testing.T) {
 	if _, spID, _, _ := a.session.ActiveCursor(); spID != "sp1" {
 		t.Fatalf("Enter while folded must NOT activate hidden space sp2, got %q", spID)
 	}
-	// Tab switches to HERD (row 0 = TERMINALS group header); first Left collapses group, second Left folds HERD; l unfolds HERD.
+	// Tab switches to HERD and syncs cursor to active t1; first Left jumps to TERMINALS header, second Left collapses group, third Left folds HERD; l unfolds HERD.
 	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyTab}))
 	if a.panelFocus != panelHerd {
 		t.Fatalf("Tab from SPACES expected panelHerd, got %v", a.panelFocus)
 	}
 	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))
+	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))
 	if !a.herdGroupCollapsed[groupKeyTerminals] {
-		t.Fatal("first Left on expanded HERD group header must collapse group")
+		t.Fatal("Left on expanded HERD group header must collapse group")
 	}
 	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))
 	if !a.herdFolded {
-		t.Fatal("second Left on collapsed HERD group header must fold HERD")
+		t.Fatal("Left on collapsed HERD group header must fold HERD")
 	}
 	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: 'l'}))
 	if a.herdFolded {

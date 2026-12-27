@@ -211,7 +211,7 @@ func (a *App) drawHerdBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) {
 		return
 	}
 	hits.OnClick(box, func(_, _ int) {
-		a.focusPanel(panelHerd)
+		a.focusPanelSyncActive(panelHerd)
 		a.markFrameDirty()
 	})
 	focused := a.panelFocus == panelHerd

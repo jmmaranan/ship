@@ -644,3 +644,48 @@ func TestPanelNavPrefixWAFDFocusFirstToggles(t *testing.T) {
 		t.Fatalf("narrow toggle_files must leave panelNone, got %v", a.panelFocus)
 	}
 }
+
+func TestPanelNavBoxClickSyncsCursorToActiveSpaceAndPane(t *testing.T) {
+	a := newTestAppInternal(t, ship.DefaultConfig())
+	a.width, a.height = 120, 28
+	a.session.ApplyInitial(0, []ship.Terminal{
+		{Address: "t1", State: "live", Cwd: "/tmp", Argv: []string{"agy"}},
+		{Address: "t2", State: "live", Cwd: "/tmp", Argv: []string{"claude"}},
+		{Address: "t3", State: "live", Cwd: "/tmp", Argv: []string{"bash"}},
+	})
+	a.session.CreateSpaceWithIDs("", "sp1", "ship", "/tmp", "tb1", "1", "t1")
+	_, _ = a.session.SplitFocused(ship.NodeRow, "t2")
+	a.session.CreateSpaceWithIDs("", "sp2", "other", "/tmp", "tb2", "1", "t3")
+
+	// Leave stale cursors pointing at sp2 (idx 1) and t3, then activate sp1 + t2 from panes.
+	a.panelCursor[panelSpaces] = 1
+	a.herdCursorKey = "t3"
+	a.session.SelectSpace("", "sp1")
+	a.session.FocusTerminal("t2")
+	a.panelFocus = panelNone
+
+	layout := a.currentBentoLayout()
+	buf := uv.NewScreenBuffer(120, 28)
+	a.hitmap.Reset()
+	a.drawSidebar(&buf, layout.side, layout.sideGap, &a.hitmap)
+	spBox, herdBox := allocateSidebarBoxes(layout.side, 2, false, false)
+
+	// Clicking empty area of HERD syncs cursor to active pane t2 (not stale t3).
+	a.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: herdBox.Min.X + 2, Y: herdBox.Max.Y - 2, Button: uv.MouseLeft}))
+	if a.panelFocus != panelHerd || a.herdCursorKey != "t2" {
+		t.Fatalf("HERD box click expected panelHerd on active t2, got focus=%v key=%q", a.panelFocus, a.herdCursorKey)
+	}
+
+	// Clicking empty area of SPACES syncs cursor to active space sp1 (idx 0, not stale idx 1).
+	a.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: spBox.Min.X + 2, Y: spBox.Max.Y - 2, Button: uv.MouseLeft}))
+	if a.panelFocus != panelSpaces || a.panelCursor[panelSpaces] != 0 {
+		t.Fatalf("SPACES box click expected panelSpaces on active sp1 (idx 0), got focus=%v cur=%d", a.panelFocus, a.panelCursor[panelSpaces])
+	}
+
+	// Tab from SPACES to HERD also syncs cursor to active pane t2 after pane focus changes to t1.
+	a.session.FocusTerminal("t1")
+	a.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyTab}))
+	if a.panelFocus != panelHerd || a.herdCursorKey != "t1" {
+		t.Fatalf("Tab into HERD expected cursor on active t1, got focus=%v key=%q", a.panelFocus, a.herdCursorKey)
+	}
+}

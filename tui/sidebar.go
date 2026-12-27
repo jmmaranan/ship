@@ -57,10 +57,10 @@ func (a *App) drawSidebar(scr uv.Screen, area, gap uv.Rectangle, hits *HitMap) {
 			pos := uv.Pos(startX, startY)
 			switch {
 			case pos.In(spRect):
-				a.focusPanel(panelSpaces)
+				a.focusPanelSyncActive(panelSpaces)
 				a.markFrameDirty()
 			case pos.In(herdRect):
-				a.focusPanel(panelHerd)
+				a.focusPanelSyncActive(panelHerd)
 				a.markFrameDirty()
 			}
 		}
@@ -132,7 +132,7 @@ func (a *App) drawSpacesBox(scr uv.Screen, box uv.Rectangle, items []sidebarSpac
 		return
 	}
 	hits.OnClick(box, func(_, _ int) {
-		a.focusPanel(panelSpaces)
+		a.focusPanelSyncActive(panelSpaces)
 		a.markFrameDirty()
 	})
 	focused := a.panelFocus == panelSpaces
