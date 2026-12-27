@@ -40,8 +40,8 @@ func newTestAppInternal(t *testing.T, cfg ship.Config) *App { //nolint:gocritic 
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	a.width = 100
-	a.height = 24
+	a.comp.width = 100
+	a.comp.height = 24
 	return a
 }
 
@@ -155,7 +155,7 @@ func TestOptionABoxedSegmentedTabsAndClickableBlockedBadge(t *testing.T) {
 
 		buf := uv.NewScreenBuffer(100, 3)
 		var hits HitMap
-		a.drawTabBar(&buf, uv.Rect(0, 0, 100, 3), &hits)
+		a.comp.drawTabBar(&buf, uv.Rect(0, 0, 100, 3), &hits)
 		topLine := lineText(&buf, 0)
 		midLine := lineText(&buf, 1)
 		botLine := lineText(&buf, 2)
@@ -172,7 +172,7 @@ func TestOptionABoxedSegmentedTabsAndClickableBlockedBadge(t *testing.T) {
 		// StatusBar shows the '! 1' triage badge respecting PillStyle, and clicking it jumps to t1.
 		sbBuf := uv.NewScreenBuffer(100, 1)
 		var sbHits HitMap
-		a.drawStatusBar(&sbBuf, uv.Rect(0, 0, 100, 1), &sbHits)
+		a.comp.drawStatusBar(&sbBuf, uv.Rect(0, 0, 100, 1), &sbHits)
 		sbLine := lineText(&sbBuf, 0)
 		if !strings.Contains(sbLine, "! 1") {
 			t.Fatalf("style %s: status bar missing '! 1': %q", style, sbLine)
@@ -221,9 +221,9 @@ func TestOptionABentoLayoutSplitAndCards(t *testing.T) {
 	_, _ = a.session.SplitFocused(ship.NodeRow, "t2")
 	buf := uv.NewScreenBuffer(100, 24)
 	var hits HitMap
-	a.drawSidebar(&buf, layout.side, layout.sideGap, &hits)
-	a.drawTabBar(&buf, layout.tabBar, &hits)
-	a.drawPaneLayer(&buf, layout.panes, &hits)
+	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &hits)
+	a.comp.drawTabBar(&buf, layout.tabBar, &hits)
+	a.comp.drawPaneLayer(&buf, layout.panes, &hits)
 
 	txt := dumpBuf(&buf)
 	for _, want := range []string{"SPACES", "HERD", "t1", "t2", "╭", "╮", "╰", "╯"} {
@@ -242,11 +242,11 @@ func TestOptionAContextualStatusBarModesAndReloadConfig(t *testing.T) {
 	area := uv.Rect(0, 0, 100, 1)
 	check := func(setup func(), want string) {
 		t.Helper()
-		a.prefixArmed, a.resizeMode, a.scrollMode, a.panelFocus = false, false, false, panelNone
+		a.input.prefixArmed, a.input.resizeMode, a.input.scrollMode, a.panels.focus = false, false, false, panelNone
 		setup()
 		buf := uv.NewScreenBuffer(100, 1)
 		var hits HitMap
-		a.drawStatusBar(&buf, area, &hits)
+		a.comp.drawStatusBar(&buf, area, &hits)
 		got := dumpBuf(&buf)
 		if !strings.Contains(got, want) {
 			t.Fatalf("status bar missing %q in %q", want, got)
@@ -254,13 +254,13 @@ func TestOptionAContextualStatusBarModesAndReloadConfig(t *testing.T) {
 	}
 	check(func() {}, "◆ ship")
 	check(func() {}, "^B prefix")
-	check(func() { a.prefixArmed = true }, "PREFIX")
-	check(func() { a.resizeMode = true }, "RESIZE")
-	check(func() { a.scrollMode = true }, "SCROLL")
-	check(func() { a.panelFocus = panelSpaces }, "SPACES")
-	check(func() { a.panelFocus = panelHerd }, "HERD")
-	check(func() { a.panelFocus = panelFiles }, "FILES")
-	check(func() { a.panelFocus = panelChanges }, "CHANGES")
+	check(func() { a.input.prefixArmed = true }, "PREFIX")
+	check(func() { a.input.resizeMode = true }, "RESIZE")
+	check(func() { a.input.scrollMode = true }, "SCROLL")
+	check(func() { a.panels.focus = panelSpaces }, "SPACES")
+	check(func() { a.panels.focus = panelHerd }, "HERD")
+	check(func() { a.panels.focus = panelFiles }, "FILES")
+	check(func() { a.panels.focus = panelChanges }, "CHANGES")
 
 	// Live applyConfig updates IconStyle, PillStyle, StatusBar, and theme cleanly.
 	cfg2 := ship.DefaultConfig()

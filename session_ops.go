@@ -135,10 +135,21 @@ func (s *Session) CreateSpace(machine, name, folder, initialTabName, initialTerm
 	return spaceID, tabID, nodeID
 }
 
+type spaceTabSpec struct {
+	spaceID        string
+	name           string
+	folder         string
+	tabID          string
+	initialTabName string
+	localID        string
+}
+
 // CreateSpaceWithIDs creates or updates spaceID/tabID with the requested name,
 // folder, and initial tab name. If a concurrent 'created' event pre-adopted
 // initialTerminalLocalID into spaceID/tabID with placeholder names, those names
 // are updated in place and the leaf is focused.
+//
+//nolint:revive // argument-limit: exported 002 Session API signature
 func (s *Session) CreateSpaceWithIDs(
 	machine, spaceID, name, folder, tabID, initialTabName, initialTerminalLocalID string,
 ) (nodeID string) {
@@ -150,7 +161,15 @@ func (s *Session) CreateSpaceWithIDs(
 	if tabID == "" {
 		tabID = s.nextID("tb", &md.Doc)
 	}
-	if existingID, ok := s.focusPreAdoptedSpace(machine, md, spaceID, name, folder, tabID, initialTabName, initialTerminalLocalID); ok {
+	spec := spaceTabSpec{
+		spaceID:        spaceID,
+		name:           name,
+		folder:         folder,
+		tabID:          tabID,
+		initialTabName: initialTabName,
+		localID:        initialTerminalLocalID,
+	}
+	if existingID, ok := s.focusPreAdoptedSpace(machine, md, &spec); ok {
 		return existingID
 	}
 	var initialLeaf *Node
@@ -162,7 +181,7 @@ func (s *Session) CreateSpaceWithIDs(
 			Content: &NodeContent{Terminal: initialTerminalLocalID},
 		}
 	}
-	s.upsertSpaceTab(md, spaceID, name, folder, tabID, initialTabName, initialLeaf)
+	s.upsertSpaceTab(md, &spec, initialLeaf)
 	s.activeMachine = machine
 	s.activeSpaceID = spaceID
 	s.activeTabID = tabID
@@ -171,57 +190,49 @@ func (s *Session) CreateSpaceWithIDs(
 	return nodeID
 }
 
-func (s *Session) focusPreAdoptedSpace(
-	machine string,
-	md *MachineDoc,
-	spaceID, name, folder, tabID, initialTabName, localID string,
-) (string, bool) {
-	if localID == "" {
+func (s *Session) focusPreAdoptedSpace(machine string, md *MachineDoc, spec *spaceTabSpec) (string, bool) {
+	if spec.localID == "" {
 		return "", false
 	}
-	delete(s.dismissed, QualifyAddr(localID, machine))
-	sp, tb, existing := md.Doc.FindTerminal(localID)
+	delete(s.dismissed, QualifyAddr(spec.localID, machine))
+	sp, tb, existing := md.Doc.FindTerminal(spec.localID)
 	if existing == nil {
 		return "", false
 	}
-	if sp.ID == spaceID || findSpaceIndex(&md.Doc, spaceID) < 0 {
-		sp.Name = name
-		sp.Folder = folder
+	if sp.ID == spec.spaceID || findSpaceIndex(&md.Doc, spec.spaceID) < 0 {
+		sp.Name = spec.name
+		sp.Folder = spec.folder
 	}
-	if tb.ID == tabID || findTabIndex(sp, tabID) < 0 {
-		tb.Name = initialTabName
+	if tb.ID == spec.tabID || findTabIndex(sp, spec.tabID) < 0 {
+		tb.Name = spec.initialTabName
 	}
 	s.FocusNode(machine, sp.ID, tb.ID, existing.ID)
 	s.markDirty(md)
 	return existing.ID, true
 }
 
-func (s *Session) upsertSpaceTab(
-	md *MachineDoc,
-	spaceID, name, folder, tabID, initialTabName string,
-	initialLeaf *Node,
-) {
-	spIdx := findSpaceIndex(&md.Doc, spaceID)
+func (s *Session) upsertSpaceTab(md *MachineDoc, spec *spaceTabSpec, initialLeaf *Node) {
+	spIdx := findSpaceIndex(&md.Doc, spec.spaceID)
 	if spIdx < 0 {
 		md.Doc.Spaces = append(md.Doc.Spaces, Space{
-			ID:     spaceID,
-			Name:   name,
-			Folder: folder,
-			Tabs:   []Tab{{ID: tabID, Name: initialTabName, Root: newTabRoot(tabID, initialLeaf)}},
+			ID:     spec.spaceID,
+			Name:   spec.name,
+			Folder: spec.folder,
+			Tabs:   []Tab{{ID: spec.tabID, Name: spec.initialTabName, Root: newTabRoot(spec.tabID, initialLeaf)}},
 		})
 		return
 	}
 	sp := &md.Doc.Spaces[spIdx]
-	sp.Name = name
-	sp.Folder = folder
-	if tbIdx := findTabIndex(sp, tabID); tbIdx >= 0 {
-		sp.Tabs[tbIdx].Name = initialTabName
+	sp.Name = spec.name
+	sp.Folder = spec.folder
+	if tbIdx := findTabIndex(sp, spec.tabID); tbIdx >= 0 {
+		sp.Tabs[tbIdx].Name = spec.initialTabName
 		if initialLeaf != nil {
-			sp.Tabs[tbIdx].Root = newTabRoot(tabID, initialLeaf)
+			sp.Tabs[tbIdx].Root = newTabRoot(spec.tabID, initialLeaf)
 		}
 		return
 	}
-	sp.Tabs = append(sp.Tabs, Tab{ID: tabID, Name: initialTabName, Root: newTabRoot(tabID, initialLeaf)})
+	sp.Tabs = append(sp.Tabs, Tab{ID: spec.tabID, Name: spec.initialTabName, Root: newTabRoot(spec.tabID, initialLeaf)})
 }
 
 // RenameSpace updates a workspace's name and marks the machine doc dirty.

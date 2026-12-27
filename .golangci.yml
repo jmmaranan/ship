@@ -24,6 +24,7 @@ linters:
     - goconst
     - gocritic
     - gocyclo
+    - interfacebloat
     - maintidx
     - nestif
     - revive
@@ -56,6 +57,8 @@ linters:
       min-complexity: 15
     gocognit:
       min-complexity: 20
+    interfacebloat:
+      max: 12
     nestif:
       min-complexity: 4
     govet:
@@ -84,8 +87,25 @@ linters:
         - name: unexported-return
         - name: indent-error-flow
         - name: errorf
+        - name: max-public-structs
+          arguments: [5]
+        - name: argument-limit
+          arguments: [6]
+        - name: function-result-limit
+          arguments: [4]
   exclusions:
     rules:
+      - path: ^service\.go$
+        linters:
+          - interfacebloat
+      - path: ^(layout|service|terminal)\.go$
+        text: max-public-structs
+        linters:
+          - revive
+      - path: _test\.go
+        text: argument-limit|max-public-structs
+        linters:
+          - revive
       - path: _test\.go
         linters:
           - dupl

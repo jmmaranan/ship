@@ -7,6 +7,8 @@ import (
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/jmmaranan/ship"
 )
 
 const (
@@ -20,37 +22,38 @@ type statusHint struct {
 	desc string
 }
 
-func (a *App) drawStatusBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
+func (c *outerCompositor) drawStatusBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
 	if area.Empty() {
 		return
 	}
+	a := c.app
 	fillRect(scr, area, uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg})
 
 	switch {
-	case a.prefixArmed:
-		a.drawModeStatusBar(scr, area, formatPrefixKey(a.cfg.PrefixKey)+" PREFIX", a.pal.AccentFg, a.pal.Focus, a.prefixModeHints())
-	case a.resizeMode:
-		a.drawModeStatusBar(scr, area, "RESIZE", a.pal.AccentFg, a.pal.Focus, []statusHint{
+	case a.input.prefixArmed:
+		c.drawModeStatusBar(scr, area, formatPrefixKey(a.cfg.PrefixKey)+" PREFIX", a.pal.AccentFg, a.pal.Focus, prefixModeHints(&a.cfg))
+	case a.input.resizeMode:
+		c.drawModeStatusBar(scr, area, "RESIZE", a.pal.AccentFg, a.pal.Focus, []statusHint{
 			{"h/← j/↓ k/↑ l/→", "resize (2, Shift 6)"},
 			{"=", "equalize"},
 			{"Esc/Enter", "done"},
 		})
-	case a.scrollMode:
+	case a.input.scrollMode:
 		pill := "SCROLL"
 		if rt := a.activeRuntime(); rt != nil && rt.vt.ScrollOffset() > 0 {
 			pill = "SCROLL +" + strconv.Itoa(rt.vt.ScrollOffset())
 		}
-		a.drawModeStatusBar(scr, area, pill, a.pal.AccentFg, a.pal.Accent, []statusHint{
+		c.drawModeStatusBar(scr, area, pill, a.pal.AccentFg, a.pal.Accent, []statusHint{
 			{"j/k", "line"},
 			{"d/u", "half-page"},
 			{"g/G", "top/end"},
 			{"drag", "copy"},
 			{"Esc/q", "exit"},
 		})
-	case a.panelFocus != panelNone:
-		a.drawModeStatusBar(scr, area, panelName(a.panelFocus), a.pal.AccentFg, a.pal.Focus, panelModeHints(a.panelFocus))
+	case a.panels.focus != panelNone:
+		c.drawModeStatusBar(scr, area, panelName(a.panels.focus), a.pal.AccentFg, a.pal.Focus, panelModeHints(a.panels.focus))
 	default:
-		a.drawIdleStatusBar(scr, area, hits)
+		c.drawIdleStatusBar(scr, area, hits)
 	}
 }
 
@@ -83,15 +86,15 @@ func panelModeHints(p panelID) []statusHint {
 	return hints
 }
 
-func (a *App) prefixModeHints() []statusHint {
+func prefixModeHints(cfg *ship.Config) []statusHint {
 	var hints []statusHint
 	add := func(key, desc string) {
 		if key != "" {
 			hints = append(hints, statusHint{key: key, desc: desc})
 		}
 	}
-	sr := a.boundKeyForAction("split_right", true)
-	sd := a.boundKeyForAction("split_down", true)
+	sr := boundKeyForAction(cfg, "split_right", true)
+	sd := boundKeyForAction(cfg, "split_down", true)
 	switch {
 	case sr != "" && sd != "":
 		add(sr+"/"+sd, "split")
@@ -100,28 +103,28 @@ func (a *App) prefixModeHints() []statusHint {
 	case sd != "":
 		add(sd, "split")
 	}
-	add(a.boundKeyForAction(actNewTab, true), hintLabelTab)
-	nt, pt := a.boundKeyForAction("next_tab", true), a.boundKeyForAction("prev_tab", true)
+	add(boundKeyForAction(cfg, actNewTab, true), hintLabelTab)
+	nt, pt := boundKeyForAction(cfg, "next_tab", true), boundKeyForAction(cfg, "prev_tab", true)
 	if nt != "" && pt != "" {
 		add(nt+"/"+pt, "tabs")
 	}
-	add(a.focusChordHint(), "focus")
-	add(a.boundKeyForAction("toggle_zoom", true), "zoom")
-	add(a.firstBoundKeyForActions([]string{actToggleSpaces, actToggleSidebar}, true), "sidebar")
-	add(a.boundKeyForAction("resize_mode", true), "resize")
-	add(a.boundKeyForAction("scroll_mode", true), "scroll")
-	add(a.boundKeyForAction("close_pane", true), "close")
-	add(a.boundKeyForAction(hintLabelDetach, true), hintLabelDetach)
+	add(focusChordHint(cfg), "focus")
+	add(boundKeyForAction(cfg, "toggle_zoom", true), "zoom")
+	add(firstBoundKeyForActions(cfg, []string{actToggleSpaces, actToggleSidebar}, true), "sidebar")
+	add(boundKeyForAction(cfg, "resize_mode", true), "resize")
+	add(boundKeyForAction(cfg, "scroll_mode", true), "scroll")
+	add(boundKeyForAction(cfg, "close_pane", true), "close")
+	add(boundKeyForAction(cfg, hintLabelDetach, true), hintLabelDetach)
 	return hints
 }
 
-func (a *App) focusChordHint() string {
+func focusChordHint(cfg *ship.Config) string {
 	actions := []string{"focus_left", "focus_down", "focus_up", "focus_right"}
 	var keys []string
 	allSingle := true
 	seen := make(map[string]bool, 4)
 	for _, act := range actions {
-		k := a.boundKeyForAction(act, true)
+		k := boundKeyForAction(cfg, act, true)
 		if k == "" || seen[k] {
 			continue
 		}
@@ -140,17 +143,17 @@ func (a *App) focusChordHint() string {
 	return strings.Join(keys, "/")
 }
 
-func (a *App) firstBoundKeyForActions(actions []string, prefixedOnly bool) string {
+func firstBoundKeyForActions(cfg *ship.Config, actions []string, prefixedOnly bool) string {
 	for _, act := range actions {
-		if k := a.boundKeyForAction(act, prefixedOnly); k != "" {
+		if k := boundKeyForAction(cfg, act, prefixedOnly); k != "" {
 			return k
 		}
 	}
 	return ""
 }
 
-func (a *App) boundKeyForAction(action string, prefixedOnly bool) string {
-	for _, kb := range a.cfg.Keybinds {
+func boundKeyForAction(cfg *ship.Config, action string, prefixedOnly bool) string {
+	for _, kb := range cfg.Keybinds {
 		if kb.Action != action {
 			continue
 		}
@@ -162,7 +165,7 @@ func (a *App) boundKeyForAction(action string, prefixedOnly bool) string {
 			continue
 		}
 		if rest, ok := strings.CutPrefix(strings.ToLower(k), "prefix+"); ok {
-			return formatPrefixKey(a.cfg.PrefixKey) + " " + shortKeyDisplay(rest)
+			return formatPrefixKey(cfg.PrefixKey) + " " + shortKeyDisplay(rest)
 		}
 		return formatPrefixKey(k)
 	}
@@ -184,10 +187,18 @@ func shortKeyDisplay(k string) string {
 	}
 }
 
-func (a *App) drawModeStatusBar(scr uv.Screen, area uv.Rectangle, pillText string, pillFg, pillBg uvColor, hints []statusHint) {
+func (c *outerCompositor) drawModeStatusBar(scr uv.Screen, area uv.Rectangle, pillText string, pillFg, pillBg uvColor, hints []statusHint) {
+	a := c.app
 	x := area.Min.X
 	y := area.Min.Y
-	x += drawPill(scr, x, y, area.Max.X-x, pillText, pillFg, pillBg, a.theme.BarBg, true, a.cfg.PillStyle)
+	x += drawPill(scr, x, y, area.Max.X-x, &pillSpec{
+		text:    pillText,
+		fg:      pillFg,
+		bg:      pillBg,
+		outerBg: a.theme.BarBg,
+		bold:    true,
+		style:   a.cfg.PillStyle,
+	})
 	if x < area.Max.X {
 		x += drawTextAt(scr, x, y, area.Max.X-x, "  ", uv.Style{Bg: a.theme.BarBg})
 	}
@@ -216,11 +227,12 @@ func (a *App) drawModeStatusBar(scr uv.Screen, area uv.Rectangle, pillText strin
 	}
 }
 
-func (a *App) drawIdleStatusBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
+func (c *outerCompositor) drawIdleStatusBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
+	a := c.app
 	pfx := formatPrefixKey(a.cfg.PrefixKey)
 	rightHints := []statusHint{{pfx, "prefix"}}
 	addIdle := func(actions []string, desc string) {
-		if k := a.firstBoundKeyForActions(actions, false); k != "" {
+		if k := firstBoundKeyForActions(&a.cfg, actions, false); k != "" {
 			rightHints = append(rightHints, statusHint{key: k, desc: desc})
 		}
 	}
@@ -230,7 +242,7 @@ func (a *App) drawIdleStatusBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) 
 	addIdle([]string{"toggle_files", "toggle_drawer"}, "files")
 	addIdle([]string{hintLabelDetach}, hintLabelDetach)
 
-	triageReserved := a.drawStatusTriageBadges(scr, area, hits)
+	triageReserved := c.drawStatusTriageBadges(scr, area, hits)
 	rightMaxX := area.Max.X - triageReserved
 	rightText := buildIdleHintText(rightHints, max(0, (rightMaxX-area.Min.X)/2+12))
 	rightW := ansi.StringWidth(rightText)
@@ -239,9 +251,9 @@ func (a *App) drawIdleStatusBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) 
 		leftMax = rightMaxX
 		rightW = 0
 	}
-	a.drawIdleStatusLeft(scr, area.Min.X+1, area.Min.Y, leftMax)
+	c.drawIdleStatusLeft(scr, area.Min.X+1, area.Min.Y, leftMax)
 	if rightW > 0 {
-		a.drawIdleStatusRight(scr, rightMaxX-rightW-1, area.Min.Y, rightMaxX, rightHints)
+		c.drawIdleStatusRight(scr, rightMaxX-rightW-1, area.Min.Y, rightMaxX, rightHints)
 	}
 }
 
@@ -252,8 +264,9 @@ type statusBadgeSeg struct {
 	onClick func(int, int)
 }
 
-func (a *App) buildStatusTriageSegs() []statusBadgeSeg {
-	blocked, working, done := a.herdCounts()
+func (c *outerCompositor) buildStatusTriageSegs() []statusBadgeSeg {
+	a := c.app
+	blocked, working, done := herdCounts(a.session)
 	var segs []statusBadgeSeg
 	if blocked > 0 {
 		segs = append(segs, statusBadgeSeg{
@@ -266,7 +279,7 @@ func (a *App) buildStatusTriageSegs() []statusBadgeSeg {
 	if working > 0 {
 		frame := spinnerFrames[0]
 		if a.cfg.AnimateSpinner {
-			frame = spinnerFrames[a.spinnerFrame%len(spinnerFrames)]
+			frame = spinnerFrames[a.panels.spinnerFrame%len(spinnerFrames)]
 		}
 		segs = append(segs, statusBadgeSeg{text: fmt.Sprintf("%s %d", frame, working), fg: a.theme.BlueOnSubtle, bg: a.theme.BlueSubtle})
 	}
@@ -276,8 +289,9 @@ func (a *App) buildStatusTriageSegs() []statusBadgeSeg {
 	return segs
 }
 
-func (a *App) drawStatusTriageBadges(scr uv.Screen, area uv.Rectangle, hits *HitMap) int {
-	segs := a.buildStatusTriageSegs()
+func (c *outerCompositor) drawStatusTriageBadges(scr uv.Screen, area uv.Rectangle, hits *HitMap) int {
+	a := c.app
+	segs := c.buildStatusTriageSegs()
 	totalW := 0
 	for i, s := range segs {
 		totalW += pillWidth(s.text, a.cfg.PillStyle)
@@ -294,7 +308,14 @@ func (a *App) drawStatusTriageBadges(scr uv.Screen, area uv.Rectangle, hits *Hit
 			x++
 		}
 		startX := x
-		w := drawPill(scr, x, area.Min.Y, area.Max.X-x, s.text, s.fg, s.bg, a.theme.BarBg, true, a.cfg.PillStyle)
+		w := drawPill(scr, x, area.Min.Y, area.Max.X-x, &pillSpec{
+			text:    s.text,
+			fg:      s.fg,
+			bg:      s.bg,
+			outerBg: a.theme.BarBg,
+			bold:    true,
+			style:   a.cfg.PillStyle,
+		})
 		if w > 0 && s.onClick != nil {
 			hits.OnClick(uv.Rect(startX, area.Min.Y, w, 1), s.onClick)
 		}
@@ -303,8 +324,8 @@ func (a *App) drawStatusTriageBadges(scr uv.Screen, area uv.Rectangle, hits *Hit
 	return totalW + 2
 }
 
-func (a *App) herdCounts() (blocked, working, done int) {
-	terms := a.session.Terminals()
+func herdCounts(sess *ship.Session) (blocked, working, done int) {
+	terms := sess.Terminals()
 	for i := range terms {
 		if !terms[i].IsLive() {
 			continue
@@ -321,23 +342,24 @@ func (a *App) herdCounts() (blocked, working, done int) {
 	return blocked, working, done
 }
 
-func (a *App) statusMachineDot(machine string) uvColor {
+func statusMachineDot(sess *ship.Session, th *themeTokens, machine string) uvColor {
 	if machine == "" {
-		return a.theme.GreenOnSubtle
+		return th.GreenOnSubtle
 	}
-	machines := a.session.Machines()
+	machines := sess.Machines()
 	for i := range machines {
 		if machines[i].Name == machine && machines[i].State != "connected" {
-			return a.theme.YellowOnSubtle
+			return th.YellowOnSubtle
 		}
 	}
-	return a.theme.GreenOnSubtle
+	return th.GreenOnSubtle
 }
 
-func (a *App) drawIdleStatusLeft(scr uv.Screen, x, y, leftMax int) {
+func (c *outerCompositor) drawIdleStatusLeft(scr uv.Screen, x, y, leftMax int) {
 	if x >= leftMax {
 		return
 	}
+	a := c.app
 	x += drawTextAt(scr, x, y, leftMax-x, "◆", uv.Style{Fg: a.pal.Accent, Bg: a.theme.BarBg, Attrs: uv.AttrBold})
 	x += drawTextAt(scr, x, y, leftMax-x, " ship · ", uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg})
 
@@ -346,7 +368,7 @@ func (a *App) drawIdleStatusLeft(scr uv.Screen, x, y, leftMax int) {
 	if mName == "" {
 		mName = "local"
 	}
-	x += drawTextAt(scr, x, y, leftMax-x, "● ", uv.Style{Fg: a.statusMachineDot(machine), Bg: a.theme.BarBg})
+	x += drawTextAt(scr, x, y, leftMax-x, "● ", uv.Style{Fg: statusMachineDot(a.session, &a.theme, machine), Bg: a.theme.BarBg})
 	x += drawTextAt(scr, x, y, leftMax-x, truncateText(mName, 14), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg})
 
 	if md, ok := a.session.Doc(machine); ok {
@@ -376,7 +398,8 @@ func (a *App) drawIdleStatusLeft(scr uv.Screen, x, y, leftMax int) {
 	drawTextAt(scr, x, y, leftMax-x, truncateText(shortenHomePath(cwd), max(1, leftMax-x)), uv.Style{Fg: a.theme.BarMuted, Bg: a.theme.BarBg})
 }
 
-func (a *App) drawIdleStatusRight(scr uv.Screen, rx, y, maxX int, hints []statusHint) {
+func (c *outerCompositor) drawIdleStatusRight(scr uv.Screen, rx, y, maxX int, hints []statusHint) {
+	a := c.app
 	keySt := uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg}
 	descSt := uv.Style{Fg: a.theme.BarMuted, Bg: a.theme.BarBg}
 	barSt := uv.Style{Fg: a.theme.Hairline, Bg: a.theme.BarBg}

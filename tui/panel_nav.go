@@ -19,6 +19,35 @@ const (
 	panelCount
 )
 
+// panelState owns 4-panel focus/cursor navigation, fold flags, HERD grouping,
+// spinner frame index, and the right-hand FILES/CHANGES drawer.
+type panelState struct {
+	app                *App
+	focus              panelID
+	cursor             [panelCount]int
+	spacesScroll       listScroll
+	herdScroll         listScroll
+	herdCursorKey      string
+	herdGroupCollapsed map[string]bool
+	spacesFolded       bool
+	herdFolded         bool
+	drawerOpen         bool
+	drawerWidth        int
+	filesFolded        bool
+	changesFolded      bool
+	spinnerFrame       int
+	drawer             drawerState
+}
+
+func newPanelState(app *App) panelState {
+	return panelState{
+		app:                app,
+		herdGroupCollapsed: make(map[string]bool),
+		drawerWidth:        defaultDrawerWidth,
+		drawer:             newDrawerState(app),
+	}
+}
+
 func panelName(p panelID) string {
 	switch p {
 	case panelSpaces:
@@ -51,8 +80,16 @@ func parsePanelArg(raw string) (panelID, bool) {
 	}
 }
 
-func (a *App) visiblePanels() []panelID {
-	layout := a.currentBentoLayout()
+func (p *panelState) isSidebarRendered() bool {
+	return !p.app.currentBentoLayout().side.Empty()
+}
+
+func (p *panelState) isDrawerRendered() bool {
+	return !p.app.currentBentoLayout().drawer.Empty()
+}
+
+func (p *panelState) visiblePanels() []panelID {
+	layout := p.app.currentBentoLayout()
 	vis := make([]panelID, 0, 4)
 	if !layout.side.Empty() {
 		vis = append(vis, panelSpaces, panelHerd)
@@ -63,246 +100,248 @@ func (a *App) visiblePanels() []panelID {
 	return vis
 }
 
-func (a *App) reconcilePanelFocus() {
-	if a.panelFocus == panelNone {
+func (p *panelState) reconcileFocus() {
+	if p.focus == panelNone {
 		return
 	}
-	layout := a.currentBentoLayout()
-	switch a.panelFocus {
+	layout := p.app.currentBentoLayout()
+	switch p.focus {
 	case panelSpaces, panelHerd:
 		if layout.side.Empty() {
 			if !layout.drawer.Empty() {
-				a.panelFocus = panelFiles
+				p.focus = panelFiles
 			} else {
-				a.panelFocus = panelNone
+				p.focus = panelNone
 			}
 		}
 	case panelFiles, panelChanges:
 		if layout.drawer.Empty() {
 			if !layout.side.Empty() {
-				a.panelFocus = panelSpaces
+				p.focus = panelSpaces
 			} else {
-				a.panelFocus = panelNone
+				p.focus = panelNone
 			}
 		}
 	}
-	if a.panelFocus != panelNone {
-		a.clampPanelCursor(a.panelFocus)
+	if p.focus != panelNone {
+		p.clampCursor(p.focus)
 	}
 }
 
-func (a *App) focusPanel(p panelID) {
-	a.panelFocus = p
-	if p == panelNone {
+func (p *panelState) focusPanel(id panelID) {
+	p.focus = id
+	if id == panelNone {
 		return
 	}
-	a.clampPanelCursor(p)
+	p.clampCursor(id)
 }
 
-func (a *App) focusPanelSyncActive(p panelID) {
-	if a.panelFocus != p {
-		a.initPanelCursorToActive(p)
+func (p *panelState) focusPanelSyncActive(id panelID) {
+	if p.focus != id {
+		p.initCursorToActive(id)
 	}
-	a.focusPanel(p)
+	p.focusPanel(id)
 }
 
-func (a *App) cyclePanelFocus(delta int) {
-	vis := a.visiblePanels()
+func (p *panelState) cycleFocus(delta int) {
+	vis := p.visiblePanels()
 	if len(vis) == 0 {
-		a.panelFocus = panelNone
+		p.focus = panelNone
 		return
 	}
-	idx := slices.Index(vis, a.panelFocus)
+	idx := slices.Index(vis, p.focus)
 	if idx < 0 {
 		if delta < 0 {
-			a.focusPanelSyncActive(vis[len(vis)-1])
+			p.focusPanelSyncActive(vis[len(vis)-1])
 		} else {
-			a.focusPanelSyncActive(vis[0])
+			p.focusPanelSyncActive(vis[0])
 		}
 		return
 	}
 	next := vis[(idx+delta+len(vis))%len(vis)]
-	a.focusPanelSyncActive(next)
+	p.focusPanelSyncActive(next)
 }
 
-func (a *App) actionTogglePanel(target panelID) {
+func (p *panelState) actionTogglePanel(target panelID) {
 	switch target {
 	case panelSpaces, panelHerd:
-		a.toggleLeftSidebarPanel(target)
+		p.toggleLeftSidebarPanel(target)
 	case panelFiles, panelChanges:
-		a.toggleRightDrawerPanel(target)
+		p.toggleRightDrawerPanel(target)
 	}
 }
 
-func (a *App) toggleLeftSidebarPanel(target panelID) {
-	if a.panelFocus == target && a.isSidebarRendered() {
+func (p *panelState) toggleLeftSidebarPanel(target panelID) {
+	a := p.app
+	if p.focus == target && p.isSidebarRendered() {
 		a.cfg.SidebarVisible = false
-		a.panelFocus = panelNone
+		p.focus = panelNone
 		a.syncPaneSizes()
-		a.markFrameDirty()
+		a.loop.markFrameDirty()
 		return
 	}
 	if !a.cfg.SidebarVisible {
 		a.cfg.SidebarVisible = true
 		a.syncPaneSizes()
 	}
-	if folded := a.panelFoldedPtr(target); folded != nil && *folded {
+	if folded := p.foldedPtr(target); folded != nil && *folded {
 		*folded = false
 	}
-	if a.isSidebarRendered() {
-		a.initPanelCursorToActive(target)
-		a.focusPanel(target)
+	if p.isSidebarRendered() {
+		p.initCursorToActive(target)
+		p.focusPanel(target)
 	} else {
-		a.panelFocus = panelNone
+		p.focus = panelNone
 	}
-	a.markFrameDirty()
+	a.loop.markFrameDirty()
 }
 
-func (a *App) toggleRightDrawerPanel(target panelID) {
-	if a.panelFocus == target && a.isDrawerRendered() {
-		a.drawerOpen = false
-		a.panelFocus = panelNone
+func (p *panelState) toggleRightDrawerPanel(target panelID) {
+	a := p.app
+	if p.focus == target && p.isDrawerRendered() {
+		p.drawerOpen = false
+		p.focus = panelNone
 		a.syncPaneSizes()
-		a.markFrameDirty()
+		a.loop.markFrameDirty()
 		return
 	}
-	if !a.drawerOpen {
-		a.drawerOpen = true
-		a.drawer.loaded = false
-		a.maybeRefreshDrawer()
+	if !p.drawerOpen {
+		p.drawerOpen = true
+		p.drawer.loaded = false
+		p.drawer.maybeRefresh()
 		a.syncPaneSizes()
 	}
-	if folded := a.panelFoldedPtr(target); folded != nil && *folded {
+	if folded := p.foldedPtr(target); folded != nil && *folded {
 		*folded = false
 	}
-	if a.isDrawerRendered() {
-		a.focusPanel(target)
+	if p.isDrawerRendered() {
+		p.focusPanel(target)
 	} else {
-		a.panelFocus = panelNone
+		p.focus = panelNone
 	}
-	a.markFrameDirty()
+	a.loop.markFrameDirty()
 }
 
-func (a *App) actionFocusSidebar(args map[string]any) {
-	if p, ok := parsePanelArg(argString(args, "panel")); ok {
-		a.focusExplicitPanel(p)
+func (p *panelState) actionFocusSidebar(args map[string]any) {
+	if target, ok := parsePanelArg(argString(args, "panel")); ok {
+		p.focusExplicitPanel(target)
 		return
 	}
-	if !a.cfg.SidebarVisible {
-		a.cfg.SidebarVisible = true
-		a.syncPaneSizes()
+	if !p.app.cfg.SidebarVisible {
+		p.app.cfg.SidebarVisible = true
+		p.app.syncPaneSizes()
 	}
-	if !a.isSidebarRendered() {
-		a.reconcilePanelFocus()
+	if !p.isSidebarRendered() {
+		p.reconcileFocus()
 		return
 	}
-	if a.panelFocus == panelSpaces {
-		a.initPanelCursorToActive(panelHerd)
-		a.focusPanel(panelHerd)
+	if p.focus == panelSpaces {
+		p.initCursorToActive(panelHerd)
+		p.focusPanel(panelHerd)
 		return
 	}
-	a.initPanelCursorToActive(panelSpaces)
-	a.focusPanel(panelSpaces)
+	p.initCursorToActive(panelSpaces)
+	p.focusPanel(panelSpaces)
 }
 
-func (a *App) actionFocusDrawer(args map[string]any) {
-	if p, ok := parsePanelArg(argString(args, "panel")); ok {
-		a.focusExplicitPanel(p)
+func (p *panelState) actionFocusDrawer(args map[string]any) {
+	if target, ok := parsePanelArg(argString(args, "panel")); ok {
+		p.focusExplicitPanel(target)
 		return
 	}
-	if !a.drawerOpen {
-		a.drawerOpen = true
-		a.drawer.loaded = false
-		a.maybeRefreshDrawer()
-		a.syncPaneSizes()
+	if !p.drawerOpen {
+		p.drawerOpen = true
+		p.drawer.loaded = false
+		p.drawer.maybeRefresh()
+		p.app.syncPaneSizes()
 	}
-	if !a.isDrawerRendered() {
-		a.reconcilePanelFocus()
+	if !p.isDrawerRendered() {
+		p.reconcileFocus()
 		return
 	}
-	if a.panelFocus == panelFiles {
-		a.focusPanel(panelChanges)
+	if p.focus == panelFiles {
+		p.focusPanel(panelChanges)
 		return
 	}
-	a.focusPanel(panelFiles)
+	p.focusPanel(panelFiles)
 }
 
-func (a *App) focusExplicitPanel(p panelID) {
-	switch p {
+func (p *panelState) focusExplicitPanel(target panelID) {
+	switch target {
 	case panelNone:
-		a.panelFocus = panelNone
+		p.focus = panelNone
 	case panelSpaces, panelHerd:
-		if !a.cfg.SidebarVisible {
-			a.cfg.SidebarVisible = true
-			a.syncPaneSizes()
+		if !p.app.cfg.SidebarVisible {
+			p.app.cfg.SidebarVisible = true
+			p.app.syncPaneSizes()
 		}
-		if a.isSidebarRendered() {
-			a.initPanelCursorToActive(p)
-			a.focusPanel(p)
+		if p.isSidebarRendered() {
+			p.initCursorToActive(target)
+			p.focusPanel(target)
 		} else {
-			a.reconcilePanelFocus()
+			p.reconcileFocus()
 		}
 	case panelFiles, panelChanges:
-		if !a.drawerOpen {
-			a.drawerOpen = true
-			a.drawer.loaded = false
-			a.maybeRefreshDrawer()
-			a.syncPaneSizes()
+		if !p.drawerOpen {
+			p.drawerOpen = true
+			p.drawer.loaded = false
+			p.drawer.maybeRefresh()
+			p.app.syncPaneSizes()
 		}
-		if a.isDrawerRendered() {
-			a.focusPanel(p)
+		if p.isDrawerRendered() {
+			p.focusPanel(target)
 		} else {
-			a.reconcilePanelFocus()
+			p.reconcileFocus()
 		}
 	}
 }
 
-func (a *App) initPanelCursorToActive(p panelID) {
-	switch p {
+func (p *panelState) initCursorToActive(id panelID) {
+	switch id {
 	case panelSpaces:
-		items := a.sidebarSpacesList()
-		activeM, activeS, _, _ := a.session.ActiveCursor()
+		items := p.sidebarSpacesList()
+		activeM, activeS, _, _ := p.app.session.ActiveCursor()
 		if idx := slices.IndexFunc(items, func(it sidebarSpaceItem) bool {
 			return it.machine == activeM && it.space.ID == activeS
 		}); idx >= 0 {
-			a.panelCursor[panelSpaces] = idx
-			a.syncSpacesScroll = true
+			p.cursor[panelSpaces] = idx
+			p.spacesScroll.syncNext = true
 		}
 	case panelHerd:
-		rows := a.buildHerdRows()
-		if activeAddr := a.activeTerminalAddr(); activeAddr != "" {
-			a.herdCursorKey = activeAddr
+		rows := p.buildHerdRows()
+		if activeAddr := p.app.activeTerminalAddr(); activeAddr != "" {
+			p.herdCursorKey = activeAddr
 		}
-		a.syncHerdCursor(rows)
-		a.syncHerdScroll = true
+		p.syncHerdCursor(rows)
+		p.herdScroll.syncNext = true
 	}
 }
 
-func (a *App) syncHerdCursor(rows []herdRow) int {
+func (p *panelState) syncHerdCursor(rows []herdRow) int {
 	if len(rows) == 0 {
-		a.panelCursor[panelHerd] = 0
-		a.herdCursorKey = ""
+		p.cursor[panelHerd] = 0
+		p.herdCursorKey = ""
 		return 0
 	}
-	if idx, key, ok := a.findHerdRowByKey(rows, a.herdCursorKey); ok {
-		a.panelCursor[panelHerd] = idx
-		a.herdCursorKey = key
+	if idx, key, ok := p.findHerdRowByKey(rows, p.herdCursorKey); ok {
+		p.cursor[panelHerd] = idx
+		p.herdCursorKey = key
 		return idx
 	}
-	cur := max(0, min(a.panelCursor[panelHerd], len(rows)-1))
-	a.panelCursor[panelHerd] = cur
-	a.herdCursorKey = rows[cur].key
+	cur := max(0, min(p.cursor[panelHerd], len(rows)-1))
+	p.cursor[panelHerd] = cur
+	p.herdCursorKey = rows[cur].key
 	return cur
 }
 
-func (a *App) findHerdRowByKey(rows []herdRow, key string) (idx int, resolved string, ok bool) {
+func (p *panelState) findHerdRowByKey(rows []herdRow, key string) (idx int, resolved string, ok bool) {
 	if key == "" {
 		return 0, "", false
 	}
 	if i := slices.IndexFunc(rows, func(r herdRow) bool { return r.key == key }); i >= 0 {
 		return i, key, true
 	}
-	t, exists := a.session.Terminal(key)
+	t, exists := p.app.session.Terminal(key)
 	if !exists {
 		return 0, "", false
 	}
@@ -313,123 +352,118 @@ func (a *App) findHerdRowByKey(rows []herdRow, key string) (idx int, resolved st
 	return 0, "", false
 }
 
-func (a *App) panelFoldedPtr(p panelID) *bool {
-	switch p {
+func (p *panelState) foldedPtr(id panelID) *bool {
+	switch id {
 	case panelSpaces:
-		return &a.spacesFolded
+		return &p.spacesFolded
 	case panelHerd:
-		return &a.herdFolded
+		return &p.herdFolded
 	case panelFiles:
-		return &a.filesFolded
+		return &p.filesFolded
 	case panelChanges:
-		return &a.changesFolded
+		return &p.changesFolded
 	default:
 		return nil
 	}
 }
 
-func (a *App) panelItemCount(p panelID) int {
-	switch p {
+func (p *panelState) itemCount(id panelID) int {
+	switch id {
 	case panelSpaces:
-		return len(a.sidebarSpacesList())
+		return len(p.sidebarSpacesList())
 	case panelHerd:
-		return len(a.buildHerdRows())
+		return len(p.buildHerdRows())
 	case panelFiles:
-		return len(a.drawer.files)
+		return len(p.drawer.files)
 	case panelChanges:
-		return len(a.drawer.changes)
+		return len(p.drawer.changes)
 	default:
 		return 0
 	}
 }
 
-func (a *App) clampPanelCursor(p panelID) int {
-	if p == panelNone || p >= panelCount {
+func (p *panelState) clampCursor(id panelID) int {
+	if id == panelNone || id >= panelCount {
 		return 0
 	}
-	n := a.panelItemCount(p)
+	n := p.itemCount(id)
 	if n == 0 {
-		a.panelCursor[p] = 0
+		p.cursor[id] = 0
 		return 0
 	}
-	a.panelCursor[p] = max(0, min(a.panelCursor[p], n-1))
-	return a.panelCursor[p]
+	p.cursor[id] = max(0, min(p.cursor[id], n-1))
+	return p.cursor[id]
 }
 
-func (a *App) setPanelCursor(p panelID, idx int) {
-	if p == panelHerd {
-		rows := a.buildHerdRows()
+func (p *panelState) setCursor(id panelID, idx int) {
+	if id == panelHerd {
+		rows := p.buildHerdRows()
 		if len(rows) == 0 {
-			a.panelCursor[panelHerd] = 0
-			a.herdCursorKey = ""
+			p.cursor[panelHerd] = 0
+			p.herdCursorKey = ""
 			return
 		}
 		cur := max(0, min(idx, len(rows)-1))
-		a.panelCursor[panelHerd] = cur
-		a.herdCursorKey = rows[cur].key
-		a.syncHerdScroll = true
+		p.cursor[panelHerd] = cur
+		p.herdCursorKey = rows[cur].key
+		p.herdScroll.syncNext = true
 		return
 	}
-	n := a.panelItemCount(p)
+	n := p.itemCount(id)
 	if n == 0 {
-		a.panelCursor[p] = 0
+		p.cursor[id] = 0
 		return
 	}
-	a.panelCursor[p] = max(0, min(idx, n-1))
-	if p == panelSpaces {
-		a.syncSpacesScroll = true
-	}
-	a.markDrawerScrollSync(p)
-}
-
-func (a *App) markDrawerScrollSync(p panelID) {
-	switch p {
+	p.cursor[id] = max(0, min(idx, n-1))
+	switch id {
+	case panelSpaces:
+		p.spacesScroll.syncNext = true
 	case panelFiles:
-		a.drawer.syncFilesScroll = true
+		p.drawer.filesScroll.syncNext = true
 	case panelChanges:
-		a.drawer.syncChangesScroll = true
+		p.drawer.changesScroll.syncNext = true
 	}
 }
 
-func (a *App) refreshDrawerForce() {
-	a.drawer.loaded = false
-	a.maybeRefreshDrawer()
+func (p *panelState) refreshDrawerForce() {
+	p.drawer.loaded = false
+	p.drawer.maybeRefresh()
 }
 
-func (a *App) handlePanelKey(ev uv.KeyPressEvent) {
+func (p *panelState) handleKey(ev uv.KeyPressEvent) {
 	k := ev.Key()
 	if k.Code == uv.KeyTab {
 		if k.Mod.Contains(uv.ModShift) {
-			a.cyclePanelFocus(-1)
+			p.cycleFocus(-1)
 		} else {
-			a.cyclePanelFocus(1)
+			p.cycleFocus(1)
 		}
 		return
 	}
 	if k.Code == uv.KeyEscape || k.Code == 'q' {
-		a.panelFocus = panelNone
+		p.focus = panelNone
 		return
 	}
-	if a.handlePanelFoldedKey(k) {
+	if p.handleFoldedKey(k) {
 		return
 	}
-	if a.handlePanelMotionKey(k) {
+	if p.handleMotionKey(k) {
 		return
 	}
-	switch a.panelFocus {
+	switch p.focus {
 	case panelSpaces:
-		a.handleSpacesPanelKey(k)
+		p.handleSpacesKey(k)
 	case panelHerd:
-		a.handleHerdPanelKey(k)
+		p.handleHerdKey(k)
 	case panelFiles:
-		a.handleFilesPanelKey(k)
+		p.handleFilesKey(k)
 	case panelChanges:
-		a.handleChangesPanelKey(k)
+		p.handleChangesKey(k)
 	}
 }
 
-func (a *App) handlePanelFoldedKey(k uv.Key) bool {
-	folded := a.panelFoldedPtr(a.panelFocus)
+func (p *panelState) handleFoldedKey(k uv.Key) bool {
+	folded := p.foldedPtr(p.focus)
 	if folded == nil || !*folded {
 		return false
 	}
@@ -437,244 +471,244 @@ func (a *App) handlePanelFoldedKey(k uv.Key) bool {
 	case 'l', uv.KeyRight, 'j', uv.KeyDown, uv.KeyEnter:
 		*folded = false
 	case 'n':
-		if a.panelFocus == panelSpaces {
-			a.actionNewSpace()
+		if p.focus == panelSpaces {
+			p.app.sync.actionNewSpace()
 		}
 	case 'r':
-		if a.panelFocus == panelFiles || a.panelFocus == panelChanges {
-			a.refreshDrawerForce()
+		if p.focus == panelFiles || p.focus == panelChanges {
+			p.refreshDrawerForce()
 		}
 	}
 	return true
 }
 
-func (a *App) handlePanelMotionKey(k uv.Key) bool {
-	p := a.panelFocus
-	if p == panelHerd {
-		a.syncHerdCursor(a.buildHerdRows())
+func (p *panelState) handleMotionKey(k uv.Key) bool {
+	id := p.focus
+	if id == panelHerd {
+		p.syncHerdCursor(p.buildHerdRows())
 	}
 	if k.Text == "G" || k.ShiftedCode == 'G' || k.Code == 'G' || (k.Code == 'g' && k.Mod.Contains(uv.ModShift)) || k.Code == uv.KeyEnd {
-		a.setPanelCursor(p, max(0, a.panelItemCount(p)-1))
+		p.setCursor(id, max(0, p.itemCount(id)-1))
 		return true
 	}
 	switch k.Code {
 	case 'j', uv.KeyDown:
-		a.setPanelCursor(p, a.clampPanelCursor(p)+1)
+		p.setCursor(id, p.clampCursor(id)+1)
 		return true
 	case 'k', uv.KeyUp:
-		a.setPanelCursor(p, a.clampPanelCursor(p)-1)
+		p.setCursor(id, p.clampCursor(id)-1)
 		return true
 	case 'g', uv.KeyHome:
-		a.setPanelCursor(p, 0)
+		p.setCursor(id, 0)
 		return true
 	default:
 		return false
 	}
 }
 
-func (a *App) handleSpacesPanelKey(k uv.Key) {
+func (p *panelState) handleSpacesKey(k uv.Key) {
 	switch k.Code {
 	case 'h', uv.KeyLeft:
-		a.spacesFolded = true
+		p.spacesFolded = true
 	case 'l', uv.KeyRight:
-		a.selectHighlightedSpace(false)
+		p.selectHighlightedSpace(false)
 	case uv.KeyEnter:
-		a.selectHighlightedSpace(true)
+		p.selectHighlightedSpace(true)
 	case 'n':
-		a.actionNewSpace()
+		p.app.sync.actionNewSpace()
 	}
 }
 
-func (a *App) selectHighlightedSpace(exitPanel bool) {
-	items := a.sidebarSpacesList()
+func (p *panelState) selectHighlightedSpace(exitPanel bool) {
+	items := p.sidebarSpacesList()
 	if len(items) == 0 {
 		return
 	}
-	it := items[a.clampPanelCursor(panelSpaces)]
-	a.session.SelectSpace(it.machine, it.space.ID)
+	it := items[p.clampCursor(panelSpaces)]
+	p.app.session.SelectSpace(it.machine, it.space.ID)
 	if exitPanel {
-		a.panelFocus = panelNone
+		p.focus = panelNone
 	}
-	a.reconcileAttachments()
-	a.syncPaneSizes()
-	a.maybeRefreshDrawer()
+	p.app.sync.reconcileAttachments()
+	p.app.syncPaneSizes()
+	p.drawer.maybeRefresh()
 }
 
-func (a *App) handleHerdPanelKey(k uv.Key) {
-	rows := a.buildHerdRows()
+func (p *panelState) handleHerdKey(k uv.Key) {
+	rows := p.buildHerdRows()
 	if len(rows) == 0 {
 		if k.Code == 'h' || k.Code == uv.KeyLeft {
-			a.herdFolded = true
+			p.herdFolded = true
 		}
 		return
 	}
-	cur := a.syncHerdCursor(rows)
+	cur := p.syncHerdCursor(rows)
 	row := &rows[cur]
 	if row.isGroup {
-		a.handleHerdGroupKey(k, rows, cur)
+		p.handleHerdGroupKey(k, rows, cur)
 		return
 	}
 	if k.Text == "*" || k.ShiftedCode == '*' || k.Code == '*' {
-		a.togglePinHerdRow(rows, row)
+		p.togglePinHerdRow(rows, row)
 		return
 	}
 	switch k.Code {
 	case 'h', uv.KeyLeft:
 		parentKey := herdGroupKey(row.groupKey)
 		if idx := slices.IndexFunc(rows, func(r herdRow) bool { return r.key == parentKey }); idx >= 0 {
-			a.setPanelCursor(panelHerd, idx)
+			p.setCursor(panelHerd, idx)
 		}
 	case 'l', uv.KeyRight:
-		a.focusOrMountTerminal(row.term.Address)
+		p.app.focusOrMountTerminal(row.term.Address)
 	case uv.KeyEnter:
-		a.panelFocus = panelNone
-		a.focusOrMountTerminal(row.term.Address)
+		p.focus = panelNone
+		p.app.focusOrMountTerminal(row.term.Address)
 	case 'u':
-		a.maybeAdvanceSeen(row.term.Address)
+		p.app.sync.maybeAdvanceSeen(row.term.Address)
 	}
 }
 
-func (a *App) togglePinHerdRow(rows []herdRow, row *herdRow) {
-	a.herdCursorKey = row.term.Address
-	if !row.term.IsPinned() && a.herdGroupCollapsed[groupKeyPinned] {
+func (p *panelState) togglePinHerdRow(rows []herdRow, row *herdRow) {
+	p.herdCursorKey = row.term.Address
+	if !row.term.IsPinned() && p.herdGroupCollapsed[groupKeyPinned] {
 		pinKey := herdGroupKey(groupKeyPinned)
 		if idx := slices.IndexFunc(rows, func(r herdRow) bool { return r.key == pinKey }); idx >= 0 {
-			a.panelCursor[panelHerd] = idx
-			a.herdCursorKey = pinKey
+			p.cursor[panelHerd] = idx
+			p.herdCursorKey = pinKey
 		}
 	}
-	a.togglePinTerminal(row.term.Address)
+	p.app.sync.togglePinTerminal(row.term.Address)
 }
 
-func (a *App) handleHerdGroupKey(k uv.Key, rows []herdRow, cur int) {
+func (p *panelState) handleHerdGroupKey(k uv.Key, rows []herdRow, cur int) {
 	row := &rows[cur]
 	switch k.Code {
 	case uv.KeyEnter, uv.KeySpace:
-		a.herdGroupCollapsed[row.groupKey] = !a.herdGroupCollapsed[row.groupKey]
+		p.herdGroupCollapsed[row.groupKey] = !p.herdGroupCollapsed[row.groupKey]
 	case 'l', uv.KeyRight:
-		if a.herdGroupCollapsed[row.groupKey] {
-			a.herdGroupCollapsed[row.groupKey] = false
+		if p.herdGroupCollapsed[row.groupKey] {
+			p.herdGroupCollapsed[row.groupKey] = false
 			return
 		}
 		if cur+1 < len(rows) && !rows[cur+1].isGroup && rows[cur+1].groupKey == row.groupKey {
-			a.setPanelCursor(panelHerd, cur+1)
+			p.setCursor(panelHerd, cur+1)
 		}
 	case 'h', uv.KeyLeft:
-		if !a.herdGroupCollapsed[row.groupKey] {
-			a.herdGroupCollapsed[row.groupKey] = true
+		if !p.herdGroupCollapsed[row.groupKey] {
+			p.herdGroupCollapsed[row.groupKey] = true
 			return
 		}
-		a.herdFolded = true
+		p.herdFolded = true
 	}
 }
 
-func (a *App) handleFilesPanelKey(k uv.Key) {
+func (p *panelState) handleFilesKey(k uv.Key) {
 	switch k.Code {
 	case 'l', uv.KeyRight:
-		a.filesStepRight()
+		p.filesStepRight()
 	case 'h', uv.KeyLeft:
-		a.filesStepLeft()
+		p.filesStepLeft()
 	case uv.KeyEnter:
-		a.filesToggleOrToast()
+		p.filesToggleOrToast()
 	case 'r':
-		a.refreshDrawerForce()
+		p.refreshDrawerForce()
 	}
 }
 
-func (a *App) filesStepRight() {
-	if len(a.drawer.files) == 0 {
+func (p *panelState) filesStepRight() {
+	if len(p.drawer.files) == 0 {
 		return
 	}
-	cur := a.clampPanelCursor(panelFiles)
-	ent := a.drawer.files[cur]
+	cur := p.clampCursor(panelFiles)
+	ent := p.drawer.files[cur]
 	switch {
-	case ent.isDir && !a.drawer.expanded[ent.relPath]:
-		a.drawer.expanded[ent.relPath] = true
-		a.refreshDrawerFilesOnly(ent.relPath)
-	case ent.isDir && cur+1 < len(a.drawer.files) && a.drawer.files[cur+1].depth > ent.depth:
-		a.setPanelCursor(panelFiles, cur+1)
+	case ent.isDir && !p.drawer.expanded[ent.relPath]:
+		p.drawer.expanded[ent.relPath] = true
+		p.drawer.refreshFilesOnly(ent.relPath)
+	case ent.isDir && cur+1 < len(p.drawer.files) && p.drawer.files[cur+1].depth > ent.depth:
+		p.setCursor(panelFiles, cur+1)
 	case !ent.isDir:
-		a.showToastNow(ent.relPath, false)
+		p.app.showToastNow(ent.relPath, false)
 	}
 }
 
-func (a *App) filesStepLeft() {
-	if len(a.drawer.files) == 0 {
-		a.filesFolded = true
+func (p *panelState) filesStepLeft() {
+	if len(p.drawer.files) == 0 {
+		p.filesFolded = true
 		return
 	}
-	cur := a.clampPanelCursor(panelFiles)
-	ent := a.drawer.files[cur]
-	if ent.isDir && a.drawer.expanded[ent.relPath] {
-		a.drawer.expanded[ent.relPath] = false
-		a.refreshDrawerFilesOnly(ent.relPath)
+	cur := p.clampCursor(panelFiles)
+	ent := p.drawer.files[cur]
+	if ent.isDir && p.drawer.expanded[ent.relPath] {
+		p.drawer.expanded[ent.relPath] = false
+		p.drawer.refreshFilesOnly(ent.relPath)
 		return
 	}
 	if ent.depth > 0 {
 		for i := cur - 1; i >= 0; i-- {
-			if a.drawer.files[i].isDir && a.drawer.files[i].depth == ent.depth-1 {
-				a.setPanelCursor(panelFiles, i)
+			if p.drawer.files[i].isDir && p.drawer.files[i].depth == ent.depth-1 {
+				p.setCursor(panelFiles, i)
 				return
 			}
 		}
 	}
-	a.filesFolded = true
+	p.filesFolded = true
 }
 
-func (a *App) filesToggleOrToast() {
-	if len(a.drawer.files) == 0 {
+func (p *panelState) filesToggleOrToast() {
+	if len(p.drawer.files) == 0 {
 		return
 	}
-	ent := a.drawer.files[a.clampPanelCursor(panelFiles)]
+	ent := p.drawer.files[p.clampCursor(panelFiles)]
 	if ent.isDir {
-		a.drawer.expanded[ent.relPath] = !a.drawer.expanded[ent.relPath]
-		a.refreshDrawerFilesOnly(ent.relPath)
+		p.drawer.expanded[ent.relPath] = !p.drawer.expanded[ent.relPath]
+		p.drawer.refreshFilesOnly(ent.relPath)
 		return
 	}
-	a.showToastNow(ent.relPath, false)
+	p.app.showToastNow(ent.relPath, false)
 }
 
-func (a *App) handleChangesPanelKey(k uv.Key) {
+func (p *panelState) handleChangesKey(k uv.Key) {
 	switch k.Code {
 	case 'h', uv.KeyLeft:
-		a.changesFolded = true
+		p.changesFolded = true
 	case 'l', uv.KeyRight, uv.KeyEnter:
-		a.revealHighlightedChangeInFiles()
+		p.revealHighlightedChangeInFiles()
 	case 'r':
-		a.refreshDrawerForce()
+		p.refreshDrawerForce()
 	}
 }
 
-func (a *App) revealHighlightedChangeInFiles() {
-	if len(a.drawer.changes) == 0 {
+func (p *panelState) revealHighlightedChangeInFiles() {
+	if len(p.drawer.changes) == 0 {
 		return
 	}
-	ch := a.drawer.changes[a.clampPanelCursor(panelChanges)]
+	ch := p.drawer.changes[p.clampCursor(panelChanges)]
 	repoPath := path.Clean(strings.TrimPrefix(ch.path, "./"))
 	if repoPath == "." || repoPath == "" {
 		return
 	}
 	rel := repoPath
-	if a.drawer.gitPrefix != "" {
-		if !strings.HasPrefix(repoPath, a.drawer.gitPrefix) {
-			a.showToastNow(repoPath+" (outside current folder)", false)
+	if p.drawer.gitPrefix != "" {
+		if !strings.HasPrefix(repoPath, p.drawer.gitPrefix) {
+			p.app.showToastNow(repoPath+" (outside current folder)", false)
 			return
 		}
-		rel = path.Clean(strings.TrimPrefix(repoPath, a.drawer.gitPrefix))
+		rel = path.Clean(strings.TrimPrefix(repoPath, p.drawer.gitPrefix))
 		if rel == "." || rel == "" {
 			return
 		}
 	}
-	if a.drawer.expanded == nil {
-		a.drawer.expanded = make(map[string]bool)
+	if p.drawer.expanded == nil {
+		p.drawer.expanded = make(map[string]bool)
 	}
 	parts := strings.Split(rel, "/")
 	for i := 1; i < len(parts); i++ {
-		a.drawer.expanded[strings.Join(parts[:i], "/")] = true
+		p.drawer.expanded[strings.Join(parts[:i], "/")] = true
 	}
 	missMsg := ch.path + " (not in list)"
 	if strings.Contains(ch.code, "D") {
 		missMsg = ch.path + " (deleted)"
 	}
-	a.refreshDrawerFilesReveal(rel, missMsg)
+	p.drawer.refreshFilesReveal(rel, missMsg)
 }

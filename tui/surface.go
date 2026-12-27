@@ -101,8 +101,8 @@ func computeBentoLayout(
 }
 
 func (a *App) currentBentoLayout() bentoLayout {
-	full := uv.Rect(0, 0, a.width, a.height)
-	return computeBentoLayout(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth, a.drawerOpen, a.drawerWidth, a.cfg.StatusBar)
+	full := uv.Rect(0, 0, a.comp.width, a.comp.height)
+	return computeBentoLayout(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth, a.panels.drawerOpen, a.panels.drawerWidth, a.cfg.StatusBar)
 }
 
 func drawRoundedBox(scr uv.Screen, area uv.Rectangle, borderSt, fillSt uv.Style) {
@@ -222,10 +222,11 @@ func badgeStyle(fg, bg color.Color, bold bool) lipgloss.Style {
 	return s
 }
 
-func (a *App) drawModals(scr uv.Screen, full uv.Rectangle, hits *HitMap) []uv.Rectangle {
+func (c *outerCompositor) drawModals(scr uv.Screen, full uv.Rectangle, hits *HitMap) []uv.Rectangle {
+	a := c.app
 	dimScreen(scr, full)
-	rects := make([]uv.Rectangle, 0, len(a.modals))
-	for _, entry := range a.modals {
+	rects := make([]uv.Rectangle, 0, len(a.input.modals))
+	for _, entry := range a.input.modals {
 		m := entry.modal
 		// Isolate underlying chrome/panes from stray clicks and wheel events.
 		hits.OnClick(full, func(_, _ int) {})
@@ -244,7 +245,8 @@ func (a *App) drawModals(scr uv.Screen, full uv.Rectangle, hits *HitMap) []uv.Re
 	return rects
 }
 
-func (a *App) drawToast(scr uv.Screen, full, bottom uv.Rectangle) uv.Rectangle {
+func (c *outerCompositor) drawToast(scr uv.Screen, full, bottom uv.Rectangle) uv.Rectangle {
+	a := c.app
 	if !a.toast.visible || a.toast.text == "" || full.Dx() < 10 || full.Dy() < 3 {
 		return uv.Rectangle{}
 	}

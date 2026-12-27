@@ -22,25 +22,8 @@ type freezeSnapshot struct {
 	graphics *GraphicsSnapshot
 }
 
-type freezeState struct {
-	active        bool
-	snap          freezeSnapshot
-	attachHold    bool
-	pendingTarget bool
-	pendingCols   int
-	pendingRows   int
-	pendingUntil  time.Time
-	resizeUntil   time.Time
-	sbGuardUntil  time.Time
-	priorTextRows int
-	collapseHold  bool
-	inPaintState  bool
-	sawPaintWrite bool
-
-	syncOpenedAt time.Time
-
+type sbGuardState struct {
 	// Post-resize CSI 3 J primary-screen scrollback preservation (#70).
-	ed2Pushed         bool
 	hasPreED2         bool
 	preED2SBLen       int
 	absorbNextED2     bool
@@ -59,6 +42,24 @@ type freezeState struct {
 	lastCheckHasScr   bool
 	lastCheckSBPushed int
 	unprovenPushed    int
+}
+
+type freezeState struct {
+	active        bool
+	snap          freezeSnapshot
+	attachHold    bool
+	pendingTarget bool
+	pendingCols   int
+	pendingRows   int
+	pendingUntil  time.Time
+	resizeUntil   time.Time
+	sbGuardUntil  time.Time
+	priorTextRows int
+	collapseHold  bool
+	inPaintState  bool
+	sawPaintWrite bool
+	syncOpenedAt  time.Time
+	sb            sbGuardState
 }
 
 func (p *PaneVT) nowTime() time.Time {
@@ -176,10 +177,10 @@ func (p *PaneVT) armPostResizeLocked(captured bool) {
 		p.freeze.resizeUntil = until
 	}
 	p.freeze.sbGuardUntil = until
-	if p.freeze.minGuardCols == 0 {
-		p.freeze.minGuardCols = p.emu.Width()
+	if p.freeze.sb.minGuardCols == 0 {
+		p.freeze.sb.minGuardCols = p.emu.Width()
 	} else {
-		p.freeze.minGuardCols = min(p.freeze.minGuardCols, p.emu.Width())
+		p.freeze.sb.minGuardCols = min(p.freeze.sb.minGuardCols, p.emu.Width())
 	}
 	if captured {
 		rows := countTextRows(p.freeze.snap.cells, p.freeze.snap.cols, p.freeze.snap.rows)

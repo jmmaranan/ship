@@ -429,7 +429,7 @@ func (p *PaneVT) writeSingleChunkLocked(chunk []byte, startEsc escScanState) {
 	p.gfx.hookScrolledUp = 0
 	p.gfx.flushPendingCursor(p.emu)
 	afterLen := p.emu.ScrollbackLen()
-	if p.freeze.absorbNextED2 {
+	if p.freeze.sb.absorbNextED2 {
 		p.finishAbsorbED2Locked(afterLen)
 	}
 	p.applyMainScreenScrollDeltasLocked(beforeLen, afterLen, userOffset, hookScrolled, fullRegion)

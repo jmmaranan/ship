@@ -13,11 +13,21 @@ import (
 	"github.com/jmmaranan/ship"
 )
 
+func initTestBG(t *testing.T, q *loopQueue) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	q.bgCtx = ctx
+	q.bgCancel = cancel
+	t.Cleanup(func() {
+		cancel()
+		q.wg.Wait()
+	})
+}
+
 func TestBentoR2B1B2DrawerLifecycle(t *testing.T) {
 	emptyDir := t.TempDir()
 	a := newTestAppInternal(t, ship.DefaultConfig())
-	a.bgCtx, a.bgCancel = context.WithCancel(context.Background())
-	defer a.bgCancel()
+	initTestBG(t, &a.loop)
 	a.session.ApplyInitial(0, []ship.Terminal{{Address: "t1", State: "live", Cwd: emptyDir}})
 	a.session.CreateSpaceWithIDs("", "sp1", "local", emptyDir, "tb1", "1", "t1")
 	a.session.SelectSpace("", "sp1")
@@ -25,36 +35,36 @@ func TestBentoR2B1B2DrawerLifecycle(t *testing.T) {
 	// B1: open drawer on empty directory -> triggers exactly one refresh; while in-flight
 	// or once loaded (even with 0 files), subsequent maybeRefreshDrawer calls are no-ops.
 	a.actionToggleDrawer()
-	if !a.drawerOpen || a.drawer.gen != 1 {
-		t.Fatalf("expected drawer open with gen=1, open=%v gen=%d", a.drawerOpen, a.drawer.gen)
+	if !a.panels.drawerOpen || a.panels.drawer.gen != 1 {
+		t.Fatalf("expected drawer open with gen=1, open=%v gen=%d", a.panels.drawerOpen, a.panels.drawer.gen)
 	}
-	a.maybeRefreshDrawer()
-	if a.drawer.gen != 1 {
-		t.Fatalf("in-flight refresh must not retrigger: gen=%d", a.drawer.gen)
+	a.panels.drawer.maybeRefresh()
+	if a.panels.drawer.gen != 1 {
+		t.Fatalf("in-flight refresh must not retrigger: gen=%d", a.panels.drawer.gen)
 	}
-	a.wg.Wait()
-	a.drainPosts()
-	if !a.drawer.loaded || a.drawer.inFlight || len(a.drawer.files) != 0 {
-		t.Fatalf("expected loaded empty dir snapshot, got loaded=%v inFlight=%v files=%d", a.drawer.loaded, a.drawer.inFlight, len(a.drawer.files))
+	a.loop.wg.Wait()
+	a.loop.drainPosts()
+	if !a.panels.drawer.loaded || a.panels.drawer.inFlight || len(a.panels.drawer.files) != 0 {
+		t.Fatalf("expected loaded empty dir snapshot, got loaded=%v inFlight=%v files=%d", a.panels.drawer.loaded, a.panels.drawer.inFlight, len(a.panels.drawer.files))
 	}
 	for range 5 {
-		a.maybeRefreshDrawer()
+		a.panels.drawer.maybeRefresh()
 	}
-	if a.drawer.gen != 1 {
-		t.Fatalf("empty dir with loaded=true must not refresh storm: gen=%d", a.drawer.gen)
+	if a.panels.drawer.gen != 1 {
+		t.Fatalf("empty dir with loaded=true must not refresh storm: gen=%d", a.panels.drawer.gen)
 	}
 
 	// B2: close and reopen resets loaded=false and fetches fresh snapshot once.
 	a.actionToggleDrawer()
-	if a.drawerOpen {
+	if a.panels.drawerOpen {
 		t.Fatal("expected drawer closed")
 	}
 	a.actionToggleDrawer()
-	if !a.drawerOpen || a.drawer.gen != 2 {
-		t.Fatalf("reopening drawer must refresh once: open=%v gen=%d", a.drawerOpen, a.drawer.gen)
+	if !a.panels.drawerOpen || a.panels.drawer.gen != 2 {
+		t.Fatalf("reopening drawer must refresh once: open=%v gen=%d", a.panels.drawerOpen, a.panels.drawer.gen)
 	}
-	a.wg.Wait()
-	a.drainPosts()
+	a.loop.wg.Wait()
+	a.loop.drainPosts()
 }
 
 func TestBentoR2B10RemoteDrawerReset(t *testing.T) {
@@ -65,21 +75,21 @@ func TestBentoR2B10RemoteDrawerReset(t *testing.T) {
 	})
 	a.session.CreateSpaceWithIDs("", "sp1", "local", "/tmp", "tb1", "1", "t1")
 	a.session.CreateSpaceWithIDs("peer", "sp2", "remote", "/srv/remote", "tb2", "2", "peer/t2")
-	a.drawerOpen = true
-	a.drawer.cwd = "/tmp"
-	a.drawer.loaded = true
-	a.drawer.branch = "feat/local-branch"
-	a.drawer.files = []drawerFileEntry{{relPath: "a.go", name: "a.go"}}
-	a.drawer.changes = []drawerChangeEntry{{code: "M", path: "a.go"}}
-	genBefore := a.drawer.gen
+	a.panels.drawerOpen = true
+	a.panels.drawer.cwd = "/tmp"
+	a.panels.drawer.loaded = true
+	a.panels.drawer.branch = "feat/local-branch"
+	a.panels.drawer.files = []drawerFileEntry{{relPath: "a.go", name: "a.go"}}
+	a.panels.drawer.changes = []drawerChangeEntry{{code: "M", path: "a.go"}}
+	genBefore := a.panels.drawer.gen
 
 	a.session.SelectSpace("peer", "sp2")
-	a.maybeRefreshDrawer()
-	if !a.drawer.remote || a.drawer.branch != "" || a.drawer.cwd != "" {
-		t.Fatalf("remote switch must clear remote/branch/cwd: %+v", a.drawer)
+	a.panels.drawer.maybeRefresh()
+	if !a.panels.drawer.remote || a.panels.drawer.branch != "" || a.panels.drawer.cwd != "" {
+		t.Fatalf("remote switch must clear remote/branch/cwd: %+v", a.panels.drawer)
 	}
-	if len(a.drawer.files) != 0 || len(a.drawer.changes) != 0 || a.drawer.loaded || a.drawer.gen != genBefore+1 {
-		t.Fatalf("remote switch must clear files/changes/loaded and bump gen: %+v", a.drawer)
+	if len(a.panels.drawer.files) != 0 || len(a.panels.drawer.changes) != 0 || a.panels.drawer.loaded || a.panels.drawer.gen != genBefore+1 {
+		t.Fatalf("remote switch must clear files/changes/loaded and bump gen: %+v", a.panels.drawer)
 	}
 }
 
@@ -160,21 +170,21 @@ func TestBentoR2B4LocalReportedCwdURLDecoding(t *testing.T) {
 	a.runtimes["t1"] = rt
 
 	_, _ = rt.vt.Write([]byte("\x1b]7;file://localhost/tmp/decoded%20dir\x07"))
-	if got := a.activeCwdOrDefault(); got != "/tmp/decoded dir" {
+	if got := a.sync.activeCwdOrDefault(); got != "/tmp/decoded dir" {
 		t.Fatalf("activeCwdOrDefault = %q, want /tmp/decoded dir", got)
 	}
-	if _, got := a.activeDrawerContext(); got != "/tmp/decoded dir" {
+	if _, got := a.panels.drawer.activeContext(); got != "/tmp/decoded dir" {
 		t.Fatalf("activeDrawerContext = %q, want /tmp/decoded dir", got)
 	}
 	buf := uv.NewScreenBuffer(100, 1)
 	var hits HitMap
-	a.drawStatusBar(&buf, uv.Rect(0, 0, 100, 1), &hits)
+	a.comp.drawStatusBar(&buf, uv.Rect(0, 0, 100, 1), &hits)
 	if !strings.Contains(dumpBuf(&buf), "decoded dir") {
 		t.Fatalf("statusbar missing decoded OSC 7 cwd: %q", dumpBuf(&buf))
 	}
 
 	_, _ = rt.vt.Write([]byte("\x1b]7;file://other-ssh-host/etc\x07"))
-	if got := a.activeCwdOrDefault(); got != "/fallback" {
+	if got := a.sync.activeCwdOrDefault(); got != "/fallback" {
 		t.Fatalf("foreign OSC 7 must fall back to core cwd, got %q", got)
 	}
 }
@@ -183,8 +193,8 @@ func TestBentoR2B5StackHeaderBelowSplitWinsOverSeamDrag(t *testing.T) {
 	cfg := ship.DefaultConfig()
 	cfg.SidebarVisible = false
 	a := newTestAppInternal(t, cfg)
-	a.width = 100
-	a.height = 28
+	a.comp.width = 100
+	a.comp.height = 28
 	a.session.ApplyInitial(0, []ship.Terminal{
 		{Address: "t1", State: "live", Cwd: "/tmp", Argv: []string{"-bash"}},
 		{Address: "t2", State: "live", Cwd: "/tmp", Argv: []string{"-zsh"}},
@@ -228,8 +238,8 @@ func TestBentoR2B5StackHeaderBelowSplitWinsOverSeamDrag(t *testing.T) {
 
 	layout := a.currentBentoLayout()
 	buf := uv.NewScreenBuffer(100, 28)
-	a.hitmap.Reset()
-	a.drawPaneLayer(&buf, layout.panes, &a.hitmap)
+	a.input.hitmap.Reset()
+	a.comp.drawPaneLayer(&buf, layout.panes, &a.input.hitmap)
 
 	// Find the stack header row containing "2:" and click it with MouseLeft.
 	tabX, tabY := -1, -1
@@ -244,7 +254,7 @@ func TestBentoR2B5StackHeaderBelowSplitWinsOverSeamDrag(t *testing.T) {
 	if tabY < 0 {
 		t.Fatalf("stack header row with 2: tab not found:\n%s", dumpBuf(&buf))
 	}
-	a.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: tabX, Y: tabY, Button: uv.MouseLeft}))
+	a.input.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: tabX, Y: tabY, Button: uv.MouseLeft}))
 	if _, _, _, activeNode := a.session.ActiveCursor(); activeNode != "p3" {
 		t.Fatalf("clicking stack tab below upper pane must focus p3 (not start seam drag), got %q", activeNode)
 	}
@@ -252,8 +262,8 @@ func TestBentoR2B5StackHeaderBelowSplitWinsOverSeamDrag(t *testing.T) {
 
 func TestBentoR2B6SidebarKeyboardFoldAndB7RightClickGuard(t *testing.T) {
 	a := newTestAppInternal(t, ship.DefaultConfig())
-	a.width = 120
-	a.height = 28
+	a.comp.width = 120
+	a.comp.height = 28
 	a.session.ApplyInitial(0, []ship.Terminal{
 		{Address: "t1", State: "live", Cwd: "/tmp"},
 		{Address: "t2", State: "live", Cwd: "/tmp"},
@@ -265,39 +275,39 @@ func TestBentoR2B6SidebarKeyboardFoldAndB7RightClickGuard(t *testing.T) {
 	a.session.SelectSpace("", "sp1")
 
 	// B6: SPACES h folds, k while folded does not move cursor, Enter unfolds without activating hidden row.
-	a.panelFocus = panelSpaces
-	a.panelCursor[panelSpaces] = 1 // points at sp2 ("beta")
-	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: 'h'}))
-	if !a.spacesFolded {
+	a.panels.focus = panelSpaces
+	a.panels.cursor[panelSpaces] = 1 // points at sp2 ("beta")
+	a.panels.handleKey(uv.KeyPressEvent(uv.Key{Code: 'h'}))
+	if !a.panels.spacesFolded {
 		t.Fatal("h in SPACES must fold SPACES")
 	}
-	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: 'k'}))
-	if a.panelCursor[panelSpaces] != 1 {
-		t.Fatalf("k while folded must be ignored, cursor=%d", a.panelCursor[panelSpaces])
+	a.panels.handleKey(uv.KeyPressEvent(uv.Key{Code: 'k'}))
+	if a.panels.cursor[panelSpaces] != 1 {
+		t.Fatalf("k while folded must be ignored, cursor=%d", a.panels.cursor[panelSpaces])
 	}
-	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
-	if a.spacesFolded {
+	a.panels.handleKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
+	if a.panels.spacesFolded {
 		t.Fatal("Enter while folded must unfold SPACES")
 	}
 	if _, spID, _, _ := a.session.ActiveCursor(); spID != "sp1" {
 		t.Fatalf("Enter while folded must NOT activate hidden space sp2, got %q", spID)
 	}
 	// Tab switches to HERD and syncs cursor to active t1; first Left jumps to TERMINALS header, second Left collapses group, third Left folds HERD; l unfolds HERD.
-	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyTab}))
-	if a.panelFocus != panelHerd {
-		t.Fatalf("Tab from SPACES expected panelHerd, got %v", a.panelFocus)
+	a.panels.handleKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyTab}))
+	if a.panels.focus != panelHerd {
+		t.Fatalf("Tab from SPACES expected panelHerd, got %v", a.panels.focus)
 	}
-	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))
-	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))
-	if !a.herdGroupCollapsed[groupKeyTerminals] {
+	a.panels.handleKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))
+	a.panels.handleKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))
+	if !a.panels.herdGroupCollapsed[groupKeyTerminals] {
 		t.Fatal("Left on expanded HERD group header must collapse group")
 	}
-	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))
-	if !a.herdFolded {
+	a.panels.handleKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))
+	if !a.panels.herdFolded {
 		t.Fatal("Left on collapsed HERD group header must fold HERD")
 	}
-	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: 'l'}))
-	if a.herdFolded {
+	a.panels.handleKey(uv.KeyPressEvent(uv.Key{Code: 'l'}))
+	if a.panels.herdFolded {
 		t.Fatal("l in HERD must unfold HERD")
 	}
 
@@ -306,19 +316,19 @@ func TestBentoR2B6SidebarKeyboardFoldAndB7RightClickGuard(t *testing.T) {
 	a.session.SelectTab("", "sp2", "tb3")
 	layout := a.currentBentoLayout()
 	buf := uv.NewScreenBuffer(120, 28)
-	a.hitmap.Reset()
-	a.drawTabBar(&buf, layout.tabBar, &a.hitmap)
+	a.input.hitmap.Reset()
+	a.comp.drawTabBar(&buf, layout.tabBar, &a.input.hitmap)
 	row1 := lineText(&buf, 1)
 	xIdx := strings.Index(row1, "×")
 	if xIdx < 0 {
 		t.Fatalf("active tab '×' not found in %q", row1)
 	}
 	xCol := len([]rune(row1[:xIdx]))
-	a.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: xCol, Y: 1, Button: uv.MouseRight}))
+	a.input.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: xCol, Y: 1, Button: uv.MouseRight}))
 	if md, _ := a.session.Doc(""); len(md.Doc.Spaces[1].Tabs) != 2 {
 		t.Fatal("MouseRight on tab '×' must NOT close the tab")
 	}
-	a.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: xCol, Y: 1, Button: uv.MouseLeft}))
+	a.input.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: xCol, Y: 1, Button: uv.MouseLeft}))
 	if md, _ := a.session.Doc(""); len(md.Doc.Spaces[1].Tabs) != 1 {
 		t.Fatal("MouseLeft on tab '×' must close the tab")
 	}
@@ -327,16 +337,16 @@ func TestBentoR2B6SidebarKeyboardFoldAndB7RightClickGuard(t *testing.T) {
 func TestBentoR2B8B9ViewportClampDrawerWheelAndSidebarScroll(t *testing.T) {
 	// B8: 5-row window hides side & drawer and clears panelFocus.
 	a := newTestAppInternal(t, ship.DefaultConfig())
-	a.width = 100
-	a.height = 5
-	a.panelFocus = panelSpaces
-	a.drawerOpen = true
+	a.comp.width = 100
+	a.comp.height = 5
+	a.panels.focus = panelSpaces
+	a.panels.drawerOpen = true
 	layout5 := a.currentBentoLayout()
 	if !layout5.side.Empty() || !layout5.drawer.Empty() {
 		t.Fatalf("5-row window must hide side & drawer: side=%v drawer=%v", layout5.side, layout5.drawer)
 	}
-	a.renderFrame()
-	if a.panelFocus != panelNone {
+	a.comp.renderFrame()
+	if a.panels.focus != panelNone {
 		t.Fatal("renderFrame on 5-row window must clear panelFocus when side is hidden")
 	}
 
@@ -347,31 +357,31 @@ func TestBentoR2B8B9ViewportClampDrawerWheelAndSidebarScroll(t *testing.T) {
 	}
 
 	// Drawer wheel scrolling + overflow indicator for FILES and CHANGES.
-	a.width = 120
-	a.height = 24
-	a.drawerOpen = true
-	a.drawer.files = nil
-	a.drawer.changes = nil
+	a.comp.width = 120
+	a.comp.height = 24
+	a.panels.drawerOpen = true
+	a.panels.drawer.files = nil
+	a.panels.drawer.changes = nil
 	for i := range 20 {
 		name := "file-" + strconv.Itoa(i) + ".go"
-		a.drawer.files = append(a.drawer.files, drawerFileEntry{relPath: name, name: name})
-		a.drawer.changes = append(a.drawer.changes, drawerChangeEntry{code: "M", path: name})
+		a.panels.drawer.files = append(a.panels.drawer.files, drawerFileEntry{relPath: name, name: name})
+		a.panels.drawer.changes = append(a.panels.drawer.changes, drawerChangeEntry{code: "M", path: name})
 	}
 	layout := a.currentBentoLayout()
 	buf := uv.NewScreenBuffer(120, 24)
-	a.hitmap.Reset()
-	a.drawDrawer(&buf, layout.drawer, layout.drawerGap, &a.hitmap)
+	a.input.hitmap.Reset()
+	a.panels.drawer.drawDrawer(&buf, layout.drawer, layout.drawerGap, &a.input.hitmap)
 	if !strings.Contains(dumpBuf(&buf), "↓ +") {
 		t.Fatalf("expected overflow indicator in drawer:\n%s", dumpBuf(&buf))
 	}
 	filesBox, changesBox := allocateDrawerBoxes(layout.drawer, false, false)
-	a.handleMouseWheel(uv.MouseWheelEvent(uv.Mouse{X: filesBox.Min.X + 2, Y: filesBox.Min.Y + 4, Button: uv.MouseWheelDown}))
-	if a.drawer.filesScroll != 3 {
-		t.Fatalf("FILES wheel down expected filesScroll=3, got %d", a.drawer.filesScroll)
+	a.input.handleMouseWheel(uv.MouseWheelEvent(uv.Mouse{X: filesBox.Min.X + 2, Y: filesBox.Min.Y + 4, Button: uv.MouseWheelDown}))
+	if a.panels.drawer.filesScroll.offset != 3 {
+		t.Fatalf("FILES wheel down expected filesScroll=3, got %d", a.panels.drawer.filesScroll.offset)
 	}
-	a.handleMouseWheel(uv.MouseWheelEvent(uv.Mouse{X: changesBox.Min.X + 2, Y: changesBox.Min.Y + 4, Button: uv.MouseWheelDown}))
-	if a.drawer.changesScroll != 3 {
-		t.Fatalf("CHANGES wheel down expected changesScroll=3, got %d", a.drawer.changesScroll)
+	a.input.handleMouseWheel(uv.MouseWheelEvent(uv.Mouse{X: changesBox.Min.X + 2, Y: changesBox.Min.Y + 4, Button: uv.MouseWheelDown}))
+	if a.panels.drawer.changesScroll.offset != 3 {
+		t.Fatalf("CHANGES wheel down expected changesScroll=3, got %d", a.panels.drawer.changesScroll.offset)
 	}
 
 	// Sidebar active-row scroll (listStart) + Subtext right ID on active HERD row.
@@ -388,7 +398,7 @@ func TestBentoR2B8B9ViewportClampDrawerWheelAndSidebarScroll(t *testing.T) {
 	a.session.SelectSpace("", "sp10")
 	buf = uv.NewScreenBuffer(120, 24)
 	var hits HitMap
-	a.drawSidebar(&buf, layout.side, layout.sideGap, &hits)
+	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &hits)
 	rendered := dumpBuf(&buf)
 	assertContainsAll(t, "scrolled sidebar", rendered, "space-10", "t10")
 }

@@ -11,6 +11,33 @@ import (
 
 const sidebarToggleW = 4 // " << " or " >> "
 
+type tabBarFrame struct {
+	box      uv.Rectangle
+	minX     int
+	maxX     int
+	y        int
+	boxed    bool
+	borderSt uv.Style
+}
+
+type tabRangeDraw struct {
+	x, y, tabMaxX int
+	machine       string
+	spaceID       string
+	items         []tabMeasure
+	startIdx      int
+	endIdx        int
+}
+
+type tabSegDraw struct {
+	x, y, w int
+	label   string
+	fg      uvColor
+	machine string
+	spaceID string
+	tabID   string
+}
+
 func sidebarToggleLabel(collapseLeft bool) string {
 	if collapseLeft {
 		return " << "
@@ -18,10 +45,11 @@ func sidebarToggleLabel(collapseLeft bool) string {
 	return " >> "
 }
 
-func (a *App) drawTabBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
+func (c *outerCompositor) drawTabBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
 	if area.Empty() || area.Dx() < 4 {
 		return
 	}
+	a := c.app
 	boxed := area.Dy() >= 3
 	borderSt := uv.Style{Fg: a.theme.Hairline, Bg: a.theme.BarBg}
 	fillSt := uv.Style{Fg: a.pal.Text, Bg: a.theme.BarBg}
@@ -31,45 +59,44 @@ func (a *App) drawTabBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
 		fillRect(scr, area, fillSt)
 	}
 
-	rowY := area.Min.Y
-	minX := area.Min.X
-	maxX := area.Max.X
+	frame := tabBarFrame{
+		box:      area,
+		minX:     area.Min.X,
+		maxX:     area.Max.X,
+		y:        area.Min.Y,
+		boxed:    boxed,
+		borderSt: borderSt,
+	}
 	if boxed {
-		rowY = area.Min.Y + 1
-		minX = area.Min.X + 1
-		maxX = area.Max.X - 1
+		frame.y = area.Min.Y + 1
+		frame.minX = area.Min.X + 1
+		frame.maxX = area.Max.X - 1
 	}
 
-	minX = a.drawTabBarLeftToggle(scr, area, minX, maxX, rowY, boxed, borderSt, hits)
-	rightReserved := a.drawTabBarRight(scr, area, minX, maxX, rowY, boxed, borderSt, hits)
-	leftMax := maxX - rightReserved
+	frame.minX = c.drawTabBarLeftToggle(scr, &frame, hits)
+	rightReserved := c.drawTabBarRight(scr, &frame, hits)
+	leftMax := frame.maxX - rightReserved
 
 	activeMachine, activeSpaceID, activeTabID, _ := a.session.ActiveCursor()
-	a.drawSegmentedTabs(scr, minX, leftMax, rowY, activeMachine, activeSpaceID, activeTabID, hits)
+	c.drawSegmentedTabs(scr, uv.Rect(frame.minX, frame.y, max(0, leftMax-frame.minX), 1), activeMachine, activeSpaceID, activeTabID, hits)
 }
 
-func (a *App) drawTabBarLeftToggle(
-	scr uv.Screen,
-	box uv.Rectangle,
-	minX, maxX, y int,
-	boxed bool,
-	borderSt uv.Style,
-	hits *HitMap,
-) int {
-	if maxX-minX < 14 {
-		return minX
+func (c *outerCompositor) drawTabBarLeftToggle(scr uv.Screen, f *tabBarFrame, hits *HitMap) int {
+	if f.maxX-f.minX < 14 {
+		return f.minX
 	}
-	rendered := a.isSidebarRendered()
+	a := c.app
+	rendered := a.panels.isSidebarRendered()
 	lbl := sidebarToggleLabel(rendered)
-	drawTextAt(scr, minX, y, sidebarToggleW, lbl, uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg})
-	hits.OnClick(uv.Rect(minX, y, sidebarToggleW, 1), func(_, _ int) {
+	drawTextAt(scr, f.minX, f.y, sidebarToggleW, lbl, uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg})
+	hits.OnClick(uv.Rect(f.minX, f.y, sidebarToggleW, 1), func(_, _ int) {
 		a.cfg.SidebarVisible = !rendered
-		a.reconcilePanelFocus()
+		a.panels.reconcileFocus()
 		a.syncPaneSizes()
-		a.markFrameDirty()
+		a.loop.markFrameDirty()
 	})
-	drawTabSeparator(scr, box, minX+sidebarToggleW, y, boxed, borderSt)
-	return minX + sidebarToggleW + 1
+	drawTabSeparator(scr, f.box, f.minX+sidebarToggleW, f.y, f.boxed, f.borderSt)
+	return f.minX + sidebarToggleW + 1
 }
 
 func isAllDigits(s string) bool {
@@ -84,7 +111,8 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-func (a *App) resolvedTabName(machine string, tb *ship.Tab, num string) string {
+func (c *outerCompositor) resolvedTabName(machine string, tb *ship.Tab, num string) string {
+	a := c.app
 	if tb.Name != "" && !isAllDigits(tb.Name) {
 		return tb.Name
 	}
@@ -106,9 +134,9 @@ func (a *App) resolvedTabName(machine string, tb *ship.Tab, num string) string {
 	return num
 }
 
-func (a *App) segmentedTabLabel(machine string, tb *ship.Tab, idx int, isActive, zoomed bool) string {
+func (c *outerCompositor) segmentedTabLabel(machine string, tb *ship.Tab, idx int, isActive, zoomed bool) string {
 	num := strconv.Itoa(idx + 1)
-	name := truncateText(a.resolvedTabName(machine, tb, num), 14)
+	name := truncateText(c.resolvedTabName(machine, tb, num), 14)
 	if name == "" {
 		name = num
 	}
@@ -171,8 +199,8 @@ func selectTabWindow(items []tabMeasure, activePos, budget int) (startIdx, endId
 	return startIdx, endIdx
 }
 
-func (a *App) measureTabs(machine string, tabs []ship.Tab, activeTabID string) (items []tabMeasure, activePos int) {
-	zoomed := a.session.IsZoomed()
+func (c *outerCompositor) measureTabs(machine string, tabs []ship.Tab, activeTabID string) (items []tabMeasure, activePos int) {
+	zoomed := c.app.session.IsZoomed()
 	items = make([]tabMeasure, len(tabs))
 	for idx := range tabs {
 		tb := &tabs[idx]
@@ -180,7 +208,7 @@ func (a *App) measureTabs(machine string, tabs []ship.Tab, activeTabID string) (
 		if isActive {
 			activePos = idx
 		}
-		label := a.segmentedTabLabel(machine, tb, idx, isActive, zoomed)
+		label := c.segmentedTabLabel(machine, tb, idx, isActive, zoomed)
 		// Active tab: " " + label + "  × " (len+5); inactive tab: "  " + label + "  " (len+4).
 		w := ansi.StringWidth(label) + 4
 		if isActive {
@@ -197,12 +225,14 @@ func (a *App) measureTabs(machine string, tabs []ship.Tab, activeTabID string) (
 	return items, activePos
 }
 
-func (a *App) drawSegmentedTabs(
+func (c *outerCompositor) drawSegmentedTabs(
 	scr uv.Screen,
-	x, leftMax, y int,
+	span uv.Rectangle,
 	machine, spaceID, activeTabID string,
 	hits *HitMap,
 ) {
+	a := c.app
+	x, leftMax, y := span.Min.X, span.Max.X, span.Min.Y
 	md, ok := a.session.Doc(machine)
 	if !ok || x >= leftMax {
 		return
@@ -214,7 +244,7 @@ func (a *App) drawSegmentedTabs(
 	if x < leftMax {
 		x++ // 1-col breathing gap after left " << │" toggle so tabs don't touch │
 	}
-	items, activePos := a.measureTabs(machine, activeSpace.Tabs, activeTabID)
+	items, activePos := c.measureTabs(machine, activeSpace.Tabs, activeTabID)
 	const plusW = 3 // " + "
 	reservePlus := leftMax-x >= 10
 	tabBudget := leftMax - x
@@ -228,100 +258,102 @@ func (a *App) drawSegmentedTabs(
 	if startIdx > 0 && x+2 <= tabMaxX {
 		x += drawTextAt(scr, x, y, 2, "‹ ", ovSt)
 	}
-	x = a.drawVisibleSegmentedRange(scr, x, y, tabMaxX, machine, spaceID, items, startIdx, endIdx, hits)
+	x = c.drawVisibleSegmentedRange(scr, &tabRangeDraw{
+		x:        x,
+		y:        y,
+		tabMaxX:  tabMaxX,
+		machine:  machine,
+		spaceID:  spaceID,
+		items:    items,
+		startIdx: startIdx,
+		endIdx:   endIdx,
+	}, hits)
 	if endIdx < len(items)-1 && x+2 <= tabMaxX {
 		x += drawTextAt(scr, x, y, 2, " ›", ovSt)
 	}
 	if reservePlus && x+plusW <= leftMax {
 		w := drawTextAt(scr, x, y, leftMax-x, " + ", uv.Style{Fg: a.theme.GreenOnSubtle, Bg: a.theme.BarBg, Attrs: uv.AttrBold})
 		if w > 0 {
-			hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) { a.actionNewTab() })
+			hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) { a.sync.actionNewTab() })
 		}
 	}
 }
 
-func (a *App) drawVisibleSegmentedRange(
-	scr uv.Screen,
-	x, y, tabMaxX int,
-	machine, spaceID string,
-	items []tabMeasure,
-	startIdx, endIdx int,
-	hits *HitMap,
-) int {
-	activeFg := contrastInk(a.pal.Focus)
-	for i := startIdx; i <= endIdx && x < tabMaxX; i++ {
-		it := &items[i]
-		segW := min(it.width, tabMaxX-x)
+func (c *outerCompositor) drawVisibleSegmentedRange(scr uv.Screen, r *tabRangeDraw, hits *HitMap) int {
+	activeFg := contrastInk(c.app.pal.Focus)
+	x := r.x
+	for i := r.startIdx; i <= r.endIdx && x < r.tabMaxX; i++ {
+		it := &r.items[i]
+		segW := min(it.width, r.tabMaxX-x)
 		if segW <= 0 {
 			break
 		}
-		startX := x
+		seg := tabSegDraw{
+			x:       x,
+			y:       r.y,
+			w:       segW,
+			label:   it.label,
+			fg:      activeFg,
+			machine: r.machine,
+			spaceID: r.spaceID,
+			tabID:   it.tabID,
+		}
 		if it.isActive {
-			a.drawActiveTabSegment(scr, startX, y, segW, it.label, activeFg, machine, spaceID, it.tabID, hits)
+			c.drawActiveTabSegment(scr, &seg, hits)
 		} else {
-			a.drawInactiveTabSegment(scr, startX, y, segW, it.label, machine, spaceID, it.tabID, hits)
+			c.drawInactiveTabSegment(scr, &seg, hits)
 		}
 		x += segW
-		if i < endIdx && x < tabMaxX {
+		if i < r.endIdx && x < r.tabMaxX {
 			x++ // 1-col BarBg gap between tabs (no │ wall around tabs)
 		}
 	}
 	return x
 }
 
-func (a *App) drawActiveTabSegment(
-	scr uv.Screen,
-	x, y, w int,
-	label string,
-	fg uvColor,
-	machine, spaceID, tabID string,
-	hits *HitMap,
-) {
-	st := uv.Style{Fg: fg, Bg: a.pal.Focus, Attrs: uv.AttrBold}
-	fillRect(scr, uv.Rect(x, y, w, 1), st)
+func (c *outerCompositor) drawActiveTabSegment(scr uv.Screen, seg *tabSegDraw, hits *HitMap) {
+	a := c.app
+	st := uv.Style{Fg: seg.fg, Bg: a.pal.Focus, Attrs: uv.AttrBold}
+	fillRect(scr, uv.Rect(seg.x, seg.y, seg.w, 1), st)
 	closeW := 0
-	if w >= 5 {
+	if seg.w >= 5 {
 		closeW = 2
 	}
-	titleMax := max(1, w-closeW-1)
-	drawTextAt(scr, x+1, y, titleMax, truncateText(label, titleMax), st)
-	mCopy, sCopy, tCopy := machine, spaceID, tabID
-	hits.OnClick(uv.Rect(x, y, max(1, w-closeW), 1), func(_, _ int) {
-		a.panelFocus = panelNone
+	titleMax := max(1, seg.w-closeW-1)
+	drawTextAt(scr, seg.x+1, seg.y, titleMax, truncateText(seg.label, titleMax), st)
+	mCopy, sCopy, tCopy := seg.machine, seg.spaceID, seg.tabID
+	hits.OnClick(uv.Rect(seg.x, seg.y, max(1, seg.w-closeW), 1), func(_, _ int) {
+		a.panels.focus = panelNone
 		a.session.SelectTab(mCopy, sCopy, tCopy)
-		a.reconcileAttachments()
+		a.sync.reconcileAttachments()
 		a.syncPaneSizes()
-		a.markFrameDirty()
+		a.loop.markFrameDirty()
 	})
 	if closeW > 0 {
-		closeX := x + w - closeW
-		drawTextAt(scr, closeX, y, closeW, "× ", st)
-		hits.OnClick(uv.Rect(closeX, y, closeW, 1), func(_, _ int) {
-			a.closeTabByID(mCopy, tCopy)
+		closeX := seg.x + seg.w - closeW
+		drawTextAt(scr, closeX, seg.y, closeW, "× ", st)
+		hits.OnClick(uv.Rect(closeX, seg.y, closeW, 1), func(_, _ int) {
+			a.sync.closeTabByID(mCopy, tCopy)
 		})
 	}
 }
 
-func (a *App) drawInactiveTabSegment(
-	scr uv.Screen,
-	x, y, w int,
-	label, machine, spaceID, tabID string,
-	hits *HitMap,
-) {
+func (c *outerCompositor) drawInactiveTabSegment(scr uv.Screen, seg *tabSegDraw, hits *HitMap) {
+	a := c.app
 	st := uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg}
-	fillRect(scr, uv.Rect(x, y, w, 1), st)
+	fillRect(scr, uv.Rect(seg.x, seg.y, seg.w, 1), st)
 	pad := 2
-	if w < 5 {
+	if seg.w < 5 {
 		pad = 1
 	}
-	drawTextAt(scr, x+pad, y, max(1, w-pad), truncateText(label, max(1, w-pad)), st)
-	mCopy, sCopy, tCopy := machine, spaceID, tabID
-	hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) {
-		a.panelFocus = panelNone
+	drawTextAt(scr, seg.x+pad, seg.y, max(1, seg.w-pad), truncateText(seg.label, max(1, seg.w-pad)), st)
+	mCopy, sCopy, tCopy := seg.machine, seg.spaceID, seg.tabID
+	hits.OnClick(uv.Rect(seg.x, seg.y, seg.w, 1), func(_, _ int) {
+		a.panels.focus = panelNone
 		a.session.SelectTab(mCopy, sCopy, tCopy)
-		a.reconcileAttachments()
+		a.sync.reconcileAttachments()
 		a.syncPaneSizes()
-		a.markFrameDirty()
+		a.loop.markFrameDirty()
 	})
 }
 
@@ -333,38 +365,32 @@ func drawTabSeparator(scr uv.Screen, box uv.Rectangle, x, y int, boxed bool, bor
 	}
 }
 
-func (a *App) drawTabBarRight(
-	scr uv.Screen,
-	box uv.Rectangle,
-	minX, maxX, y int,
-	boxed bool,
-	borderSt uv.Style,
-	hits *HitMap,
-) int {
-	avail := maxX - minX
+func (c *outerCompositor) drawTabBarRight(scr uv.Screen, f *tabBarFrame, hits *HitMap) int {
+	avail := f.maxX - f.minX
 	if avail < sidebarToggleW+1 {
 		return 0
 	}
+	a := c.app
 	// Far-right drawer toggle (" << " when closed, " >> " when open) framed by │.
-	drawerShown := a.isDrawerRendered()
-	chevX := maxX - sidebarToggleW
-	drawTextAt(scr, chevX, y, sidebarToggleW, sidebarToggleLabel(!drawerShown), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg})
-	hits.OnClick(uv.Rect(chevX, y, sidebarToggleW, 1), func(_, _ int) {
+	drawerShown := a.panels.isDrawerRendered()
+	chevX := f.maxX - sidebarToggleW
+	drawTextAt(scr, chevX, f.y, sidebarToggleW, sidebarToggleLabel(!drawerShown), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg})
+	hits.OnClick(uv.Rect(chevX, f.y, sidebarToggleW, 1), func(_, _ int) {
 		if drawerShown {
-			a.drawerOpen = false
-			a.reconcilePanelFocus()
+			a.panels.drawerOpen = false
+			a.panels.reconcileFocus()
 			a.syncPaneSizes()
-			a.markFrameDirty()
+			a.loop.markFrameDirty()
 			return
 		}
-		a.drawerOpen = true
-		a.drawer.loaded = false
-		a.maybeRefreshDrawer()
+		a.panels.drawerOpen = true
+		a.panels.drawer.loaded = false
+		a.panels.drawer.maybeRefresh()
 		a.syncPaneSizes()
-		a.markFrameDirty()
+		a.loop.markFrameDirty()
 	})
 	if avail >= sidebarToggleW+5 {
-		drawTabSeparator(scr, box, chevX-1, y, boxed, borderSt)
+		drawTabSeparator(scr, f.box, chevX-1, f.y, f.boxed, f.borderSt)
 		return sidebarToggleW + 1
 	}
 	return sidebarToggleW

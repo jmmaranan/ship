@@ -14,11 +14,11 @@ import (
 const postResizeFullRedrawBurst = 350 * time.Millisecond
 
 func (p *PaneVT) shiftPreservedSBOnEvictLocked(evicted int) {
-	if evicted <= 0 || !p.freeze.csi3JActive {
+	if evicted <= 0 || !p.freeze.sb.csi3JActive {
 		return
 	}
-	p.freeze.preservedSBCount = max(0, p.freeze.preservedSBCount-evicted)
-	p.freeze.preED2SBLen = max(0, p.freeze.preED2SBLen-evicted)
+	p.freeze.sb.preservedSBCount = max(0, p.freeze.sb.preservedSBCount-evicted)
+	p.freeze.sb.preED2SBLen = max(0, p.freeze.sb.preED2SBLen-evicted)
 }
 
 func (p *PaneVT) handleEDLocked(mode int) bool {
@@ -42,35 +42,36 @@ func (p *PaneVT) handleEDLocked(mode int) bool {
 }
 
 func (p *PaneVT) onPostResizeED2Locked() {
-	p.freeze.ed2Pushed = true
 	if p.emu.IsAltScreen() || p.freeze.inPaintState || p.freeze.sawPaintWrite || !p.sbGuardActiveLocked() {
 		return
 	}
+	g := &p.freeze.sb
 	sbLen := p.emu.ScrollbackLen()
-	if (p.freeze.csi3JActive || p.freeze.sawED3) && p.freeze.preClearScreen == 0 && sbLen == p.freeze.preservedSBCount {
+	if (g.csi3JActive || g.sawED3) && g.preClearScreen == 0 && sbLen == g.preservedSBCount {
 		// Reversed CSI 3 J followed immediately by CSI 2 J: absorb the visible rows ED 2 pushes.
-		p.freeze.absorbNextED2 = true
-		p.freeze.ed2BeforeLen = sbLen
+		g.absorbNextED2 = true
+		g.ed2BeforeLen = sbLen
 		return
 	}
-	if !p.freeze.csi3JActive {
-		p.freeze.preED2SBLen = sbLen
-		p.freeze.hasPreED2 = true
+	if !g.csi3JActive {
+		g.preED2SBLen = sbLen
+		g.hasPreED2 = true
 	}
 }
 
 func (p *PaneVT) finishAbsorbED2Locked(afterLen int) {
-	p.freeze.absorbNextED2 = false
-	pushedED2 := max(0, afterLen-p.freeze.ed2BeforeLen)
-	p.freeze.preservedSBCount += pushedED2
-	p.freeze.preClearScreen += pushedED2
-	p.freeze.preClearSB = p.freeze.ed2BeforeLen
-	p.freeze.hasPreED2 = pushedED2 > 0
-	p.freeze.preED2SBLen = p.freeze.ed2BeforeLen
-	p.freeze.unClearedScreen = 0
-	p.freeze.origTotal = p.freeze.preservedSBCount
-	p.freeze.checkedSig0 = ""
-	p.freeze.lastCheckHasScr = false
+	g := &p.freeze.sb
+	g.absorbNextED2 = false
+	pushedED2 := max(0, afterLen-g.ed2BeforeLen)
+	g.preservedSBCount += pushedED2
+	g.preClearScreen += pushedED2
+	g.preClearSB = g.ed2BeforeLen
+	g.hasPreED2 = pushedED2 > 0
+	g.preED2SBLen = g.ed2BeforeLen
+	g.unClearedScreen = 0
+	g.origTotal = g.preservedSBCount
+	g.checkedSig0 = ""
+	g.lastCheckHasScr = false
 }
 
 func (p *PaneVT) onPostResizeED0Locked() {
@@ -81,14 +82,15 @@ func (p *PaneVT) onPostResizeED0Locked() {
 	if !p.cellsAboveAndLeftEmptyLocked(pos.X, pos.Y) {
 		return
 	}
+	g := &p.freeze.sb
 	// If already guarded with pushed rows or a prior screen clear, trim duplicates past preservedSBCount.
-	if p.freeze.csi3JActive && (p.freeze.preClearScreen > 0 || p.emu.ScrollbackLen() > p.freeze.preservedSBCount) {
-		if p.emu.ScrollbackLen() > p.freeze.preservedSBCount {
-			p.trimScrollbackSuffixLocked(p.freeze.preservedSBCount)
+	if g.csi3JActive && (g.preClearScreen > 0 || p.emu.ScrollbackLen() > g.preservedSBCount) {
+		if p.emu.ScrollbackLen() > g.preservedSBCount {
+			p.trimScrollbackSuffixLocked(g.preservedSBCount)
 		}
-		p.freeze.clearAt = p.nowTime()
-		p.freeze.checkedSig0 = ""
-		p.freeze.lastCheckHasScr = false
+		g.clearAt = p.nowTime()
+		g.checkedSig0 = ""
+		g.lastCheckHasScr = false
 		return
 	}
 	h := p.emu.Height()
@@ -105,18 +107,18 @@ func (p *PaneVT) onPostResizeED0Locked() {
 	}
 	preSB := p.emu.ScrollbackLen()
 	p.appendLiveRangeToSBLocked(pos.Y, lastNonEmpty, w)
-	p.freeze.csi3JActive = true
-	p.freeze.hasPreED2 = true
-	p.freeze.preED2SBLen = preSB
-	p.freeze.preservedSBCount = p.emu.ScrollbackLen()
-	p.freeze.preClearSB = preSB
-	p.freeze.preClearScreen = p.freeze.preservedSBCount - preSB
-	p.freeze.unClearedScreen = 0
-	p.freeze.origTotal = p.freeze.preservedSBCount
-	p.freeze.clearAt = p.nowTime()
-	p.freeze.tailMatched = false
-	p.freeze.checkedSig0 = ""
-	p.freeze.lastCheckHasScr = false
+	g.csi3JActive = true
+	g.hasPreED2 = true
+	g.preED2SBLen = preSB
+	g.preservedSBCount = p.emu.ScrollbackLen()
+	g.preClearSB = preSB
+	g.preClearScreen = g.preservedSBCount - preSB
+	g.unClearedScreen = 0
+	g.origTotal = g.preservedSBCount
+	g.clearAt = p.nowTime()
+	g.tailMatched = false
+	g.checkedSig0 = ""
+	g.lastCheckHasScr = false
 	p.contentGen.Add(1)
 }
 
@@ -197,56 +199,59 @@ func (p *PaneVT) handleCSI3JLocked() bool {
 		return false
 	}
 	sbLen := p.emu.ScrollbackLen()
-	if !p.freeze.csi3JActive {
+	g := &p.freeze.sb
+	if !g.csi3JActive {
 		p.activateSBGuardLocked(sbLen)
 		return true
 	}
 	// Second CSI 3 J inside window: trim post-collapse duplicates while preserving [0..preservedSBCount).
-	if sbLen > p.freeze.preservedSBCount {
-		p.trimScrollbackSuffixLocked(p.freeze.preservedSBCount)
+	if sbLen > g.preservedSBCount {
+		p.trimScrollbackSuffixLocked(g.preservedSBCount)
 	}
 	return true
 }
 
 func (p *PaneVT) activateSBGuardLocked(sbLen int) {
-	p.freeze.csi3JActive = true
-	p.freeze.sawED3 = true
-	p.freeze.preservedSBCount = sbLen
-	p.freeze.clearAt = p.nowTime()
-	p.freeze.tailMatched = false
-	p.freeze.checkedSig0 = ""
-	p.freeze.lastCheckHasScr = false
-	p.freeze.lastCheckSBPushed = 0
-	p.freeze.unprovenPushed = 0
-	if p.freeze.hasPreED2 && p.freeze.preED2SBLen <= sbLen {
-		p.freeze.preClearSB = p.freeze.preED2SBLen
-		p.freeze.preClearScreen = sbLen - p.freeze.preED2SBLen
-		p.freeze.unClearedScreen = 0
+	g := &p.freeze.sb
+	g.csi3JActive = true
+	g.sawED3 = true
+	g.preservedSBCount = sbLen
+	g.clearAt = p.nowTime()
+	g.tailMatched = false
+	g.checkedSig0 = ""
+	g.lastCheckHasScr = false
+	g.lastCheckSBPushed = 0
+	g.unprovenPushed = 0
+	if g.hasPreED2 && g.preED2SBLen <= sbLen {
+		g.preClearSB = g.preED2SBLen
+		g.preClearScreen = sbLen - g.preED2SBLen
+		g.unClearedScreen = 0
 	} else {
-		p.freeze.preClearSB = sbLen
-		p.freeze.preClearScreen = 0
-		p.freeze.unClearedScreen = len(p.liveNonEmptyRowsLocked())
+		g.preClearSB = sbLen
+		g.preClearScreen = 0
+		g.unClearedScreen = len(p.liveNonEmptyRowsLocked())
 	}
-	p.freeze.origTotal = p.freeze.preClearSB + p.freeze.preClearScreen + p.freeze.unClearedScreen
-	p.freeze.ed2Pushed = false
+	g.origTotal = g.preClearSB + g.preClearScreen + g.unClearedScreen
 }
 
 func (p *PaneVT) tryPreED2TailDedupLocked(keepStart, sbLen int, live []string) bool {
-	if p.freeze.tailMatched || !p.freeze.hasPreED2 || sbLen != keepStart || p.freeze.preED2SBLen >= keepStart || len(live) == 0 {
+	g := &p.freeze.sb
+	if g.tailMatched || !g.hasPreED2 || sbLen != keepStart || g.preED2SBLen >= keepStart || len(live) == 0 {
 		return false
 	}
-	k, ok := p.findPreED2DuplicateTailLocked(p.freeze.preED2SBLen, keepStart, live)
+	k, ok := p.findPreED2DuplicateTailLocked(g.preED2SBLen, keepStart, live)
 	if !ok {
 		return false
 	}
-	p.freeze.tailMatched = true
+	g.tailMatched = true
 	p.trimScrollbackSuffixLocked(k)
 	p.clearPreservedSBLocked()
 	return true
 }
 
 func (p *PaneVT) reconcilePreservedScrollbackLocked() {
-	if !p.freeze.csi3JActive {
+	g := &p.freeze.sb
+	if !g.csi3JActive {
 		return
 	}
 	if p.freeze.sbGuardUntil.IsZero() || p.nowTime().After(p.freeze.sbGuardUntil) {
@@ -255,17 +260,17 @@ func (p *PaneVT) reconcilePreservedScrollbackLocked() {
 		return
 	}
 	sbLen := p.emu.ScrollbackLen()
-	keepStart := p.freeze.preservedSBCount
+	keepStart := g.preservedSBCount
 	live := p.liveNonEmptyRowsLocked()
 	newSBPushed := max(0, sbLen-keepStart)
 	newTotal := newSBPushed + len(live)
 
-	if p.freeze.lastCheckHasScr && newSBPushed == p.freeze.lastCheckSBPushed && p.nowTime().Sub(p.freeze.clearAt) > postResizeFullRedrawBurst {
+	if g.lastCheckHasScr && newSBPushed == g.lastCheckSBPushed && p.nowTime().Sub(g.clearAt) > postResizeFullRedrawBurst {
 		p.clearPreservedSBLocked()
 		return
 	}
-	p.freeze.lastCheckHasScr = len(live) > 0
-	p.freeze.lastCheckSBPushed = newSBPushed
+	g.lastCheckHasScr = len(live) > 0
+	g.lastCheckSBPushed = newSBPushed
 
 	if (newSBPushed > 0 && p.trySubHistoryAnchorDedupLocked(keepStart, sbLen, live, newSBPushed)) ||
 		p.tryBurstFullRedrawFallbackLocked(keepStart, sbLen, live, newSBPushed, newTotal) ||
@@ -279,8 +284,8 @@ func (p *PaneVT) trySubHistoryAnchorDedupLocked(keepStart, sbLen int, live []str
 	if p.tryAnchorFromLocked(sb, keepStart, keepStart, sbLen, live, newSBPushed) {
 		return true
 	}
-	if p.freeze.unClearedScreen > 0 && sbLen > keepStart+p.freeze.unClearedScreen {
-		return p.tryAnchorFromLocked(sb, keepStart, keepStart+p.freeze.unClearedScreen, sbLen, live, newSBPushed)
+	if unCleared := p.freeze.sb.unClearedScreen; unCleared > 0 && sbLen > keepStart+unCleared {
+		return p.tryAnchorFromLocked(sb, keepStart, keepStart+unCleared, sbLen, live, newSBPushed)
 	}
 	return false
 }
@@ -290,21 +295,22 @@ func (p *PaneVT) tryAnchorFromLocked(sb *cvt.Scrollback, keepStart, scanStart, s
 	if len(sigs) == 0 || newAnchorSBIdx < keepStart {
 		return false
 	}
+	g := &p.freeze.sb
 	// Avoid re-scanning 10k scrollback rows on repeated 1-byte writes when sig0 is unchanged.
-	if p.freeze.checkedSig0 == sigs[0] {
+	if g.checkedSig0 == sigs[0] {
 		return false
 	}
 	// Unconfirmed match: rescan only once more rows have been pushed.
-	if p.freeze.unprovenPushed == newSBPushed && newSBPushed > 0 {
+	if g.unprovenPushed == newSBPushed && newSBPushed > 0 {
 		return false
 	}
 	r, keepFrom, found := p.findProvenRedrawLocked(sb, keepStart, newAnchorSBIdx, sbLen, sigs, live)
 	if !found {
-		p.freeze.checkedSig0 = sigs[0]
+		g.checkedSig0 = sigs[0]
 		return false
 	}
 	if r < 0 {
-		p.freeze.unprovenPushed = newSBPushed
+		g.unprovenPushed = newSBPushed
 		return false
 	}
 	p.sbTrimmedInChunk = true
@@ -361,7 +367,7 @@ func (p *PaneVT) findProvenRedrawLocked(sb *cvt.Scrollback, keepStart, newStart,
 	for c := 0; c < keepStart; c++ {
 		rest := total
 		total -= len(old[c])
-		if !linesMatchAnchor(strings.TrimSpace(linePlainText(sb.Line(c))), sigs[0], p.freeze.minGuardCols) {
+		if !linesMatchAnchor(strings.TrimSpace(linePlainText(sb.Line(c))), sigs[0], p.freeze.sb.minGuardCols) {
 			continue
 		}
 		found = true
@@ -470,23 +476,23 @@ func laterRowBetterTokenMatch(sb *cvt.Scrollback, start, end int, tok, newLine s
 }
 
 func (p *PaneVT) tryBurstFullRedrawFallbackLocked(keepStart, sbLen int, live []string, newSBPushed, newTotal int) bool {
-	if p.freeze.tailMatched || p.nowTime().Sub(p.freeze.clearAt) > postResizeFullRedrawBurst {
+	g := &p.freeze.sb
+	if g.tailMatched || p.nowTime().Sub(g.clearAt) > postResizeFullRedrawBurst {
 		return false
 	}
-	f := &p.freeze
-	if f.origTotal <= 0 || keepStart <= 0 {
+	if g.origTotal <= 0 || keepStart <= 0 {
 		return false
 	}
 	var matched bool
 	switch {
-	case f.unClearedScreen > 0:
-		matched = newSBPushed >= f.preClearSB+f.unClearedScreen
-	case f.preClearSB > 0:
-		matched = newSBPushed >= max(1, (f.preClearSB*6)/10) && newTotal >= (f.origTotal*6)/10
-	case f.origTotal <= 4:
-		matched = newTotal >= f.origTotal
+	case g.unClearedScreen > 0:
+		matched = newSBPushed >= g.preClearSB+g.unClearedScreen
+	case g.preClearSB > 0:
+		matched = newSBPushed >= max(1, (g.preClearSB*6)/10) && newTotal >= (g.origTotal*6)/10
+	case g.origTotal <= 4:
+		matched = newTotal >= g.origTotal
 	default:
-		matched = newTotal >= (f.origTotal*7)/10
+		matched = newTotal >= (g.origTotal*7)/10
 	}
 	if !matched || !p.hasBurstHeadTokenOverlapLocked(keepStart, sbLen, live) {
 		return false
@@ -693,25 +699,7 @@ func pushSBRowToTemp(tmp *cvt.Emulator, line uv.Line, w int, isWrapped bool) {
 }
 
 func (p *PaneVT) clearPreservedSBLocked() {
-	p.freeze.csi3JActive = false
-	p.freeze.preservedSBCount = 0
-	p.freeze.ed2Pushed = false
-	p.freeze.hasPreED2 = false
-	p.freeze.preED2SBLen = 0
-	p.freeze.absorbNextED2 = false
-	p.freeze.ed2BeforeLen = 0
-	p.freeze.sawED3 = false
-	p.freeze.minGuardCols = 0
-	p.freeze.clearAt = time.Time{}
-	p.freeze.preClearSB = 0
-	p.freeze.preClearScreen = 0
-	p.freeze.unClearedScreen = 0
-	p.freeze.origTotal = 0
-	p.freeze.tailMatched = false
-	p.freeze.checkedSig0 = ""
-	p.freeze.lastCheckHasScr = false
-	p.freeze.lastCheckSBPushed = 0
-	p.freeze.unprovenPushed = 0
+	p.freeze.sb = sbGuardState{}
 }
 
 func linePlainText(line uv.Line) string {

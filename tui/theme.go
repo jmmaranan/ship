@@ -244,27 +244,36 @@ func pillWidth(text, pillStyle string) int {
 	return ansi.StringWidth(text) + 2
 }
 
+type pillSpec struct {
+	text    string
+	fg      color.Color
+	bg      color.Color
+	outerBg color.Color
+	bold    bool
+	style   string
+}
+
 // drawPill renders a sculpted capsule pill with font-appropriate end caps and
 // falls back cleanly to plain/truncated rendering if maxW is narrow.
-func drawPill(scr uv.Screen, x, y, maxW int, text string, fg, bg, outerBg color.Color, bold bool, pillStyle string) int {
-	if maxW <= 0 || text == "" {
+func drawPill(scr uv.Screen, x, y, maxW int, spec *pillSpec) int {
+	if maxW <= 0 || spec.text == "" {
 		return 0
 	}
-	bodySt := uv.Style{Fg: fg, Bg: bg}
-	if bold {
+	bodySt := uv.Style{Fg: spec.fg, Bg: spec.bg}
+	if spec.bold {
 		bodySt.Attrs |= uv.AttrBold
 	}
-	leftCap, rightCap := pillCaps(pillStyle)
+	leftCap, rightCap := pillCaps(spec.style)
 	if leftCap == "" || maxW < 4 {
-		label := truncateText(" "+text+" ", maxW)
+		label := truncateText(" "+spec.text+" ", maxW)
 		return drawTextAt(scr, x, y, maxW, label, bodySt)
 	}
-	capSt := uv.Style{Fg: bg, Bg: outerBg}
+	capSt := uv.Style{Fg: spec.bg, Bg: spec.outerBg}
 	col := 0
 	col += drawTextAt(scr, x+col, y, 1, leftCap, capSt)
 	bodyMax := maxW - 2
 	if bodyMax > 0 {
-		body := truncateText(text, bodyMax)
+		body := truncateText(spec.text, bodyMax)
 		col += drawTextAt(scr, x+col, y, bodyMax, body, bodySt)
 	}
 	if col < maxW {

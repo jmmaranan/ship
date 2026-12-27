@@ -60,7 +60,7 @@ func TestOptionAR2V2AndS2SlidingTabWindowAndAllDigitNames(t *testing.T) {
 	a.session.SelectTab("", "sp1", "tb1")
 	buf := uv.NewScreenBuffer(80, 3)
 	var hits HitMap
-	a.drawTabBar(&buf, uv.Rect(0, 0, 80, 3), &hits)
+	a.comp.drawTabBar(&buf, uv.Rect(0, 0, 80, 3), &hits)
 	if line := lineText(&buf, 1); !strings.Contains(line, "claude") {
 		t.Fatalf("S2: all-digit tab name '2' at idx 0 did not resolve to 'claude': %q", line)
 	}
@@ -69,7 +69,7 @@ func TestOptionAR2V2AndS2SlidingTabWindowAndAllDigitNames(t *testing.T) {
 	a.session.SelectTab("", "sp1", "tb9")
 	buf = uv.NewScreenBuffer(60, 3)
 	hits.Reset()
-	a.drawTabBar(&buf, uv.Rect(0, 0, 60, 3), &hits)
+	a.comp.drawTabBar(&buf, uv.Rect(0, 0, 60, 3), &hits)
 	line := lineText(&buf, 1)
 	if !strings.Contains(line, "claude") || !strings.Contains(line, "×") {
 		t.Fatalf("V2: active tab 9 clipped off-screen at 60 cols: %q", line)
@@ -97,9 +97,9 @@ func TestOptionAR2BentoCardsAndSeamDrags(t *testing.T) {
 	layout := computeBentoLayout(full, true, 26, false, 28, true)
 	buf := uv.NewScreenBuffer(100, 24)
 	var hits HitMap
-	a.drawSidebar(&buf, layout.side, layout.sideGap, &hits)
-	a.drawTabBar(&buf, layout.tabBar, &hits)
-	a.drawPaneLayer(&buf, layout.panes, &hits)
+	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &hits)
+	a.comp.drawTabBar(&buf, layout.tabBar, &hits)
+	a.comp.drawPaneLayer(&buf, layout.panes, &hits)
 
 	// Side-by-side 4-sided rounded cards show both names and terminal IDs.
 	topCardLine := lineText(&buf, layout.panes.Min.Y)
@@ -137,7 +137,7 @@ func TestOptionAR2BentoCardsAndSeamDrags(t *testing.T) {
 
 	buf2 := uv.NewScreenBuffer(100, 24)
 	var hits2 HitMap
-	a2.drawPaneLayer(&buf2, layout.panes, &hits2)
+	a2.comp.drawPaneLayer(&buf2, layout.panes, &hits2)
 	tiles2, divs2 := a2.session.SolveActiveTabSeam(toShipRect(layout.panes))
 	if len(divs2) != 1 || divs2[0].Rect.H != 2 {
 		t.Fatalf("expected 2-row horizontal seam divider, got %+v", divs2)
@@ -189,28 +189,28 @@ func TestOptionAR2V4V5StatusBarBindingsAndNarrowSidebar(t *testing.T) {
 	})
 	a.session.CreateSpaceWithIDs("", "sp1", "ship", "/tmp", "tb1", "1", "t1")
 
-	a.prefixArmed = true
+	a.input.prefixArmed = true
 	buf := uv.NewScreenBuffer(120, 1)
 	var hits HitMap
-	a.drawStatusBar(&buf, uv.Rect(0, 0, 120, 1), &hits)
+	a.comp.drawStatusBar(&buf, uv.Rect(0, 0, 120, 1), &hits)
 	pfxLine := dumpBuf(&buf)
 	if !strings.Contains(pfxLine, "e split") || !strings.Contains(pfxLine, "q detach") {
 		t.Fatalf("V4: 120-col PREFIX bar missing dynamic 'e split' or 'q detach': %q", pfxLine)
 	}
-	a.prefixArmed = false
-	a.resizeMode = true
+	a.input.prefixArmed = false
+	a.input.resizeMode = true
 	buf = uv.NewScreenBuffer(100, 1)
-	a.drawStatusBar(&buf, uv.Rect(0, 0, 100, 1), &hits)
+	a.comp.drawStatusBar(&buf, uv.Rect(0, 0, 100, 1), &hits)
 	if !strings.Contains(dumpBuf(&buf), "resize (2, Shift 6)") {
 		t.Fatalf("V4: RESIZE bar missing '(2, Shift 6)'")
 	}
 
 	// V5: narrow 42-col viewport must not allow focus_sidebar.
-	a.resizeMode = false
-	a.width = 42
-	a.height = 24
+	a.input.resizeMode = false
+	a.comp.width = 42
+	a.comp.height = 24
 	_, _ = a.dispatchAction("focus_sidebar", nil)
-	if a.panelFocus != panelNone {
+	if a.panels.focus != panelNone {
 		t.Fatal("V5: focus_sidebar at 42 cols must not set panelFocus")
 	}
 }

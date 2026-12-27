@@ -220,6 +220,7 @@ tasks:
         if [ "$failed" -ne 0 ]; then
           exit 1
         fi
+      - go test -count=1 . -run '^TestArchitecture'
 
   vet:
     desc: Verify module integrity and run go vet

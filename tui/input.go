@@ -5,7 +5,6 @@ import (
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jmmaranan/ship"
 )
@@ -16,82 +15,82 @@ const (
 	doubleClickSpan = 400 * time.Millisecond
 )
 
-func (a *App) handleEvent(ev uv.Event) {
+// inputState owns keybinding dispatch, modal overlay stack, prefix/resize/scroll
+// modes, HitMap mouse routing, drag latches, and text selection state.
+type inputState struct {
+	app          *App
+	keymap       *compiledKeymap
+	prefixArmed  bool
+	resizeMode   bool
+	scrollMode   bool
+	modals       []modalEntry
+	nextModalSeq uint64
+	hitmap       HitMap
+	drag         dragLatch
+	sel          selectionState
+}
+
+func (in *inputState) pushModalNow(m Modal) {
+	in.nextModalSeq++
+	in.modals = append(in.modals, modalEntry{seq: in.nextModalSeq, modal: m})
+	in.prefixArmed = false
+	in.app.loop.markFrameDirty()
+}
+
+func (in *inputState) popModalNow(id string) bool {
+	for i := len(in.modals) - 1; i >= 0; i-- {
+		if id == "" || in.modals[i].modal.ID() == id {
+			in.modals = append(in.modals[:i], in.modals[i+1:]...)
+			in.app.loop.markFrameDirty()
+			return true
+		}
+	}
+	return false
+}
+
+func (in *inputState) popModalBySeq(seq uint64) {
+	for i := len(in.modals) - 1; i >= 0; i-- {
+		if in.modals[i].seq == seq {
+			in.modals = append(in.modals[:i], in.modals[i+1:]...)
+			in.app.loop.markFrameDirty()
+			return
+		}
+	}
+}
+
+func (in *inputState) handleEvent(ev uv.Event) {
+	a := in.app
 	switch e := ev.(type) {
 	case uv.WindowSizeEvent:
-		if e.Width > 0 && e.Height > 0 {
-			a.width = e.Width
-			a.height = e.Height
-			a.scr.Resize(e.Width, e.Height)
-			a.reconcilePanelFocus()
-			if a.outerFocused {
-				a.reclaimOwnedSizes()
-			}
-			a.syncPaneSizesMode(false)
-			a.justResized = true
-			a.gfxNeedsRehydrate = true
-			a.uiDirty = true
-			a.gfx.clearPrevPlacements()
-			a.scheduleResize()
-		}
+		a.comp.handleWindowResize(e.Width, e.Height)
 	case uv.KittyGraphicsEvent:
-		a.handleKittyProbeReply(&e)
+		a.comp.handleKittyProbeReply(&e)
 	case uv.FocusEvent:
-		a.uiDirty = true
-		a.handleFocusChange(true)
+		a.comp.uiDirty = true
+		in.handleFocusChange(true)
 	case uv.BlurEvent:
-		a.uiDirty = true
-		a.handleFocusChange(false)
+		a.comp.uiDirty = true
+		in.handleFocusChange(false)
 	case uv.KeyPressEvent:
-		a.handleKeyPress(e)
+		in.handleKeyPress(e)
 	case uv.KeyReleaseEvent:
-		a.forwardKeyRelease(e)
+		in.forwardKeyRelease(e)
 	case uv.PasteEvent:
-		a.handlePaste(e)
+		in.handlePaste(e)
 	case uv.MouseClickEvent:
-		a.handleMouseClick(e)
+		in.handleMouseClick(e)
 	case uv.MouseMotionEvent:
-		a.handleMouseMotion(e)
+		in.handleMouseMotion(e)
 	case uv.MouseReleaseEvent:
-		a.handleMouseRelease(e)
+		in.handleMouseRelease(e)
 	case uv.MouseWheelEvent:
-		a.handleMouseWheel(e)
+		in.handleMouseWheel(e)
 	}
 }
 
-func (a *App) handleKittyProbeReply(e *uv.KittyGraphicsEvent) {
-	okPayload := len(e.Payload) == 0 || string(e.Payload) == "OK"
-	if e.Options.ID == int(kittyShmProbeID) {
-		a.handleKittyShmReply(okPayload)
-		return
-	}
-	if !okPayload || !a.gfx.confirmDirect() {
-		return
-	}
-	for _, rt := range a.runtimes {
-		rt.vt.SetGraphicsConfig(a.cfg.KittyGraphics, paneGraphicsSink{hg: a.gfx, addr: rt.addr, pane: rt.vt})
-		if rt.machine == "" && a.cfg.KittyGraphics && a.gfx.isShmConfirmed() {
-			rt.vt.SetGraphicsShmEnabled(true)
-		}
-		rt.vt.RehydrateHostGraphics()
-	}
-	a.markFrameDirty()
-}
-
-func (a *App) handleKittyShmReply(okPayload bool) {
-	if !okPayload || !a.gfx.confirmShm() {
-		a.gfx.cleanupShmProbe()
-		return
-	}
-	for _, rt := range a.runtimes {
-		if rt.machine == "" && a.cfg.KittyGraphics && a.gfx.isConfirmed() {
-			rt.vt.SetGraphicsShmEnabled(true)
-		}
-	}
-}
-
-func (a *App) handleFocusChange(focused bool) {
-	a.outerFocused = focused
+func (in *inputState) handleFocusChange(focused bool) {
+	a := in.app
+	a.comp.outerFocused = focused
 	if focused {
 		a.reclaimOwnedSizes()
 		a.syncPaneSizes()
@@ -104,19 +103,19 @@ func (a *App) handleFocusChange(focused bool) {
 	}
 }
 
-func (a *App) forwardKeyRelease(e uv.KeyReleaseEvent) {
+func (in *inputState) forwardKeyRelease(e uv.KeyReleaseEvent) {
 	// S6: never forward or cancel prefix chords on key release events.
-	if len(a.modals) > 0 || a.prefixArmed || a.resizeMode || a.scrollMode || a.panelFocus != panelNone {
+	if len(in.modals) > 0 || in.prefixArmed || in.resizeMode || in.scrollMode || in.app.panels.focus != panelNone {
 		return
 	}
-	if rt := a.activeRuntime(); rt != nil {
+	if rt := in.app.activeRuntime(); rt != nil {
 		if b := rt.vt.EncodeKey(e); len(b) > 0 {
 			rt.sendInput(b)
 		}
 	}
 }
 
-func (a *App) drainPendingEvents() {
+func (in *inputState) drainPendingEvents() {
 	var burst []byte
 	var burstRT *paneRuntime
 	flushBurst := func() {
@@ -128,18 +127,18 @@ func (a *App) drainPendingEvents() {
 	}
 	for range maxBurstKeys {
 		select {
-		case ev, ok := <-a.backend.Events():
+		case ev, ok := <-in.app.comp.backend.Events():
 			if !ok {
 				flushBurst()
 				return
 			}
 			var handled bool
-			burstRT, burst, handled = a.tryCoalesceEvent(ev, burstRT, burst, flushBurst)
+			burstRT, burst, handled = in.tryCoalesceEvent(ev, burstRT, burst, flushBurst)
 			if handled {
 				continue
 			}
 			flushBurst()
-			a.handleEvent(ev)
+			in.handleEvent(ev)
 		default:
 			flushBurst()
 			return
@@ -148,17 +147,17 @@ func (a *App) drainPendingEvents() {
 	flushBurst()
 }
 
-func (a *App) tryCoalesceEvent(
+func (in *inputState) tryCoalesceEvent(
 	ev uv.Event,
 	burstRT *paneRuntime,
 	burst []byte,
 	flushBurst func(),
 ) (*paneRuntime, []byte, bool) {
 	kp, isKey := ev.(uv.KeyPressEvent)
-	if !isKey || !a.canCoalesceToPane(kp) {
+	if !isKey || !in.canCoalesceToPane(kp) {
 		return burstRT, burst, false
 	}
-	rt := a.activeRuntime()
+	rt := in.app.activeRuntime()
 	if rt == nil {
 		return burstRT, burst, false
 	}
@@ -178,66 +177,67 @@ func (a *App) tryCoalesceEvent(
 	return rt, burst, true
 }
 
-func (a *App) canCoalesceToPane(ev uv.KeyPressEvent) bool {
-	if len(a.modals) > 0 || a.prefixArmed || a.resizeMode || a.scrollMode || a.panelFocus != panelNone {
+func (in *inputState) canCoalesceToPane(ev uv.KeyPressEvent) bool {
+	if len(in.modals) > 0 || in.prefixArmed || in.resizeMode || in.scrollMode || in.app.panels.focus != panelNone {
 		return false
 	}
-	if a.keymap.isPrefix(ev) {
+	if in.keymap.isPrefix(ev) {
 		return false
 	}
-	if _, ok := a.keymap.matchDirect(ev); ok {
+	if _, ok := in.keymap.matchDirect(ev); ok {
 		return false
 	}
-	rt := a.activeRuntime()
+	rt := in.app.activeRuntime()
 	if rt == nil {
 		return false
 	}
-	term, ok := a.session.Terminal(rt.addr)
+	term, ok := in.app.session.Terminal(rt.addr)
 	return ok && term.IsLive() && !term.IsLost()
 }
 
-func (a *App) handleKeyPress(ev uv.KeyPressEvent) {
-	if len(a.modals) > 0 {
-		a.uiDirty = true
-		top := a.modals[len(a.modals)-1]
+func (in *inputState) handleKeyPress(ev uv.KeyPressEvent) {
+	a := in.app
+	if len(in.modals) > 0 {
+		a.comp.uiDirty = true
+		top := in.modals[len(in.modals)-1]
 		topSeq := top.seq
 		_, closeModal := top.modal.HandleKey(ev)
 		if closeModal {
-			a.popModalBySeq(topSeq)
+			in.popModalBySeq(topSeq)
 		}
 		return
 	}
-	if a.prefixArmed {
-		a.uiDirty = true
-		a.handlePrefixedKey(ev)
+	if in.prefixArmed {
+		a.comp.uiDirty = true
+		in.handlePrefixedKey(ev)
 		return
 	}
-	if a.resizeMode {
-		a.uiDirty = true
-		a.handleResizeModeKey(ev)
+	if in.resizeMode {
+		a.comp.uiDirty = true
+		in.handleResizeModeKey(ev)
 		return
 	}
-	if a.scrollMode {
-		a.uiDirty = true
-		a.handleScrollModeKey(ev)
+	if in.scrollMode {
+		a.comp.uiDirty = true
+		in.handleScrollModeKey(ev)
 		return
 	}
-	if a.keymap.isPrefix(ev) {
-		a.uiDirty = true
-		a.prefixArmed = true
+	if in.keymap.isPrefix(ev) {
+		a.comp.uiDirty = true
+		in.prefixArmed = true
 		return
 	}
-	if a.panelFocus != panelNone {
-		a.uiDirty = true
-		a.handlePanelKey(ev)
+	if a.panels.focus != panelNone {
+		a.comp.uiDirty = true
+		a.panels.handleKey(ev)
 		return
 	}
-	if kb, ok := a.keymap.matchDirect(ev); ok {
-		a.uiDirty = true
+	if kb, ok := in.keymap.matchDirect(ev); ok {
+		a.comp.uiDirty = true
 		_, _ = a.dispatchAction(kb.Action, stringMapToAny(kb.Args))
 		return
 	}
-	a.forwardKeyToActivePane(ev)
+	in.forwardKeyToActivePane(ev)
 }
 
 func isModifierOnlyKey(code rune) bool {
@@ -255,24 +255,25 @@ func isModifierOnlyKey(code rune) bool {
 	}
 }
 
-func (a *App) handlePrefixedKey(ev uv.KeyPressEvent) {
+func (in *inputState) handlePrefixedKey(ev uv.KeyPressEvent) {
 	if isModifierOnlyKey(ev.Key().Code) {
 		return
 	}
-	a.prefixArmed = false
+	in.prefixArmed = false
 	if ev.Key().Code == uv.KeyEscape {
 		return
 	}
-	if a.keymap.isPrefix(ev) {
-		a.forwardKeyToActivePane(ev)
+	if in.keymap.isPrefix(ev) {
+		in.forwardKeyToActivePane(ev)
 		return
 	}
-	if kb, ok := a.keymap.matchPrefixed(ev); ok {
-		_, _ = a.dispatchAction(kb.Action, stringMapToAny(kb.Args))
+	if kb, ok := in.keymap.matchPrefixed(ev); ok {
+		_, _ = in.app.dispatchAction(kb.Action, stringMapToAny(kb.Args))
 	}
 }
 
-func (a *App) handleResizeModeKey(ev uv.KeyPressEvent) {
+func (in *inputState) handleResizeModeKey(ev uv.KeyPressEvent) {
+	a := in.app
 	k := ev.Key()
 	step := 2
 	if k.Mod.Contains(uv.ModShift) {
@@ -280,7 +281,7 @@ func (a *App) handleResizeModeKey(ev uv.KeyPressEvent) {
 	}
 	switch k.Code {
 	case uv.KeyEscape, uv.KeyEnter, 'q':
-		a.resizeMode = false
+		in.resizeMode = false
 	case '=':
 		a.session.EqualizeActiveTab()
 		a.syncPaneSizes()
@@ -295,10 +296,10 @@ func (a *App) handleResizeModeKey(ev uv.KeyPressEvent) {
 	}
 }
 
-func (a *App) handleScrollModeKey(ev uv.KeyPressEvent) {
-	rt := a.activeRuntime()
+func (in *inputState) handleScrollModeKey(ev uv.KeyPressEvent) {
+	rt := in.app.activeRuntime()
 	if rt == nil {
-		a.scrollMode = false
+		in.scrollMode = false
 		return
 	}
 	k := ev.Key()
@@ -312,7 +313,7 @@ func (a *App) handleScrollModeKey(ev uv.KeyPressEvent) {
 	switch k.Code {
 	case 'q', uv.KeyEscape:
 		rt.vt.ScrollToBottom()
-		a.scrollMode = false
+		in.scrollMode = false
 	case 'k', uv.KeyUp:
 		rt.vt.ScrollBy(1)
 	case 'j', uv.KeyDown:
@@ -326,19 +327,17 @@ func (a *App) handleScrollModeKey(ev uv.KeyPressEvent) {
 	}
 }
 
-func (a *App) flushPendingResize() {
-	if a.resizeArmed || a.remoteSizeYielded {
-		if a.resizeArmed {
-			a.resizeArmed = false
-			stopTimer(a.resizeTimer)
-		}
+func (in *inputState) flushPendingResize() {
+	a := in.app
+	if a.timers.cancelResize() || a.sync.remoteSizeYielded {
 		a.reclaimOwnedSizes()
 		a.syncPaneSizes()
-		a.uiDirty = true
+		a.comp.uiDirty = true
 	}
 }
 
-func (a *App) forwardKeyToActivePane(ev uv.KeyPressEvent) {
+func (in *inputState) forwardKeyToActivePane(ev uv.KeyPressEvent) {
+	a := in.app
 	addr := a.activeTerminalAddr()
 	if addr == "" {
 		return
@@ -349,12 +348,12 @@ func (a *App) forwardKeyToActivePane(ev uv.KeyPressEvent) {
 	}
 	// M5: handle finished/lost Enter (respawn) and x (close) even without a live Stream.
 	if term.IsLost() || !term.IsLive() {
-		a.uiDirty = true
+		a.comp.uiDirty = true
 		switch ev.Key().Code {
 		case uv.KeyEnter:
-			a.respawnFocusedPane()
+			a.sync.respawnFocusedPane()
 		case 'x':
-			a.closeFocusedPane()
+			a.sync.closeFocusedPane()
 		}
 		return
 	}
@@ -364,25 +363,22 @@ func (a *App) forwardKeyToActivePane(ev uv.KeyPressEvent) {
 	}
 	if rt.vt.ScrollOffset() > 0 && !rt.vt.IsAltScreen() {
 		rt.vt.ScrollToBottom()
-		a.uiDirty = true
+		a.comp.uiDirty = true
 	}
-	if a.outerFocused {
-		a.flushPendingResize()
+	if a.comp.outerFocused {
+		in.flushPendingResize()
 	}
-	a.maybeAdvanceSeen(rt.addr)
+	a.sync.maybeAdvanceSeen(rt.addr)
 	if b := rt.vt.EncodeKey(ev); len(b) > 0 {
 		rt.sendInput(b)
 	}
 }
 
-func (a *App) activeTerminalAddr() string {
-	return a.session.ActiveTerminalAddr()
-}
-
-func (a *App) handlePaste(ev uv.PasteEvent) {
-	if len(a.modals) > 0 {
-		a.uiDirty = true
-		_ = a.modals[len(a.modals)-1].modal.HandlePaste(ev)
+func (in *inputState) handlePaste(ev uv.PasteEvent) {
+	a := in.app
+	if len(in.modals) > 0 {
+		a.comp.uiDirty = true
+		_ = in.modals[len(in.modals)-1].modal.HandlePaste(ev)
 		return
 	}
 	rt := a.activeRuntime()
@@ -391,46 +387,47 @@ func (a *App) handlePaste(ev uv.PasteEvent) {
 	}
 	if rt.vt.ScrollOffset() > 0 && !rt.vt.IsAltScreen() {
 		rt.vt.ScrollToBottom()
-		a.uiDirty = true
+		a.comp.uiDirty = true
 	}
-	if a.outerFocused {
-		a.flushPendingResize()
+	if a.comp.outerFocused {
+		in.flushPendingResize()
 	}
-	a.maybeAdvanceSeen(rt.addr)
+	a.sync.maybeAdvanceSeen(rt.addr)
 	if b := rt.vt.EncodePaste(ev.Content); len(b) > 0 {
 		rt.sendInput(b)
 	}
 }
 
-func (a *App) handleMouseClick(ev uv.MouseClickEvent) {
+func (in *inputState) handleMouseClick(ev uv.MouseClickEvent) {
+	a := in.app
 	m := ev.Mouse()
 	if m.Button == uv.MouseLeft {
-		if onMove, onEnd, ok := a.hitmap.dispatchDragStart(m.X, m.Y); ok {
-			a.uiDirty = true
-			a.drag = dragLatch{active: true, onMove: onMove, onEnd: onEnd}
+		if onMove, onEnd, ok := in.hitmap.dispatchDragStart(m.X, m.Y); ok {
+			a.comp.uiDirty = true
+			in.drag = dragLatch{active: true, onMove: onMove, onEnd: onEnd}
 			return
 		}
 	}
-	hit := a.hitmap.dispatchClick
+	hit := in.hitmap.dispatchClick
 	if m.Button != uv.MouseLeft {
-		hit = a.hitmap.paneAt // other buttons belong to programs; they must not press ship's own buttons
+		hit = in.hitmap.paneAt // other buttons belong to programs; they must not press ship's own buttons
 	}
 	paneAddr, inner, handled := hit(m.X, m.Y)
 	if !handled {
 		return
 	}
 	if paneAddr == "" {
-		a.uiDirty = true
+		a.comp.uiDirty = true
 		return
 	}
-	if a.panelFocus != panelNone {
-		a.panelFocus = panelNone
-		a.uiDirty = true
+	if a.panels.focus != panelNone {
+		a.panels.focus = panelNone
+		a.comp.uiDirty = true
 	}
 	prevAddr := a.activeTerminalAddr()
 	a.focusOrMountTerminal(paneAddr)
 	if a.activeTerminalAddr() != prevAddr {
-		a.uiDirty = true
+		a.comp.uiDirty = true
 	}
 	rt := a.runtimes[paneAddr]
 	if rt == nil {
@@ -444,67 +441,68 @@ func (a *App) handleMouseClick(ev uv.MouseClickEvent) {
 		return
 	}
 	if m.Button == uv.MouseLeft {
-		a.uiDirty = true
-		a.beginMouseSelection(rt, inner, m.X, m.Y)
+		a.comp.uiDirty = true
+		in.beginMouseSelection(rt, inner, m.X, m.Y)
 	}
 }
 
-func (a *App) beginMouseSelection(rt *paneRuntime, inner uv.Rectangle, x, y int) {
+func (in *inputState) beginMouseSelection(rt *paneRuntime, inner uv.Rectangle, x, y int) {
 	now := time.Now()
-	if now.Sub(a.sel.lastClickT) <= doubleClickSpan && a.sel.lastClickX == x && a.sel.lastClickY == y {
-		a.sel.clickCount++
+	if now.Sub(in.sel.lastClickT) <= doubleClickSpan && in.sel.lastClickX == x && in.sel.lastClickY == y {
+		in.sel.clickCount++
 	} else {
-		a.sel.clickCount = 1
+		in.sel.clickCount = 1
 	}
-	a.sel.lastClickT = now
-	a.sel.lastClickX = x
-	a.sel.lastClickY = y
+	in.sel.lastClickT = now
+	in.sel.lastClickX = x
+	in.sel.lastClickY = y
 
 	absRow := rt.vt.ViewportTopAbsRow() + (y - inner.Min.Y)
 	col := x - inner.Min.X
-	a.sel.active = true
-	a.sel.dragMoved = false
-	a.sel.paneAddr = rt.addr
-	a.sel.paneInner = inner
-	a.sel.lineMode = false
+	in.sel.active = true
+	in.sel.dragMoved = false
+	in.sel.paneAddr = rt.addr
+	in.sel.paneInner = inner
+	in.sel.lineMode = false
 
-	switch a.sel.clickCount {
+	switch in.sel.clickCount {
 	case 2:
 		if s, e, ok := rt.vt.WordBoundsAt(absRow, col); ok {
-			a.sel.anchorRow, a.sel.endRow = absRow, absRow
-			a.sel.anchorCol, a.sel.endCol = s, e
+			in.sel.anchorRow, in.sel.endRow = absRow, absRow
+			in.sel.anchorCol, in.sel.endCol = s, e
 			rt.vt.SetSelection(absRow, s, absRow, e)
 		}
 	case 3:
-		a.sel.lineMode = true
+		in.sel.lineMode = true
 		if s, e, ok := rt.vt.LineBoundsAt(absRow); ok {
-			a.sel.anchorRow, a.sel.endRow = absRow, absRow
-			a.sel.anchorCol, a.sel.endCol = s, e
+			in.sel.anchorRow, in.sel.endRow = absRow, absRow
+			in.sel.anchorCol, in.sel.endCol = s, e
 			rt.vt.SetSelection(absRow, s, absRow, e)
 		}
 	default:
 		// M9: clear prior selection on plain single click without emitting OSC 52.
-		a.sel.anchorRow, a.sel.endRow = absRow, absRow
-		a.sel.anchorCol, a.sel.endCol = col, col
+		in.sel.anchorRow, in.sel.endRow = absRow, absRow
+		in.sel.anchorCol, in.sel.endCol = col, col
 		rt.vt.ClearSelection()
 	}
 }
 
-func (a *App) handleMouseMotion(ev uv.MouseMotionEvent) {
+func (in *inputState) handleMouseMotion(ev uv.MouseMotionEvent) {
+	a := in.app
 	m := ev.Mouse()
-	if a.drag.active {
-		a.uiDirty = true
-		if a.drag.onMove != nil {
-			a.drag.onMove(m.X, m.Y)
+	if in.drag.active {
+		a.comp.uiDirty = true
+		if in.drag.onMove != nil {
+			in.drag.onMove(m.X, m.Y)
 		}
 		return
 	}
-	if a.sel.active {
-		a.uiDirty = true
-		a.updateSelectionMotion(m.X, m.Y)
+	if in.sel.active {
+		a.comp.uiDirty = true
+		in.updateSelectionMotion(m.X, m.Y)
 		return
 	}
-	if paneAddr, inner, ok := a.hitmap.paneAt(m.X, m.Y); ok && !m.Mod.Contains(uv.ModShift) {
+	if paneAddr, inner, ok := in.hitmap.paneAt(m.X, m.Y); ok && !m.Mod.Contains(uv.ModShift) {
 		if rt := a.runtimes[paneAddr]; rt != nil && rt.vt.MouseTrackingEnabled() {
 			if b := rt.vt.EncodeMouse(ev, m.X-inner.Min.X, m.Y-inner.Min.Y); len(b) > 0 {
 				rt.sendInput(b)
@@ -513,51 +511,52 @@ func (a *App) handleMouseMotion(ev uv.MouseMotionEvent) {
 	}
 }
 
-func (a *App) updateSelectionMotion(x, y int) {
-	rt := a.runtimes[a.sel.paneAddr]
+func (in *inputState) updateSelectionMotion(x, y int) {
+	rt := in.app.runtimes[in.sel.paneAddr]
 	if rt == nil {
 		return
 	}
-	inner := a.sel.paneInner
+	inner := in.sel.paneInner
 	if inner.Empty() {
 		return
 	}
 	absRow := rt.vt.ViewportTopAbsRow() + max(0, min(inner.Dy()-1, y-inner.Min.Y))
 	col := max(0, min(inner.Dx()-1, x-inner.Min.X))
-	if absRow != a.sel.anchorRow || col != a.sel.anchorCol {
-		a.sel.dragMoved = true
+	if absRow != in.sel.anchorRow || col != in.sel.anchorCol {
+		in.sel.dragMoved = true
 	}
-	a.sel.endRow = absRow
-	a.sel.endCol = col
-	rt.vt.SetSelection(a.sel.anchorRow, a.sel.anchorCol, absRow, col)
+	in.sel.endRow = absRow
+	in.sel.endCol = col
+	rt.vt.SetSelection(in.sel.anchorRow, in.sel.anchorCol, absRow, col)
 }
 
-func (a *App) handleMouseRelease(ev uv.MouseReleaseEvent) {
+func (in *inputState) handleMouseRelease(ev uv.MouseReleaseEvent) {
+	a := in.app
 	m := ev.Mouse()
-	if a.drag.active {
-		a.uiDirty = true
-		endFn := a.drag.onEnd
-		a.drag = dragLatch{}
+	if in.drag.active {
+		a.comp.uiDirty = true
+		endFn := in.drag.onEnd
+		in.drag = dragLatch{}
 		if endFn != nil {
 			endFn(m.X, m.Y)
 		}
 		return
 	}
-	if a.sel.active {
-		a.uiDirty = true
-		rt := a.runtimes[a.sel.paneAddr]
-		shouldCopy := a.sel.dragMoved || a.sel.clickCount >= 2
-		a.sel.active = false
-		a.sel.dragMoved = false
+	if in.sel.active {
+		a.comp.uiDirty = true
+		rt := a.runtimes[in.sel.paneAddr]
+		shouldCopy := in.sel.dragMoved || in.sel.clickCount >= 2
+		in.sel.active = false
+		in.sel.dragMoved = false
 		if rt != nil && shouldCopy {
-			text := rt.vt.ExtractSelection(a.sel.anchorRow, a.sel.anchorCol, a.sel.endRow, a.sel.endCol, a.sel.lineMode)
+			text := rt.vt.ExtractSelection(in.sel.anchorRow, in.sel.anchorCol, in.sel.endRow, in.sel.endCol, in.sel.lineMode)
 			if text != "" {
-				a.emitOSC52(text)
+				a.comp.emitOSC52(text)
 			}
 		}
 		return
 	}
-	if paneAddr, inner, ok := a.hitmap.paneAt(m.X, m.Y); ok && !m.Mod.Contains(uv.ModShift) {
+	if paneAddr, inner, ok := in.hitmap.paneAt(m.X, m.Y); ok && !m.Mod.Contains(uv.ModShift) {
 		if rt := a.runtimes[paneAddr]; rt != nil && rt.vt.MouseTrackingEnabled() {
 			if b := rt.vt.EncodeMouse(ev, m.X-inner.Min.X, m.Y-inner.Min.Y); len(b) > 0 {
 				rt.sendInput(b)
@@ -566,7 +565,8 @@ func (a *App) handleMouseRelease(ev uv.MouseReleaseEvent) {
 	}
 }
 
-func (a *App) handleMouseWheel(ev uv.MouseWheelEvent) {
+func (in *inputState) handleMouseWheel(ev uv.MouseWheelEvent) {
+	a := in.app
 	m := ev.Mouse()
 	delta := 0
 	switch m.Button {
@@ -578,12 +578,12 @@ func (a *App) handleMouseWheel(ev uv.MouseWheelEvent) {
 	if delta == 0 {
 		return
 	}
-	paneAddr, inner, handled := a.hitmap.dispatchWheel(m.X, m.Y, delta)
+	paneAddr, inner, handled := in.hitmap.dispatchWheel(m.X, m.Y, delta)
 	if !handled {
 		return
 	}
 	if paneAddr == "" {
-		a.uiDirty = true
+		a.comp.uiDirty = true
 		return
 	}
 	rt := a.runtimes[paneAddr]
@@ -596,12 +596,8 @@ func (a *App) handleMouseWheel(ev uv.MouseWheelEvent) {
 		}
 		return
 	}
-	a.uiDirty = true
+	a.comp.uiDirty = true
 	rt.vt.ScrollBy(delta)
-}
-
-func (a *App) emitOSC52(text string) {
-	_, _ = a.scr.WriteString(ansi.SetClipboard(ansi.SystemClipboard, text))
 }
 
 func stringMapToAny(m map[string]string) map[string]any {

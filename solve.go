@@ -146,7 +146,10 @@ func solveSplit(
 		effDiv = 0
 	}
 	if totalSpan < count {
-		solveTightSplit(children, rect, isRow, origin, totalSpan, cfg, stack, tiles, dividers)
+		solveTightSplit(&tightSplitArgs{
+			children: children, rect: rect, isRow: isRow, origin: origin,
+			totalSpan: totalSpan, cfg: cfg, stack: stack, tiles: tiles, dividers: dividers,
+		})
 		return
 	}
 	avail := totalSpan - (count-1)*effDiv
@@ -158,22 +161,10 @@ func solveSplit(
 		pos += sizes[i]
 		if i < count-1 {
 			if effDiv > 0 {
-				*dividers = append(*dividers, SplitDivider{
-					ParentID:  n.ID,
-					Index:     i,
-					Axis:      n.Type,
-					Rect:      axisRect(rect, isRow, pos, effDiv),
-					SpanCells: avail,
-				})
+				*dividers = append(*dividers, SplitDivider{ParentID: n.ID, Index: i, Axis: n.Type, Rect: axisRect(rect, isRow, pos, effDiv), SpanCells: avail})
 				pos += effDiv
 			} else if cfg.seamDividers {
-				*dividers = append(*dividers, SplitDivider{
-					ParentID:  n.ID,
-					Index:     i,
-					Axis:      n.Type,
-					Rect:      seamDividerRect(rect, isRow, pos),
-					SpanCells: avail,
-				})
+				*dividers = append(*dividers, SplitDivider{ParentID: n.ID, Index: i, Axis: n.Type, Rect: seamDividerRect(rect, isRow, pos), SpanCells: avail})
 			}
 		}
 	}
@@ -190,19 +181,22 @@ func seamDividerRect(rect Rect, isRow bool, pos int) Rect {
 	return Rect{X: rect.X, Y: start, W: rect.W, H: max(0, h)}
 }
 
-func solveTightSplit(
-	children []*Node,
-	rect Rect,
-	isRow bool,
-	origin, totalSpan int,
-	cfg solveCfg,
-	stack stackContext,
-	tiles *[]TilePlacement,
-	dividers *[]SplitDivider,
-) {
-	for i := range totalSpan {
-		childRect := axisRect(rect, isRow, origin+i, 1)
-		solveNode(children[i], childRect, cfg, stack, tiles, dividers)
+type tightSplitArgs struct {
+	children  []*Node
+	rect      Rect
+	isRow     bool
+	origin    int
+	totalSpan int
+	cfg       solveCfg
+	stack     stackContext
+	tiles     *[]TilePlacement
+	dividers  *[]SplitDivider
+}
+
+func solveTightSplit(a *tightSplitArgs) {
+	for i := range a.totalSpan {
+		childRect := axisRect(a.rect, a.isRow, a.origin+i, 1)
+		solveNode(a.children[i], childRect, a.cfg, a.stack, a.tiles, a.dividers)
 	}
 }
 

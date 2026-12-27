@@ -26,10 +26,19 @@ type paneCardMeta struct {
 	addr      string
 }
 
-func (a *App) drawPaneLayer(scr uv.Screen, area uv.Rectangle, hits *HitMap) ([]visiblePanePlacement, *uv.Cursor) {
+type paneCardDraw struct {
+	card    uv.Rectangle
+	addr    string
+	focused bool
+	machine string
+	nodeID  string
+}
+
+func (c *outerCompositor) drawPaneLayer(scr uv.Screen, area uv.Rectangle, hits *HitMap) ([]visiblePanePlacement, *uv.Cursor) {
 	if area.Empty() {
 		return nil, nil
 	}
+	a := c.app
 	tiles, dividers := a.session.SolveActiveTabSeam(toShipRect(area))
 	if len(tiles) == 0 {
 		msg := "No active pane. Press prefix+c to open a tab or prefix+shift+n for a space."
@@ -38,7 +47,7 @@ func (a *App) drawPaneLayer(scr uv.Screen, area uv.Rectangle, hits *HitMap) ([]v
 	}
 
 	machine, _, tabID, activeNodeID := a.session.ActiveCursor()
-	a.updateRuntimeVisibility(tiles)
+	updateRuntimeVisibility(a.runtimes, tiles)
 	stackGroups, stackHeaderRow := buildStackGroups(tiles)
 
 	var visPanes []visiblePanePlacement
@@ -48,31 +57,37 @@ func (a *App) drawPaneLayer(scr uv.Screen, area uv.Rectangle, hits *HitMap) ([]v
 		tileRect := toUVRect(tp.Rect)
 		hasStackHeader := stackHeaderRow[tp.NodeID]
 		cardRect, innerRect := paneCardInner(tileRect, hasStackHeader)
-		a.drawPaneCardFrame(scr, cardRect, tp.TerminalAddr, isFocused, hits, machine, tp.NodeID)
+		c.drawPaneCardFrame(scr, &paneCardDraw{
+			card:    cardRect,
+			addr:    tp.TerminalAddr,
+			focused: isFocused,
+			machine: machine,
+			nodeID:  tp.NodeID,
+		}, hits)
 		if innerRect.Empty() {
 			continue
 		}
 		hits.OnPaneBody(innerRect, tp.TerminalAddr)
-		if vp, cur := a.drawPaneBody(scr, innerRect, tp.TerminalAddr, isFocused); vp != nil {
+		if vp, cur := c.drawPaneBody(scr, innerRect, tp.TerminalAddr, isFocused); vp != nil {
 			visPanes = append(visPanes, *vp)
 			if isFocused {
 				activeCur = cur
 			}
 		}
-		a.drawPaneRecoveryBanner(scr, innerRect, tp.TerminalAddr, isFocused)
+		c.drawPaneRecoveryBanner(scr, innerRect, tp.TerminalAddr, isFocused)
 	}
-	a.registerSeamDrags(dividers, tiles, machine, tabID, hits)
+	c.registerSeamDrags(dividers, tiles, machine, tabID, hits)
 	// Last, so a stack's tabs win over the seam they sit on.
-	a.drawStackHeaders(scr, stackGroups, machine, hits)
+	c.drawStackHeaders(scr, stackGroups, machine, hits)
 	return visPanes, activeCur
 }
 
-func (a *App) updateRuntimeVisibility(tiles []ship.TilePlacement) {
+func updateRuntimeVisibility(runtimes map[string]*paneRuntime, tiles []ship.TilePlacement) {
 	visSet := make(map[string]bool, len(tiles))
 	for _, tp := range tiles {
 		visSet[tp.TerminalAddr] = true
 	}
-	for addr, rt := range a.runtimes {
+	for addr, rt := range runtimes {
 		rt.visible.Store(visSet[addr])
 	}
 }
@@ -92,7 +107,8 @@ func paneCardInner(tile uv.Rectangle, hasStackHeader bool) (card, inner uv.Recta
 	return card, card
 }
 
-func (a *App) resolvePaneCardMeta(addr string) paneCardMeta {
+func (c *outerCompositor) resolvePaneCardMeta(addr string) paneCardMeta {
+	a := c.app
 	m := paneCardMeta{
 		iconColor: a.theme.CanvasMuted,
 		name:      addr,
@@ -104,7 +120,7 @@ func (a *App) resolvePaneCardMeta(addr string) paneCardMeta {
 	}
 	ts := term.TriageState()
 	if !term.IsLive() || term.IsLost() || ts == triageWorking || ts == triageBlocked || ts == triageError {
-		m.icon, m.iconColor = a.triageGlyphFor(&term, false)
+		m.icon, m.iconColor = a.panels.triageGlyphFor(&term, false)
 	} else {
 		icon, brand, _ := detectProgram(&term, a.cfg.IconStyle, &a.theme, &a.pal)
 		m.icon = icon
@@ -127,21 +143,16 @@ func (a *App) resolvePaneCardMeta(addr string) paneCardMeta {
 	return m
 }
 
-func (a *App) drawPaneCardFrame(
-	scr uv.Screen,
-	card uv.Rectangle,
-	addr string,
-	focused bool,
-	hits *HitMap,
-	machine, nodeID string,
-) {
+func (c *outerCompositor) drawPaneCardFrame(scr uv.Screen, d *paneCardDraw, hits *HitMap) {
+	card := d.card
 	if card.Dx() < 4 || card.Dy() < 3 {
 		return
 	}
+	a := c.app
 	borderFg := a.theme.Hairline
-	if focused {
+	if d.focused {
 		borderFg = a.pal.Focus
-		if a.panelFocus != panelNone {
+		if a.panels.focus != panelNone {
 			borderFg = a.pal.Accent
 		}
 	}
@@ -149,7 +160,7 @@ func (a *App) drawPaneCardFrame(
 	fillSt := uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg}
 	drawRoundedBox(scr, card, borderSt, fillSt)
 
-	meta := a.resolvePaneCardMeta(addr)
+	meta := c.resolvePaneCardMeta(d.addr)
 	topY := card.Min.Y
 	rightLimit := card.Max.X - 2
 
@@ -159,7 +170,7 @@ func (a *App) drawPaneCardFrame(
 	addrX := card.Max.X - 2 - addrW - 1
 	if addrX > card.Min.X+4 {
 		addrSt := uv.Style{Fg: a.theme.CanvasMuted, Bg: a.theme.CanvasBg}
-		if focused {
+		if d.focused {
 			addrSt = uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg, Attrs: uv.AttrBold}
 		}
 		drawTextAt(scr, addrX-1, topY, 1, " ", borderSt)
@@ -169,21 +180,18 @@ func (a *App) drawPaneCardFrame(
 	}
 
 	// Top-left inset: "╭─ <icon> ─ <name> "
-	a.drawCardTopLeft(scr, card.Min.X+2, topY, rightLimit, &meta, borderSt, focused)
+	c.drawCardTopLeft(scr, uv.Rect(card.Min.X+2, topY, max(0, rightLimit-(card.Min.X+2)), 1), &meta, borderSt, d.focused)
 
+	machine, nodeID := d.machine, d.nodeID
 	hits.OnClick(uv.Rect(card.Min.X, topY, card.Dx(), 1), func(_, _ int) {
-		a.panelFocus = panelNone
+		a.panels.focus = panelNone
 		a.focusNodeByID(machine, nodeID)
 	})
 }
 
-func (a *App) drawCardTopLeft(
-	scr uv.Screen,
-	x, y, rightLimit int,
-	meta *paneCardMeta,
-	borderSt uv.Style,
-	focused bool,
-) {
+func (c *outerCompositor) drawCardTopLeft(scr uv.Screen, span uv.Rectangle, meta *paneCardMeta, borderSt uv.Style, focused bool) {
+	a := c.app
+	x, y, rightLimit := span.Min.X, span.Min.Y, span.Max.X
 	if x >= rightLimit {
 		return
 	}
@@ -209,19 +217,20 @@ func (a *App) drawCardTopLeft(
 	}
 }
 
-func (a *App) registerSeamDrags(
+func (c *outerCompositor) registerSeamDrags(
 	dividers []ship.SplitDivider,
 	tiles []ship.TilePlacement,
 	machine, tabID string,
 	hits *HitMap,
 ) {
+	a := c.app
 	for i := range dividers {
 		d := dividers[i]
 		r := toUVRect(d.Rect)
 		if r.Empty() {
 			continue
 		}
-		dragFn := a.dividerDragHandler(&d, machine, tabID)
+		dragFn := c.dividerDragHandler(&d, machine, tabID)
 		if d.Axis == ship.NodeRow {
 			hits.OnDrag(r, dragFn)
 			continue
@@ -233,7 +242,7 @@ func (a *App) registerSeamDrags(
 		hits.OnDrag(r, func(startX, startY int) (func(int, int), func(int, int)) {
 			if startY == lowerY {
 				if nodeID := findTileAt(tilesCopy, startX, lowerY); nodeID != "" {
-					a.panelFocus = panelNone
+					a.panels.focus = panelNone
 					a.focusNodeByID(machine, nodeID)
 				}
 			}
@@ -252,7 +261,8 @@ func findTileAt(tiles []ship.TilePlacement, x, y int) string {
 	return ""
 }
 
-func (a *App) dividerDragHandler(d *ship.SplitDivider, machine, tabID string) func(int, int) (func(int, int), func(int, int)) {
+func (c *outerCompositor) dividerDragHandler(d *ship.SplitDivider, machine, tabID string) func(int, int) (func(int, int), func(int, int)) {
+	a := c.app
 	isRow := d.Axis == ship.NodeRow
 	divCopy := *d
 	return func(startX, startY int) (func(int, int), func(int, int)) {
@@ -272,13 +282,14 @@ func (a *App) dividerDragHandler(d *ship.SplitDivider, machine, tabID string) fu
 			if a.session.ResizeDivider(machine, tabID, divCopy.ParentID, divCopy.Index, delta, divCopy.SpanCells) {
 				last = cur
 				a.syncPaneSizes()
-				a.markFrameDirty()
+				a.loop.markFrameDirty()
 			}
 		}, nil
 	}
 }
 
-func (a *App) drawPaneBody(scr uv.Screen, innerRect uv.Rectangle, addr string, isFocused bool) (*visiblePanePlacement, *uv.Cursor) {
+func (c *outerCompositor) drawPaneBody(scr uv.Screen, innerRect uv.Rectangle, addr string, isFocused bool) (*visiblePanePlacement, *uv.Cursor) {
+	a := c.app
 	rt := a.runtimes[addr]
 	if rt == nil {
 		return nil, nil
@@ -288,7 +299,7 @@ func (a *App) drawPaneBody(scr uv.Screen, innerRect uv.Rectangle, addr string, i
 		drawTextAt(scr, innerRect.Min.X+1, innerRect.Min.Y+max(0, innerRect.Dy()/2), max(1, innerRect.Dx()-2), truncateText(msg, max(1, innerRect.Dx()-2)), uv.Style{Fg: a.theme.YellowOnSubtle, Bg: a.theme.CanvasBg})
 		return nil, nil
 	}
-	cur := a.blitPane(scr, rt, innerRect, isFocused)
+	cur := blitPane(scr, rt, innerRect, isFocused, a.cfg.DimInactivePanes)
 	vp := visiblePanePlacement{rt: rt, inner: innerRect}
 	return &vp, cur
 }
@@ -329,7 +340,8 @@ func buildStackGroups(tiles []ship.TilePlacement) (groups []stackGroup, headerOw
 	return out, headerOwned
 }
 
-func (a *App) drawStackHeaders(scr uv.Screen, groups []stackGroup, machine string, hits *HitMap) {
+func (c *outerCompositor) drawStackHeaders(scr uv.Screen, groups []stackGroup, machine string, hits *HitMap) {
+	a := c.app
 	md, _ := a.session.Doc(machine)
 	for _, grp := range groups {
 		if grp.union.Empty() {
@@ -348,11 +360,18 @@ func (a *App) drawStackHeaders(scr uv.Screen, groups []stackGroup, machine strin
 			if memberID == grp.activeID {
 				fg, bg, bold = contrastInk(a.pal.Focus), a.pal.Focus, true
 			}
-			w := drawPill(scr, x, bar.Min.Y, bar.Max.X-x, label, fg, bg, a.theme.BarBg, bold, a.cfg.PillStyle)
+			w := drawPill(scr, x, bar.Min.Y, bar.Max.X-x, &pillSpec{
+				text:    label,
+				fg:      fg,
+				bg:      bg,
+				outerBg: a.theme.BarBg,
+				bold:    bold,
+				style:   a.cfg.PillStyle,
+			})
 			if w > 0 {
 				mCopy, idCopy := machine, memberID
 				hits.OnClick(uv.Rect(x, bar.Min.Y, w, 1), func(_, _ int) {
-					a.panelFocus = panelNone
+					a.panels.focus = panelNone
 					a.focusNodeByID(mCopy, idCopy)
 				})
 			}
@@ -377,9 +396,9 @@ func stackMemberLabel(doc *ship.LayoutDoc, machine, memberID string, num int) st
 	return strconv.Itoa(num) + ":" + truncateText(memberID, 12)
 }
 
-func (a *App) blitPane(scr uv.Screen, rt *paneRuntime, inner uv.Rectangle, focused bool) *uv.Cursor {
+func blitPane(scr uv.Screen, rt *paneRuntime, inner uv.Rectangle, focused, dimInactive bool) *uv.Cursor {
 	cur := rt.vt.Blit(scr, inner, vt.BlitOptions{
-		DimInactive: a.cfg.DimInactivePanes && !focused,
+		DimInactive: dimInactive && !focused,
 	})
 	if !focused || !cur.Visible {
 		return nil
@@ -392,7 +411,8 @@ func (a *App) blitPane(scr uv.Screen, rt *paneRuntime, inner uv.Rectangle, focus
 	}
 }
 
-func (a *App) drawPaneRecoveryBanner(scr uv.Screen, inner uv.Rectangle, addr string, focused bool) {
+func (c *outerCompositor) drawPaneRecoveryBanner(scr uv.Screen, inner uv.Rectangle, addr string, focused bool) {
+	a := c.app
 	term, ok := a.session.Terminal(addr)
 	if !ok {
 		return

@@ -65,7 +65,7 @@ func (s *stubResizeStream) lastResize() (cols, rows uint16) {
 
 func TestOvernightSpacesHeaderCountAndWheelScroll(t *testing.T) {
 	a := newTestAppInternal(t, ship.DefaultConfig())
-	a.width, a.height = 120, 26
+	a.comp.width, a.comp.height = 120, 26
 	var terms []ship.Terminal
 	for i := 1; i <= 12; i++ {
 		terms = append(terms, ship.Terminal{Address: "t" + strconv.Itoa(i), State: "live", Cwd: "/tmp", Argv: []string{"-zsh"}})
@@ -76,8 +76,8 @@ func TestOvernightSpacesHeaderCountAndWheelScroll(t *testing.T) {
 
 	layout := a.currentBentoLayout()
 	buf := uv.NewScreenBuffer(120, 26)
-	a.hitmap.Reset()
-	a.drawSidebar(&buf, layout.side, layout.sideGap, &a.hitmap)
+	a.input.hitmap.Reset()
+	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &a.input.hitmap)
 	if !strings.Contains(lineText(&buf, 1), "SPACES 2 +") {
 		t.Fatalf("expected 'SPACES 2 +' in header, got %q", lineText(&buf, 1))
 	}
@@ -88,8 +88,8 @@ func TestOvernightSpacesHeaderCountAndWheelScroll(t *testing.T) {
 	}
 	a.session.SelectSpace("", "sp1")
 	buf = uv.NewScreenBuffer(120, 26)
-	a.hitmap.Reset()
-	a.drawSidebar(&buf, layout.side, layout.sideGap, &a.hitmap)
+	a.input.hitmap.Reset()
+	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &a.input.hitmap)
 	if !strings.Contains(lineText(&buf, 1), "SPACES 10 +") {
 		t.Fatalf("expected 'SPACES 10 +' in header, got %q", lineText(&buf, 1))
 	}
@@ -98,20 +98,20 @@ func TestOvernightSpacesHeaderCountAndWheelScroll(t *testing.T) {
 	}
 
 	spBox, herdBox := allocateSidebarBoxes(layout.side, 10, false, false)
-	a.handleMouseWheel(uv.MouseWheelEvent(uv.Mouse{X: spBox.Min.X + 3, Y: spBox.Min.Y + 4, Button: uv.MouseWheelDown}))
-	if a.spacesScroll != 3 {
-		t.Fatalf("SPACES wheel down expected spacesScroll=3, got %d", a.spacesScroll)
+	a.input.handleMouseWheel(uv.MouseWheelEvent(uv.Mouse{X: spBox.Min.X + 3, Y: spBox.Min.Y + 4, Button: uv.MouseWheelDown}))
+	if a.panels.spacesScroll.offset != 3 {
+		t.Fatalf("SPACES wheel down expected spacesScroll=3, got %d", a.panels.spacesScroll.offset)
 	}
-	a.handleMouseWheel(uv.MouseWheelEvent(uv.Mouse{X: herdBox.Min.X + 3, Y: herdBox.Min.Y + 4, Button: uv.MouseWheelDown}))
-	if a.herdScroll != 3 {
-		t.Fatalf("HERD wheel down expected herdScroll=3, got %d", a.herdScroll)
+	a.input.handleMouseWheel(uv.MouseWheelEvent(uv.Mouse{X: herdBox.Min.X + 3, Y: herdBox.Min.Y + 4, Button: uv.MouseWheelDown}))
+	if a.panels.herdScroll.offset != 3 {
+		t.Fatalf("HERD wheel down expected herdScroll=3, got %d", a.panels.herdScroll.offset)
 	}
 }
 
 func seedGroupedHerdApp(t *testing.T) *App {
 	t.Helper()
 	a := newTestAppInternal(t, ship.DefaultConfig())
-	a.width, a.height = 120, 32
+	a.comp.width, a.comp.height = 120, 32
 	parentT2 := "t2"
 	prog45 := uint8(45)
 	a.session.ApplyInitial(0, []ship.Terminal{
@@ -129,7 +129,7 @@ func seedGroupedHerdApp(t *testing.T) *App {
 
 func TestOvernightHerdGroupingClassificationAndNesting(t *testing.T) {
 	a := seedGroupedHerdApp(t)
-	rows := a.buildHerdRows()
+	rows := a.panels.buildHerdRows()
 	if len(rows) != 9 || rows[0].title != "PINNED" || rows[1].term.Address != "t1" {
 		t.Fatalf("unexpected PINNED rows: %+v", rows)
 	}
@@ -142,8 +142,8 @@ func TestOvernightHerdGroupingClassificationAndNesting(t *testing.T) {
 
 	layout := a.currentBentoLayout()
 	buf := uv.NewScreenBuffer(120, 32)
-	a.hitmap.Reset()
-	a.drawSidebar(&buf, layout.side, layout.sideGap, &a.hitmap)
+	a.input.hitmap.Reset()
+	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &a.input.hitmap)
 	assertContainsAll(t, "grouped HERD", dumpBuf(&buf), "PINNED", "AGENTS", "TERMINALS", "45%", "wait", "└ ")
 	for y := 0; y < buf.Height(); y++ {
 		line := lineText(&buf, y)
@@ -153,7 +153,7 @@ func TestOvernightHerdGroupingClassificationAndNesting(t *testing.T) {
 	}
 
 	a.session.ApplyInitial(1, []ship.Terminal{{Address: "t4", State: "live", Cwd: "/tmp", Argv: []string{"-zsh"}}})
-	if only := a.buildHerdRows(); len(only) != 2 || only[0].title != "TERMINALS" {
+	if only := a.panels.buildHerdRows(); len(only) != 2 || only[0].title != "TERMINALS" {
 		t.Fatalf("expected only TERMINALS group when PINNED/AGENTS empty, got %+v", only)
 	}
 }
@@ -162,30 +162,30 @@ func TestOvernightHerdGroupCollapseAndNavigation(t *testing.T) {
 	a := seedGroupedHerdApp(t)
 	layout := a.currentBentoLayout()
 
-	a.focusPanel(panelHerd)
-	a.setPanelCursor(panelHerd, 2) // AGENTS header
-	a.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
-	if !a.herdGroupCollapsed[groupKeyAgents] {
+	a.panels.focusPanel(panelHerd)
+	a.panels.setCursor(panelHerd, 2) // AGENTS header
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
+	if !a.panels.herdGroupCollapsed[groupKeyAgents] {
 		t.Fatal("Enter on AGENTS header must collapse AGENTS")
 	}
 	buf := uv.NewScreenBuffer(120, 32)
-	a.hitmap.Reset()
-	a.drawSidebar(&buf, layout.side, layout.sideGap, &a.hitmap)
+	a.input.hitmap.Reset()
+	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &a.input.hitmap)
 	if !strings.Contains(dumpBuf(&buf), "! 1") {
 		t.Fatalf("collapsed AGENTS with 1 blocked agent must show '! 1':\n%s", dumpBuf(&buf))
 	}
 
-	a.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'l'}))
-	if a.herdGroupCollapsed[groupKeyAgents] {
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'l'}))
+	if a.panels.herdGroupCollapsed[groupKeyAgents] {
 		t.Fatal("l on collapsed AGENTS must expand it")
 	}
-	a.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'l'}))
-	if a.herdCursorKey != "t2" {
-		t.Fatalf("second l on expanded AGENTS must step into t2, got %q", a.herdCursorKey)
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'l'}))
+	if a.panels.herdCursorKey != "t2" {
+		t.Fatalf("second l on expanded AGENTS must step into t2, got %q", a.panels.herdCursorKey)
 	}
-	a.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'h'}))
-	if a.herdCursorKey != herdGroupKey(groupKeyAgents) {
-		t.Fatalf("h on terminal row must jump to parent group header, got %q", a.herdCursorKey)
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'h'}))
+	if a.panels.herdCursorKey != herdGroupKey(groupKeyAgents) {
+		t.Fatalf("h on terminal row must jump to parent group header, got %q", a.panels.herdCursorKey)
 	}
 }
 
@@ -193,7 +193,7 @@ func TestOvernightUnfocusedWMResizeAndImmediateReflow(t *testing.T) {
 	cfg := ship.DefaultConfig()
 	cfg.SidebarVisible = false
 	a := newTestAppInternal(t, cfg)
-	a.width, a.height = 100, 30
+	a.comp.width, a.comp.height = 100, 30
 	a.session.ApplyInitial(0, []ship.Terminal{{Address: "t1", State: "live", Cwd: "/tmp"}})
 	a.session.CreateSpaceWithIDs("", "sp1", "work", "/tmp", "tb1", "1", "t1")
 	rt := newPaneRuntime(a, "t1", 98, 25)
@@ -201,15 +201,15 @@ func TestOvernightUnfocusedWMResizeAndImmediateReflow(t *testing.T) {
 	rt.setStream(st)
 	a.runtimes["t1"] = rt
 
-	a.handleEvent(uv.BlurEvent{})
-	a.handleEvent(uv.WindowSizeEvent{Width: 80, Height: 24})
-	if !a.resizeArmed || !a.gfxNeedsRehydrate {
-		t.Fatalf("expected resizeArmed & gfxNeedsRehydrate set: armed=%v rehydrate=%v", a.resizeArmed, a.gfxNeedsRehydrate)
+	a.input.handleEvent(uv.BlurEvent{})
+	a.input.handleEvent(uv.WindowSizeEvent{Width: 80, Height: 24})
+	if !a.timers.resizeArmed || !a.comp.gfxNeedsRehydrate {
+		t.Fatalf("expected resizeArmed & gfxNeedsRehydrate set: armed=%v rehydrate=%v", a.timers.resizeArmed, a.comp.gfxNeedsRehydrate)
 	}
 	if w, _ := rt.vt.Size(); w != 78 || st.resizeCount() != 0 {
 		t.Fatalf("expected 0ms local reflow to 78 and debounced remote resize, got w=%d count=%d", w, st.resizeCount())
 	}
-	a.resizeArmed = false
+	a.timers.resizeArmed = false
 	a.syncPaneSizes()
 	if gotC, _ := st.lastResize(); st.resizeCount() != 1 || gotC != 78 {
 		t.Fatalf("expected 1 remote s.Resize(78) on settle, got count=%d cols=%d", st.resizeCount(), gotC)
@@ -220,19 +220,19 @@ func TestOvernightR2N3UnfocusedYieldedViewerNoLocalReflow(t *testing.T) {
 	cfg := ship.DefaultConfig()
 	cfg.SidebarVisible = false
 	a := newTestAppInternal(t, cfg)
-	a.width, a.height = 80, 24
+	a.comp.width, a.comp.height = 80, 24
 	a.session.ApplyInitial(0, []ship.Terminal{{Address: "t1", State: "live", Cwd: "/tmp"}})
 	a.session.CreateSpaceWithIDs("", "sp1", "work", "/tmp", "tb1", "1", "t1")
 	rt := newPaneRuntime(a, "t1", 78, 18)
 	st := &stubResizeStream{}
 	rt.setStream(st)
 	a.runtimes["t1"] = rt
-	a.handleEvent(uv.BlurEvent{})
+	a.input.handleEvent(uv.BlurEvent{})
 
 	// N3: Unfocused yielded viewer keeps remote PTY size (40x12) without reflowing locally
 	// or duplicating cursor-up redraws, until FocusEvent(true) reclaims 88 cols.
 	rt.syncRemoteSize(40, 12)
-	a.width, a.height = 90, 24
+	a.comp.width, a.comp.height = 90, 24
 	a.syncPaneSizes()
 	if w, h := rt.vt.Size(); w != 40 || h != 12 || st.resizeCount() != 0 {
 		t.Fatalf("N3: unfocused yielded viewer must stay at remote 40x12 without fighting s.Resize: got %dx%d count=%d", w, h, st.resizeCount())
@@ -243,9 +243,9 @@ func TestOvernightR2N3UnfocusedYieldedViewerNoLocalReflow(t *testing.T) {
 	if sb := rt.vt.ScrollbackLen(); sb != 0 {
 		t.Fatalf("N3: cursor-up redraw at remote width 40 must not leak into scrollback, got sb=%d", sb)
 	}
-	a.handleFocusChange(true)
-	if w, _ := rt.vt.Size(); w != 88 || st.resizeCount() != 1 || rt.ownedByOther || a.remoteSizeYielded {
-		t.Fatalf("FocusEvent(true) must reclaim 88 cols + s.Resize: w=%d count=%d owned=%v yielded=%v", w, st.resizeCount(), rt.ownedByOther, a.remoteSizeYielded)
+	a.input.handleFocusChange(true)
+	if w, _ := rt.vt.Size(); w != 88 || st.resizeCount() != 1 || rt.ownedByOther || a.sync.remoteSizeYielded {
+		t.Fatalf("FocusEvent(true) must reclaim 88 cols + s.Resize: w=%d count=%d owned=%v yielded=%v", w, st.resizeCount(), rt.ownedByOther, a.sync.remoteSizeYielded)
 	}
 }
 
@@ -253,7 +253,7 @@ func TestOvernightTwoPhaseAltScreenResize(t *testing.T) {
 	cfg := ship.DefaultConfig()
 	cfg.SidebarVisible = false
 	a := newTestAppInternal(t, cfg)
-	a.width, a.height = 90, 24
+	a.comp.width, a.comp.height = 90, 24
 	a.session.ApplyInitial(0, []ship.Terminal{{Address: "t1", State: "live", Cwd: "/tmp"}})
 	a.session.CreateSpaceWithIDs("", "sp1", "work", "/tmp", "tb1", "1", "t1")
 	rt := newPaneRuntime(a, "t1", 88, 19)
@@ -262,21 +262,21 @@ func TestOvernightTwoPhaseAltScreenResize(t *testing.T) {
 	a.runtimes["t1"] = rt
 
 	_, _ = rt.vt.Write([]byte("\x1b[?1049hALT-APP"))
-	a.width, a.height = 70, 24
+	a.comp.width, a.comp.height = 70, 24
 	a.syncPaneSizes()
 	if w, _ := rt.vt.Size(); w != 88 {
 		t.Fatalf("two-phase alt-screen must hold emu at 88 before size echo, got %d", w)
 	}
 	c, r := st.lastResize()
 	rt.syncRemoteSize(c, r)
-	if w, _ := rt.vt.Size(); w != int(c) || a.remoteSizeYielded || rt.ownedByOther {
-		t.Fatalf("own-echo syncRemoteSize failed: w=%d want=%d yielded=%v owned=%v", w, c, a.remoteSizeYielded, rt.ownedByOther)
+	if w, _ := rt.vt.Size(); w != int(c) || a.sync.remoteSizeYielded || rt.ownedByOther {
+		t.Fatalf("own-echo syncRemoteSize failed: w=%d want=%d yielded=%v owned=%v", w, c, a.sync.remoteSizeYielded, rt.ownedByOther)
 	}
 
 	// M5: alt-screen exit between 0ms WindowSizeEvent and 16ms settle resizes rt.vt immediately at settle.
-	a.handleEvent(uv.WindowSizeEvent{Width: 64, Height: 24})
+	a.input.handleEvent(uv.WindowSizeEvent{Width: 64, Height: 24})
 	_, _ = rt.vt.Write([]byte("\x1b[?1049lBACK-MAIN"))
-	a.resizeArmed = false
+	a.timers.resizeArmed = false
 	a.syncPaneSizes()
 	if w, _ := rt.vt.Size(); w != 62 {
 		t.Fatalf("M5: alt-screen exit before 16ms settle must resize rt.vt immediately to 62, got %d", w)
@@ -284,10 +284,10 @@ func TestOvernightTwoPhaseAltScreenResize(t *testing.T) {
 
 	// 40ms fallback timer completes alt-screen resize when no 'size' echo arrives.
 	_, _ = rt.vt.Write([]byte("\x1b[?1049hALT-AGAIN"))
-	a.width, a.height = 60, 24
+	a.comp.width, a.comp.height = 60, 24
 	a.syncPaneSizes()
 	time.Sleep(altResizeFallbackDelay + 25*time.Millisecond)
-	a.drainPosts()
+	a.loop.drainPosts()
 	if w, _ := rt.vt.Size(); w != 58 {
 		t.Fatalf("40ms alt-screen fallback timer must complete resize to 58, got %d", w)
 	}
@@ -303,9 +303,9 @@ func TestOvernightR2N1KittyImageRePlacedAfterResizeSettle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	a.width, a.height = 100, 30
-	a.scr.Resize(100, 30)
-	a.gfx.confirmDirect()
+	a.comp.width, a.comp.height = 100, 30
+	a.comp.scr.Resize(100, 30)
+	a.comp.gfx.confirmDirect()
 	a.session.ApplyInitial(0, []ship.Terminal{{Address: "t1", State: "live", Cwd: "/tmp"}})
 	a.session.CreateSpaceWithIDs("", "sp1", "work", "/tmp", "tb1", "1", "t1")
 	rt := newPaneRuntime(a, "t1", 98, 25)
@@ -313,16 +313,16 @@ func TestOvernightR2N1KittyImageRePlacedAfterResizeSettle(t *testing.T) {
 	a.runtimes["t1"] = rt
 
 	_, _ = rt.vt.Write([]byte("\x1b_Ga=T,f=24,s=1,v=1;AAAA\x1b\\"))
-	a.renderFrame()
+	a.comp.renderFrame()
 
 	// Intermediate WindowSizeEvent frame (resizeArmed=true) must NOT stall settle re-placement.
-	a.handleEvent(uv.WindowSizeEvent{Width: 90, Height: 28})
-	a.renderFrame()
+	a.input.handleEvent(uv.WindowSizeEvent{Width: 90, Height: 28})
+	a.comp.renderFrame()
 
 	// Settle frame (!resizeArmed): must emit BOTH a=t rehydration AND a=p placement!
 	out.Reset()
-	a.resizeArmed = false
-	a.renderFrame()
+	a.timers.resizeArmed = false
+	a.comp.renderFrame()
 	settled := out.String()
 	if !strings.Contains(settled, "a=t") || !strings.Contains(settled, "a=p") {
 		t.Fatalf("N1: settle frame after resize must emit both a=t rehydration and a=p placement, got %q", settled)
@@ -333,7 +333,7 @@ func TestOvernightR2N2PreAttachEchoAndStaleMultiStepResize(t *testing.T) {
 	cfg := ship.DefaultConfig()
 	cfg.SidebarVisible = false
 	a := newTestAppInternal(t, cfg)
-	a.width, a.height = 100, 30
+	a.comp.width, a.comp.height = 100, 30
 	a.session.ApplyInitial(0, []ship.Terminal{{Address: "t1", State: "live", Cwd: "/tmp"}})
 	a.session.CreateSpaceWithIDs("", "sp1", "work", "/tmp", "tb1", "1", "t1")
 
@@ -349,18 +349,18 @@ func TestOvernightR2N2PreAttachEchoAndStaleMultiStepResize(t *testing.T) {
 
 	// Initial core 'size' event matching AttachRequest arrives before Attach post runs -> own echo!
 	rt.syncRemoteSize(safeUint16(wantC), safeUint16(wantR))
-	if rt.ownedByOther || a.remoteSizeYielded {
-		t.Fatalf("N2: initial Attach size echo must NOT mark ownedByOther/remoteSizeYielded: owned=%v yielded=%v", rt.ownedByOther, a.remoteSizeYielded)
+	if rt.ownedByOther || a.sync.remoteSizeYielded {
+		t.Fatalf("N2: initial Attach size echo must NOT mark ownedByOther/remoteSizeYielded: owned=%v yielded=%v", rt.ownedByOther, a.sync.remoteSizeYielded)
 	}
 
 	// Multi-step resizes 93 -> 84 -> 63; stale echo 93 arrives after 63 -> ignored completely!
 	for _, w := range []int{95, 86, 65} {
-		a.width = w
+		a.comp.width = w
 		a.syncPaneSizes()
 	}
 	rt.syncRemoteSize(93, safeUint16(wantR))
-	if w, _ := rt.vt.Size(); w != 63 || rt.ownedByOther || a.remoteSizeYielded {
-		t.Fatalf("N2: stale own echo 93 must be ignored: w=%d owned=%v yielded=%v", w, rt.ownedByOther, a.remoteSizeYielded)
+	if w, _ := rt.vt.Size(); w != 63 || rt.ownedByOther || a.sync.remoteSizeYielded {
+		t.Fatalf("N2: stale own echo 93 must be ignored: w=%d owned=%v yielded=%v", w, rt.ownedByOther, a.sync.remoteSizeYielded)
 	}
 }
 
@@ -370,19 +370,19 @@ func TestOvernightR2M1M2M3M4FoldedHerdWheelStepAndContrast(t *testing.T) {
 	// M2: prefix+a with active terminal t4 inside folded TERMINALS lands on TERMINALS header (not row 0).
 	a.session.CreateTabWithID("", "sp1", "tb3", "3", "t4")
 	a.session.SelectTab("", "sp1", "tb3")
-	a.herdGroupCollapsed[groupKeyTerminals] = true
-	a.actionTogglePanel(panelHerd)
-	if a.herdCursorKey != herdGroupKey(groupKeyTerminals) {
-		t.Fatalf("M2: prefix+a with active terminal in folded TERMINALS expected %q, got %q", herdGroupKey(groupKeyTerminals), a.herdCursorKey)
+	a.panels.herdGroupCollapsed[groupKeyTerminals] = true
+	a.panels.actionTogglePanel(panelHerd)
+	if a.panels.herdCursorKey != herdGroupKey(groupKeyTerminals) {
+		t.Fatalf("M2: prefix+a with active terminal in folded TERMINALS expected %q, got %q", herdGroupKey(groupKeyTerminals), a.panels.herdCursorKey)
 	}
 
 	// M1: pressing '*' on unpinned t4 while PINNED is collapsed lands cursor on PINNED header.
-	a.herdGroupCollapsed[groupKeyTerminals] = false
-	a.herdGroupCollapsed[groupKeyPinned] = true
-	a.herdCursorKey = "t4"
-	a.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: '*', Text: "*"}))
-	if a.herdCursorKey != herdGroupKey(groupKeyPinned) {
-		t.Fatalf("M1: pinning with collapsed PINNED expected cursor on %q, got %q", herdGroupKey(groupKeyPinned), a.herdCursorKey)
+	a.panels.herdGroupCollapsed[groupKeyTerminals] = false
+	a.panels.herdGroupCollapsed[groupKeyPinned] = true
+	a.panels.herdCursorKey = "t4"
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: '*', Text: "*"}))
+	if a.panels.herdCursorKey != herdGroupKey(groupKeyPinned) {
+		t.Fatalf("M1: pinning with collapsed PINNED expected cursor on %q, got %q", herdGroupKey(groupKeyPinned), a.panels.herdCursorKey)
 	}
 
 	// M3: 1-row and 2-row list boxes clamp wheel step to 1; >=4 rows scrolls by 3.
@@ -424,7 +424,7 @@ func TestOvernightR3R1ConsumeOldSentResizesAndR2ResizeBeforeFocus(t *testing.T) 
 	cfg := ship.DefaultConfig()
 	cfg.SidebarVisible = false
 	a := newTestAppInternal(t, cfg)
-	a.width, a.height = 89, 24
+	a.comp.width, a.comp.height = 89, 24
 	a.session.ApplyInitial(0, []ship.Terminal{{Address: "t1", State: "live", Cwd: "/tmp"}})
 	a.session.CreateSpaceWithIDs("", "sp1", "work", "/tmp", "tb1", "1", "t1")
 	rt := newPaneRuntime(a, "t1", 87, 18)
@@ -435,25 +435,25 @@ func TestOvernightR3R1ConsumeOldSentResizesAndR2ResizeBeforeFocus(t *testing.T) 
 	// R1: drag 87 -> 83 -> 79, receive own echo 79 (pruning 87 & 83), then foreign 83 yields!
 	_, wantR := a.desiredPaneSize("t1")
 	for _, w := range []int{89, 85, 81} {
-		a.width = w
+		a.comp.width = w
 		a.syncPaneSizes()
 	}
 	rt.syncRemoteSize(79, safeUint16(wantR))
-	if rt.ownedByOther || a.remoteSizeYielded {
+	if rt.ownedByOther || a.sync.remoteSizeYielded {
 		t.Fatal("own echo 79 must not yield")
 	}
 	rt.syncRemoteSize(83, safeUint16(wantR))
-	if w, _ := rt.vt.Size(); w != 83 || !rt.ownedByOther || !a.remoteSizeYielded {
-		t.Fatalf("R1: foreign 83 after 79 echo must yield & resize to 83: w=%d owned=%v yielded=%v", w, rt.ownedByOther, a.remoteSizeYielded)
+	if w, _ := rt.vt.Size(); w != 83 || !rt.ownedByOther || !a.sync.remoteSizeYielded {
+		t.Fatalf("R1: foreign 83 after 79 echo must yield & resize to 83: w=%d owned=%v yielded=%v", w, rt.ownedByOther, a.sync.remoteSizeYielded)
 	}
 
 	// R2: handleFocusChange(true) must call Stream.Resize BEFORE Stream.Focus(true).
-	a.handleEvent(uv.BlurEvent{})
-	a.width = 75
+	a.input.handleEvent(uv.BlurEvent{})
+	a.comp.width = 75
 	st.mu.Lock()
 	st.ops = nil
 	st.mu.Unlock()
-	a.handleFocusChange(true)
+	a.input.handleFocusChange(true)
 	ops := st.opsSnapshot()
 	if len(ops) < 2 || ops[0] != "resize" || ops[1] != "focus:true" {
 		t.Fatalf("R2: handleFocusChange(true) must send resize before focus:true, got %v", ops)
@@ -461,14 +461,14 @@ func TestOvernightR3R1ConsumeOldSentResizesAndR2ResizeBeforeFocus(t *testing.T) 
 
 	// Oscillating slow-link drag A, B, A, B with delayed FIFO events matches oldest-first without false yield.
 	for _, w := range []int{92, 82, 92, 82} {
-		a.width = w
+		a.comp.width = w
 		a.syncPaneSizes()
 	}
 	for _, echoC := range []uint16{90, 80, 90, 80} {
 		rt.syncRemoteSize(echoC, safeUint16(wantR))
 	}
-	if w, _ := rt.vt.Size(); w != 80 || rt.ownedByOther || a.remoteSizeYielded {
-		t.Fatalf("oscillating A,B,A,B echoes must settle at 80 without yielding: w=%d owned=%v yielded=%v", w, rt.ownedByOther, a.remoteSizeYielded)
+	if w, _ := rt.vt.Size(); w != 80 || rt.ownedByOther || a.sync.remoteSizeYielded {
+		t.Fatalf("oscillating A,B,A,B echoes must settle at 80 without yielding: w=%d owned=%v yielded=%v", w, rt.ownedByOther, a.sync.remoteSizeYielded)
 	}
 }
 
@@ -495,17 +495,17 @@ func assertBoxContentPadding(t *testing.T, label string, buf *uv.ScreenBuffer, b
 func TestOvernightSidebarDrawerPaddingIconAlignAndCollapsedActiveGroup(t *testing.T) {
 	a := seedGroupedHerdApp(t)
 	a.session.SelectTab("", "sp1", "tb1")
-	a.width, a.height = 130, 34
-	a.drawerOpen = true
-	a.drawer.loaded = true
-	a.drawer.files = []drawerFileEntry{{relPath: "tui", name: "tui", isDir: true}, {relPath: "go.mod", name: "go.mod"}}
-	a.drawer.changes = []drawerChangeEntry{{code: "M", path: "tui/herd.go"}}
+	a.comp.width, a.comp.height = 130, 34
+	a.panels.drawerOpen = true
+	a.panels.drawer.loaded = true
+	a.panels.drawer.files = []drawerFileEntry{{relPath: "tui", name: "tui", isDir: true}, {relPath: "go.mod", name: "go.mod"}}
+	a.panels.drawer.changes = []drawerChangeEntry{{code: "M", path: "tui/herd.go"}}
 
 	layout := a.currentBentoLayout()
 	buf := uv.NewScreenBuffer(130, 34)
-	a.hitmap.Reset()
-	a.drawSidebar(&buf, layout.side, layout.sideGap, &a.hitmap)
-	a.drawDrawer(&buf, layout.drawer, layout.drawerGap, &a.hitmap)
+	a.input.hitmap.Reset()
+	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &a.input.hitmap)
+	a.panels.drawer.drawDrawer(&buf, layout.drawer, layout.drawerGap, &a.input.hitmap)
 
 	spBox, herdBox := allocateSidebarBoxes(layout.side, 1, false, false)
 	filesBox, changesBox := allocateDrawerBoxes(layout.drawer, false, false)
@@ -515,12 +515,12 @@ func TestOvernightSidebarDrawerPaddingIconAlignAndCollapsedActiveGroup(t *testin
 	assertBoxContentPadding(t, "CHANGES", &buf, changesBox, a.theme.RailBg)
 
 	// Zero left '▎' border highlighters across SPACES, HERD, FILES, and CHANGES (both active and focused cursor rows).
-	a.panelFocus = panelHerd
-	a.herdCursorKey = "t2"
+	a.panels.focus = panelHerd
+	a.panels.herdCursorKey = "t2"
 	buf = uv.NewScreenBuffer(130, 34)
-	a.hitmap.Reset()
-	a.drawSidebar(&buf, layout.side, layout.sideGap, &a.hitmap)
-	a.drawDrawer(&buf, layout.drawer, layout.drawerGap, &a.hitmap)
+	a.input.hitmap.Reset()
+	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &a.input.hitmap)
+	a.panels.drawer.drawDrawer(&buf, layout.drawer, layout.drawerGap, &a.input.hitmap)
 	if strings.Contains(dumpBuf(&buf), "▎") {
 		t.Fatalf("expected zero left '▎' border highlighters in sidebars/drawer:\n%s", dumpBuf(&buf))
 	}
@@ -539,11 +539,11 @@ func TestOvernightSidebarDrawerPaddingIconAlignAndCollapsedActiveGroup(t *testin
 	}
 
 	// Collapsing PINNED (which contains active pane t1) highlights the PINNED section row with ActiveRowBg.
-	a.herdGroupCollapsed[groupKeyPinned] = true
-	a.herdGroupCollapsed[groupKeyTerminals] = true
+	a.panels.herdGroupCollapsed[groupKeyPinned] = true
+	a.panels.herdGroupCollapsed[groupKeyTerminals] = true
 	buf2 := uv.NewScreenBuffer(130, 34)
-	a.hitmap.Reset()
-	a.drawSidebar(&buf2, layout.side, layout.sideGap, &a.hitmap)
+	a.input.hitmap.Reset()
+	a.panels.drawSidebar(&buf2, layout.side, layout.sideGap, &a.input.hitmap)
 	pinnedHdr := buf2.CellAt(herdBox.Min.X+2, herdBox.Min.Y+4)
 	if pinnedHdr.Content == "▎" || !sameColor(pinnedHdr.Style.Bg, a.theme.ActiveRowBg) {
 		t.Fatalf("collapsed section with active pane must use ActiveRowBg without '▎': %+v", pinnedHdr)
@@ -558,10 +558,10 @@ func TestOvernightSidebarDrawerPaddingIconAlignAndCollapsedActiveGroup(t *testin
 	}
 
 	// U2: compact windows (< 20 rows) drop top/bottom vertical padding so HERD shows >= 4 rows at height 16.
-	a.height = 16
+	a.comp.height = 16
 	compactLayout := a.currentBentoLayout()
 	_, compactHerd := allocateSidebarBoxes(compactLayout.side, 1, false, false)
-	_, _, _, compactVis := panelContentRect(compactHerd, a.height < 20)
+	_, _, _, compactVis := panelContentRect(compactHerd, a.comp.height < 20)
 	if compactVis < 4 {
 		t.Fatalf("U2: expected >= 4 visible HERD rows in 16-row compact window, got %d (box=%v)", compactVis, compactHerd)
 	}
@@ -581,16 +581,12 @@ func TestOvernightS1UnfocusedYieldedAttachPreservesForeignTerminalSize(t *testin
 	cfg := ship.DefaultConfig()
 	cfg.SidebarVisible = false
 	a := newTestAppInternal(t, cfg)
-	a.bgCtx, a.bgCancel = context.WithCancel(context.Background())
-	t.Cleanup(func() {
-		a.bgCancel()
-		a.wg.Wait()
-	})
+	initTestBG(t, &a.loop)
 	client := &stubAttachClient{reqs: make(chan ship.AttachRequest, 1)}
-	a.client = client
-	a.width, a.height = 44, 18 // local tile ~42x12, deliberately smaller than foreign 80x24
-	a.outerFocused = false
-	a.remoteSizeYielded = true
+	a.sync.client = client
+	a.comp.width, a.comp.height = 44, 18 // local tile ~42x12, deliberately smaller than foreign 80x24
+	a.comp.outerFocused = false
+	a.sync.remoteSizeYielded = true
 	a.session.ApplyInitial(0, []ship.Terminal{
 		{Address: "t1", State: "live", Cwd: "/tmp", Cols: 80, Rows: 24},
 		{Address: "t2", State: "live", Cwd: "/tmp", Cols: 80, Rows: 24},
@@ -613,11 +609,11 @@ func TestOvernightS1UnfocusedYieldedAttachPreservesForeignTerminalSize(t *testin
 	}
 
 	// Nested split initial spawn size must match the target pane's half-height, not full paneArea height.
-	a.width, a.height = 132, 44
+	a.comp.width, a.comp.height = 132, 44
 	a.session.CreateSpaceWithIDs("", "sp2", "nested", "/tmp", "tb2", "1", "t1")
 	_, _ = a.session.SplitFocused(ship.NodeColumn, "t2")
 	curC, curR := a.desiredPaneSize("t2")
-	spawnC, spawnR := a.initialSpawnSize(&spawnTarget{kind: spawnSplitRow})
+	spawnC, spawnR := a.sync.initialSpawnSize(&spawnTarget{kind: spawnSplitRow})
 	if spawnR != curR || spawnC >= curC {
 		t.Fatalf("nested spawnSplitRow must keep target pane rows (%d) and split cols (<%d), got %dx%d", curR, curC, spawnC, spawnR)
 	}

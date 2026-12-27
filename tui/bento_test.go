@@ -38,12 +38,12 @@ func assertTabBarNoBleedOrTabWalls(t *testing.T, row0, row1, row2 string) {
 func TestBentoY0To2HeaderAlignmentAndAccordionFolding(t *testing.T) {
 	cfg := ship.DefaultConfig()
 	a := newTestAppInternal(t, cfg)
-	a.width = 120
-	a.height = 28
-	a.drawerOpen = true
-	a.drawer.files = []drawerFileEntry{{relPath: "src", name: "src", isDir: true}, {relPath: "README.md", name: "README.md"}}
-	a.drawer.branch = "main"
-	a.drawer.changes = []drawerChangeEntry{{code: "M", path: "README.md"}}
+	a.comp.width = 120
+	a.comp.height = 28
+	a.panels.drawerOpen = true
+	a.panels.drawer.files = []drawerFileEntry{{relPath: "src", name: "src", isDir: true}, {relPath: "README.md", name: "README.md"}}
+	a.panels.drawer.branch = "main"
+	a.panels.drawer.changes = []drawerChangeEntry{{code: "M", path: "README.md"}}
 	a.session.ApplyInitial(0, []ship.Terminal{
 		{Address: "t1", State: "live", Cwd: "/tmp", Argv: []string{"-bash"}},
 		{Address: "t2", State: "live", Cwd: "/tmp", Argv: []string{"claude"}},
@@ -58,11 +58,11 @@ func TestBentoY0To2HeaderAlignmentAndAccordionFolding(t *testing.T) {
 	}
 	buf := uv.NewScreenBuffer(120, 28)
 	var hits HitMap
-	a.drawSidebar(&buf, layout.side, layout.sideGap, &hits)
-	a.drawTabBar(&buf, layout.tabBar, &hits)
-	a.drawPaneLayer(&buf, layout.panes, &hits)
-	a.drawDrawer(&buf, layout.drawer, layout.drawerGap, &hits)
-	a.drawStatusBar(&buf, layout.bottom, &hits)
+	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &hits)
+	a.comp.drawTabBar(&buf, layout.tabBar, &hits)
+	a.comp.drawPaneLayer(&buf, layout.panes, &hits)
+	a.panels.drawer.drawDrawer(&buf, layout.drawer, layout.drawerGap, &hits)
+	a.comp.drawStatusBar(&buf, layout.bottom, &hits)
 
 	row0, row1, row2 := lineText(&buf, 0), lineText(&buf, 1), lineText(&buf, 2)
 	if strings.Count(row0, "╭") < 3 {
@@ -86,27 +86,27 @@ func TestBentoY0To2HeaderAlignmentAndAccordionFolding(t *testing.T) {
 
 	// Accordion folding on SPACES '<'.
 	hits.dispatchClick(layout.side.Max.X-3, 1)
-	if !a.spacesFolded {
+	if !a.panels.spacesFolded {
 		t.Fatal("clicking SPACES '<' did not fold SPACES box")
 	}
-	if spBox, herdBox := allocateSidebarBoxes(layout.side, 1, a.spacesFolded, a.herdFolded); spBox.Dy() != 3 || herdBox.Min.Y != 3 {
+	if spBox, herdBox := allocateSidebarBoxes(layout.side, 1, a.panels.spacesFolded, a.panels.herdFolded); spBox.Dy() != 3 || herdBox.Min.Y != 3 {
 		t.Fatalf("folded SPACES box should be 3 rows, got sp=%v herd=%v", spBox, herdBox)
 	}
 }
 
 func TestBentoTabBarDoubleChevronSidebarToggles(t *testing.T) {
 	a := newTestAppInternal(t, ship.DefaultConfig())
-	a.width, a.height = 120, 28
-	a.drawerOpen = true
+	a.comp.width, a.comp.height = 120, 28
+	a.panels.drawerOpen = true
 	a.session.ApplyInitial(0, []ship.Terminal{{Address: "t1", State: "live", Cwd: "/tmp", Argv: []string{"-bash"}}})
 	a.session.CreateSpaceWithIDs("", "sp1", "ship", "/tmp", "tb1", "1", "t1")
 
 	layout := a.currentBentoLayout()
 	buf := uv.NewScreenBuffer(120, 28)
 	var hits HitMap
-	a.panelFocus = panelHerd
-	a.prefixArmed = true
-	a.drawTabBar(&buf, layout.tabBar, &hits)
+	a.panels.focus = panelHerd
+	a.input.prefixArmed = true
+	a.comp.drawTabBar(&buf, layout.tabBar, &hits)
 	openLine := lineText(&buf, 1)
 	assertContainsAll(t, "open sidebars row 1", openLine, "<< │", "│ >>")
 	for _, unwanted := range []string{"HERD", "PREFIX", "SPACES", "FILES", "CHANGES"} {
@@ -120,14 +120,14 @@ func TestBentoTabBarDoubleChevronSidebarToggles(t *testing.T) {
 		t.Fatal("clicking TabBar left '<<' did not hide SPACES/HERD sidebar")
 	}
 	hits.dispatchClick(layout.tabBar.Max.X-3, 1)
-	if a.drawerOpen {
+	if a.panels.drawerOpen {
 		t.Fatal("clicking TabBar right '>>' did not close FILES/CHANGES drawer")
 	}
 
 	layoutClosed := a.currentBentoLayout()
 	bufClosed := uv.NewScreenBuffer(120, 28)
 	var hitsClosed HitMap
-	a.drawTabBar(&bufClosed, layoutClosed.tabBar, &hitsClosed)
+	a.comp.drawTabBar(&bufClosed, layoutClosed.tabBar, &hitsClosed)
 	assertContainsAll(t, "closed sidebars row 1", lineText(&bufClosed, 1), ">> │", "│ <<")
 
 	hitsClosed.dispatchClick(layoutClosed.tabBar.Min.X+2, 1)
@@ -135,7 +135,7 @@ func TestBentoTabBarDoubleChevronSidebarToggles(t *testing.T) {
 		t.Fatal("clicking TabBar left '>>' did not restore SPACES/HERD sidebar")
 	}
 	hitsClosed.dispatchClick(layoutClosed.tabBar.Max.X-3, 1)
-	if !a.drawerOpen {
+	if !a.panels.drawerOpen {
 		t.Fatal("clicking TabBar right '<<' did not reopen FILES/CHANGES drawer")
 	}
 }
@@ -168,11 +168,11 @@ func TestBentoDrawerOpenRootFilesAndGitChanges(t *testing.T) {
 	}
 
 	a := newTestAppInternal(t, ship.DefaultConfig())
-	a.drawerOpen = true
-	a.drawer.remote = true
+	a.panels.drawerOpen = true
+	a.panels.drawer.remote = true
 	buf := uv.NewScreenBuffer(30, 20)
 	var hits HitMap
-	a.drawDrawer(&buf, uv.Rect(0, 0, 30, 20), uv.Rectangle{}, &hits)
+	a.panels.drawer.drawDrawer(&buf, uv.Rect(0, 0, 30, 20), uv.Rectangle{}, &hits)
 	assertContainsAll(t, "remote drawer", dumpBuf(&buf), "(remote workspace)")
 }
 
@@ -206,9 +206,9 @@ func TestBentoPTYSizeParityAcrossViewportAndSplits(t *testing.T) {
 		{60, 14, true, true, true},
 	}
 	for _, tc := range combos {
-		a.width, a.height = tc.w, tc.h
+		a.comp.width, a.comp.height = tc.w, tc.h
 		a.cfg.SidebarVisible = tc.sidebar
-		a.drawerOpen = tc.drawer
+		a.panels.drawerOpen = tc.drawer
 		a.cfg.StatusBar = tc.status
 		a.syncPaneSizes()
 
@@ -228,15 +228,15 @@ func TestBentoPTYSizeParityAcrossViewportAndSplits(t *testing.T) {
 
 func TestBentoDrawerInteractionsFoldingAndChangesColors(t *testing.T) {
 	a := newTestAppInternal(t, ship.DefaultConfig())
-	a.width, a.height = 120, 28
+	a.comp.width, a.comp.height = 120, 28
 	dir := t.TempDir()
 	_ = os.Mkdir(filepath.Join(dir, "pkg"), 0o700)
 	_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600)
 	a.session.ApplyInitial(0, []ship.Terminal{{Address: "t1", State: "live", Cwd: dir, Argv: []string{"claude"}}})
 	a.session.CreateSpaceWithIDs("", "sp1", "ship", dir, "tb1", "1", "t1")
 
-	if _, err := a.dispatchAction("toggle_drawer", nil); err != nil || !a.drawerOpen {
-		t.Fatalf("toggle_drawer failed: err=%v open=%v", err, a.drawerOpen)
+	if _, err := a.dispatchAction("toggle_drawer", nil); err != nil || !a.panels.drawerOpen {
+		t.Fatalf("toggle_drawer failed: err=%v open=%v", err, a.panels.drawerOpen)
 	}
 	layout := a.currentBentoLayout()
 	for _, tc := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
@@ -247,10 +247,10 @@ func TestBentoDrawerInteractionsFoldingAndChangesColors(t *testing.T) {
 		}
 	}
 
-	a.drawer.cwd, a.drawer.loading = dir, false
-	a.drawer.files = []drawerFileEntry{{relPath: "pkg", name: "pkg", isDir: true}, {relPath: "main.go", name: "main.go"}}
-	a.drawer.branch = "feat/bento"
-	a.drawer.changes = []drawerChangeEntry{
+	a.panels.drawer.cwd, a.panels.drawer.loading = dir, false
+	a.panels.drawer.files = []drawerFileEntry{{relPath: "pkg", name: "pkg", isDir: true}, {relPath: "main.go", name: "main.go"}}
+	a.panels.drawer.branch = "feat/bento"
+	a.panels.drawer.changes = []drawerChangeEntry{
 		{code: "M", path: "main.go"},
 		{code: "A", path: "added.go"},
 		{code: "D", path: "old.go"},
@@ -259,24 +259,24 @@ func TestBentoDrawerInteractionsFoldingAndChangesColors(t *testing.T) {
 
 	buf := uv.NewScreenBuffer(120, 28)
 	var hits HitMap
-	a.drawDrawer(&buf, layout.drawer, layout.drawerGap, &hits)
+	a.panels.drawer.drawDrawer(&buf, layout.drawer, layout.drawerGap, &hits)
 	assertContainsAll(t, "drawer", dumpBuf(&buf), "FILES", "pkg", "main.go", "CHANGES", "feat/bento", "added.go", "old.go")
 
 	hits.dispatchClick(layout.drawer.Min.X+3, 4)
-	if !a.drawer.expanded["pkg"] {
+	if !a.panels.drawer.expanded["pkg"] {
 		t.Fatal("clicking directory row did not expand pkg")
 	}
 	hits.dispatchClick(layout.drawer.Max.X-3, 1)
-	if !a.filesFolded {
+	if !a.panels.filesFolded {
 		t.Fatal("clicking FILES '<' did not fold FILES box")
 	}
-	origDW := a.drawerWidth
+	origDW := a.panels.drawerWidth
 	if mv, _, ok := hits.dispatchDragStart(layout.drawerGap.Min.X, 5); !ok || mv == nil {
 		t.Fatal("drawer left gutter drag did not start")
 	} else {
 		mv(layout.drawerGap.Min.X-4, 5)
 	}
-	if a.drawerWidth <= origDW {
-		t.Fatalf("dragging drawer gutter left did not widen drawer: before=%d after=%d", origDW, a.drawerWidth)
+	if a.panels.drawerWidth <= origDW {
+		t.Fatalf("dragging drawer gutter left did not widen drawer: before=%d after=%d", origDW, a.panels.drawerWidth)
 	}
 }

@@ -70,8 +70,8 @@ func TestOptionAR3StackSplitCardsAndSeamDrag(t *testing.T) {
 	layout := computeBentoLayout(full, true, 26, false, 28, true)
 	buf := uv.NewScreenBuffer(100, 24)
 	var hits HitMap
-	a.drawSidebar(&buf, layout.side, layout.sideGap, &hits)
-	a.drawPaneLayer(&buf, layout.panes, &hits)
+	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &hits)
+	a.comp.drawPaneLayer(&buf, layout.panes, &hits)
 
 	tiles, divs := a.session.SolveActiveTabSeam(toShipRect(layout.panes))
 	if len(divs) != 1 || len(tiles) < 2 {
@@ -118,11 +118,11 @@ func TestOptionAR3R3Prefix120ColFitNoPartialHintsAndDynamicFocus(t *testing.T) {
 		{Key: "prefix+q", Action: "detach"},
 	}
 	a := newTestAppInternal(t, cfg)
-	a.prefixArmed = true
+	a.input.prefixArmed = true
 
 	buf := uv.NewScreenBuffer(120, 1)
 	var hits HitMap
-	a.drawStatusBar(&buf, uv.Rect(0, 0, 120, 1), &hits)
+	a.comp.drawStatusBar(&buf, uv.Rect(0, 0, 120, 1), &hits)
 	line120 := dumpBuf(&buf)
 	for _, want := range []string{"hjkl focus", "n/p tabs", "x close", "q detach"} {
 		if !strings.Contains(line120, want) {
@@ -131,7 +131,7 @@ func TestOptionAR3R3Prefix120ColFitNoPartialHintsAndDynamicFocus(t *testing.T) {
 	}
 
 	buf75 := uv.NewScreenBuffer(75, 1)
-	a.drawStatusBar(&buf75, uv.Rect(0, 0, 75, 1), &hits)
+	a.comp.drawStatusBar(&buf75, uv.Rect(0, 0, 75, 1), &hits)
 	trimmed := strings.TrimRight(dumpBuf(&buf75), " \n")
 	if strings.HasSuffix(trimmed, "·") || strings.HasSuffix(trimmed, "· q") || strings.HasSuffix(trimmed, "[ s") {
 		t.Fatalf("R3: partial hint rendered at 75 cols: %q", trimmed)
@@ -143,7 +143,7 @@ func TestOptionAR3R3Prefix120ColFitNoPartialHintsAndDynamicFocus(t *testing.T) {
 	cfg.Keybinds[8].Key = "prefix+d"
 	a.cfg = cfg
 	bufRebind := uv.NewScreenBuffer(120, 1)
-	a.drawStatusBar(&bufRebind, uv.Rect(0, 0, 120, 1), &hits)
+	a.comp.drawStatusBar(&bufRebind, uv.Rect(0, 0, 120, 1), &hits)
 	if got := dumpBuf(&bufRebind); !strings.Contains(got, "aswd focus") {
 		t.Fatalf("R3: expected rebound 'aswd focus' in %q", got)
 	}
@@ -152,23 +152,23 @@ func TestOptionAR3R3Prefix120ColFitNoPartialHintsAndDynamicFocus(t *testing.T) {
 func TestOptionAR3R5SidebarFocusResetAndNearBlackMasterChiefAndTriageContrast(t *testing.T) {
 	cfg := ship.DefaultConfig()
 	a := newTestAppInternal(t, cfg)
-	a.panelFocus = panelSpaces
+	a.panels.focus = panelSpaces
 
 	cfgHidden := cfg.Clone()
 	cfgHidden.SidebarVisible = false
 	pal := normalizePalette(&ship.Palette{Name: "master-chief", Bg: color.RGBA{R: 0x14, G: 0x14, B: 0x18, A: 0xff}, Muted: color.RGBA{R: 0x38, G: 0x38, B: 0x42, A: 0xff}, Red: color.RGBA{R: 0x77, G: 0x18, B: 0x18, A: 0xff}})
 	a.applyConfig(&cfgHidden, &pal)
-	if a.panelFocus != panelNone {
+	if a.panels.focus != panelNone {
 		t.Fatal("R5: applyConfig with SidebarVisible=false must clear panelFocus")
 	}
 
 	a.cfg.SidebarVisible = true
-	a.panelFocus = panelSpaces
-	a.width = 40
-	a.height = 20
-	a.scr.Resize(40, 20)
-	a.renderFrame()
-	if a.panelFocus != panelNone {
+	a.panels.focus = panelSpaces
+	a.comp.width = 40
+	a.comp.height = 20
+	a.comp.scr.Resize(40, 20)
+	a.comp.renderFrame()
+	if a.panels.focus != panelNone {
 		t.Fatal("R5: renderFrame on narrow viewport must clear panelFocus")
 	}
 
@@ -180,8 +180,8 @@ func TestOptionAR3R5SidebarFocusResetAndNearBlackMasterChiefAndTriageContrast(t 
 	a.pal = pal
 	blockedTerm := &ship.Terminal{Address: "t1", State: "live", Status: &ship.Status{State: "blocked"}}
 	idleTerm := &ship.Terminal{Address: "t2", State: "live"}
-	_, railRed := a.triageGlyphFor(blockedTerm, true)
-	_, railMuted := a.triageGlyphFor(idleTerm, true)
+	_, railRed := a.panels.triageGlyphFor(blockedTerm, true)
+	_, railMuted := a.panels.triageGlyphFor(idleTerm, true)
 	if r := contrastRatio(railRed, th.RailRedSubtle); r < minPillContrast {
 		t.Fatalf("triageGlyphFor blocked rail contrast = %.2f < %.2f", r, minPillContrast)
 	}
