@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"image/color"
 	"strconv"
 	"strings"
@@ -64,7 +65,7 @@ func (s *stubResizeStream) lastResize() (cols, rows uint16) {
 
 func TestOvernightSpacesHeaderCountAndWheelScroll(t *testing.T) {
 	a := newTestAppInternal(t, ship.DefaultConfig())
-	a.width, a.height = 120, 22
+	a.width, a.height = 120, 26
 	var terms []ship.Terminal
 	for i := 1; i <= 12; i++ {
 		terms = append(terms, ship.Terminal{Address: "t" + strconv.Itoa(i), State: "live", Cwd: "/tmp", Argv: []string{"-zsh"}})
@@ -74,7 +75,7 @@ func TestOvernightSpacesHeaderCountAndWheelScroll(t *testing.T) {
 	a.session.CreateSpaceWithIDs("", "sp2", "beta", "/tmp", "tb2", "1", "t2")
 
 	layout := a.currentBentoLayout()
-	buf := uv.NewScreenBuffer(120, 22)
+	buf := uv.NewScreenBuffer(120, 26)
 	a.hitmap.Reset()
 	a.drawSidebar(&buf, layout.side, layout.sideGap, &a.hitmap)
 	if !strings.Contains(lineText(&buf, 1), "SPACES 2 +") {
@@ -86,7 +87,7 @@ func TestOvernightSpacesHeaderCountAndWheelScroll(t *testing.T) {
 		a.session.CreateSpaceWithIDs("", "sp"+id, "space-"+id, "/tmp", "tb"+id, "1", "t"+id)
 	}
 	a.session.SelectSpace("", "sp1")
-	buf = uv.NewScreenBuffer(120, 22)
+	buf = uv.NewScreenBuffer(120, 26)
 	a.hitmap.Reset()
 	a.drawSidebar(&buf, layout.side, layout.sideGap, &a.hitmap)
 	if !strings.Contains(lineText(&buf, 1), "SPACES 10 +") {
@@ -468,5 +469,156 @@ func TestOvernightR3R1ConsumeOldSentResizesAndR2ResizeBeforeFocus(t *testing.T) 
 	}
 	if w, _ := rt.vt.Size(); w != 80 || rt.ownedByOther || a.remoteSizeYielded {
 		t.Fatalf("oscillating A,B,A,B echoes must settle at 80 without yielding: w=%d owned=%v yielded=%v", w, rt.ownedByOther, a.remoteSizeYielded)
+	}
+}
+
+func assertBoxContentPadding(t *testing.T, label string, buf *uv.ScreenBuffer, box uv.Rectangle, railBg color.Color) {
+	t.Helper()
+	for x := box.Min.X + 1; x < box.Max.X-1; x++ {
+		for _, padY := range []int{box.Min.Y + 3, box.Max.Y - 2} {
+			c := buf.CellAt(x, padY)
+			if c == nil || strings.TrimSpace(c.Content) != "" || !sameColor(c.Style.Bg, railBg) {
+				t.Fatalf("%s vertical pad (%d,%d) expected blank RailBg, got %+v", label, x, padY, c)
+			}
+		}
+	}
+	for y := box.Min.Y + 4; y < box.Max.Y-2; y++ {
+		for _, padX := range []int{box.Min.X + 1, box.Max.X - 2} {
+			c := buf.CellAt(padX, y)
+			if c == nil || strings.TrimSpace(c.Content) != "" || !sameColor(c.Style.Bg, railBg) {
+				t.Fatalf("%s horizontal pad (%d,%d) expected blank RailBg, got %+v", label, padX, y, c)
+			}
+		}
+	}
+}
+
+func TestOvernightSidebarDrawerPaddingIconAlignAndCollapsedActiveGroup(t *testing.T) {
+	a := seedGroupedHerdApp(t)
+	a.session.SelectTab("", "sp1", "tb1")
+	a.width, a.height = 130, 34
+	a.drawerOpen = true
+	a.drawer.loaded = true
+	a.drawer.files = []drawerFileEntry{{relPath: "tui", name: "tui", isDir: true}, {relPath: "go.mod", name: "go.mod"}}
+	a.drawer.changes = []drawerChangeEntry{{code: "M", path: "tui/herd.go"}}
+
+	layout := a.currentBentoLayout()
+	buf := uv.NewScreenBuffer(130, 34)
+	a.hitmap.Reset()
+	a.drawSidebar(&buf, layout.side, layout.sideGap, &a.hitmap)
+	a.drawDrawer(&buf, layout.drawer, layout.drawerGap, &a.hitmap)
+
+	spBox, herdBox := allocateSidebarBoxes(layout.side, 1, false, false)
+	filesBox, changesBox := allocateDrawerBoxes(layout.drawer, false, false)
+	assertBoxContentPadding(t, "SPACES", &buf, spBox, a.theme.RailBg)
+	assertBoxContentPadding(t, "HERD", &buf, herdBox, a.theme.RailBg)
+	assertBoxContentPadding(t, "FILES", &buf, filesBox, a.theme.RailBg)
+	assertBoxContentPadding(t, "CHANGES", &buf, changesBox, a.theme.RailBg)
+
+	// Zero left '▎' border highlighters across SPACES, HERD, FILES, and CHANGES (both active and focused cursor rows).
+	a.panelFocus = panelHerd
+	a.herdCursorKey = "t2"
+	buf = uv.NewScreenBuffer(130, 34)
+	a.hitmap.Reset()
+	a.drawSidebar(&buf, layout.side, layout.sideGap, &a.hitmap)
+	a.drawDrawer(&buf, layout.drawer, layout.drawerGap, &a.hitmap)
+	if strings.Contains(dumpBuf(&buf), "▎") {
+		t.Fatalf("expected zero left '▎' border highlighters in sidebars/drawer:\n%s", dumpBuf(&buf))
+	}
+	spLead := buf.CellAt(spBox.Min.X+2, spBox.Min.Y+4)
+	herdLead := buf.CellAt(herdBox.Min.X+2, herdBox.Min.Y+5)
+	if !sameColor(spLead.Style.Bg, a.theme.ActiveRowBg) || !sameColor(herdLead.Style.Bg, a.theme.ActiveRowBg) {
+		t.Fatalf("active workspace/pane must keep ActiveRowBg fill: sp=%+v herd=%+v", spLead, herdLead)
+	}
+
+	// HERD item status icon aligns vertically with group category icon at box.Min.X+5 (x+3).
+	grpIcon := buf.CellAt(herdBox.Min.X+5, herdBox.Min.Y+4)
+	itemStatus := buf.CellAt(herdBox.Min.X+5, herdBox.Min.Y+5)
+	if grpIcon.Content != "★" || itemStatus.Content != "○" {
+		t.Fatalf("expected item status icon '○' aligned under group icon '★' at col %d: got grp=%q item=%q",
+			herdBox.Min.X+5, grpIcon.Content, itemStatus.Content)
+	}
+
+	// Collapsing PINNED (which contains active pane t1) highlights the PINNED section row with ActiveRowBg.
+	a.herdGroupCollapsed[groupKeyPinned] = true
+	a.herdGroupCollapsed[groupKeyTerminals] = true
+	buf2 := uv.NewScreenBuffer(130, 34)
+	a.hitmap.Reset()
+	a.drawSidebar(&buf2, layout.side, layout.sideGap, &a.hitmap)
+	pinnedHdr := buf2.CellAt(herdBox.Min.X+2, herdBox.Min.Y+4)
+	if pinnedHdr.Content == "▎" || !sameColor(pinnedHdr.Style.Bg, a.theme.ActiveRowBg) {
+		t.Fatalf("collapsed section with active pane must use ActiveRowBg without '▎': %+v", pinnedHdr)
+	}
+
+	// U1: even when Accent == Focus (e.g. lumon), CursorRowBg and ActiveRowBg stay >= 18 RGB apart.
+	lumon := a.pal
+	lumon.Accent = lumon.Focus
+	th := deriveTheme(&lumon)
+	if d := rgbDistance(th.ActiveRowBg, th.CursorRowBg); d < 18 {
+		t.Fatalf("U1: expected ActiveRowBg/CursorRowBg RGB distance >= 18 when Accent==Focus, got %.1f", d)
+	}
+
+	// U2: compact windows (< 20 rows) drop top/bottom vertical padding so HERD shows >= 4 rows at height 16.
+	a.height = 16
+	compactLayout := a.currentBentoLayout()
+	_, compactHerd := allocateSidebarBoxes(compactLayout.side, 1, false, false)
+	_, _, _, compactVis := panelContentRect(compactHerd, a.height < 20)
+	if compactVis < 4 {
+		t.Fatalf("U2: expected >= 4 visible HERD rows in 16-row compact window, got %d (box=%v)", compactVis, compactHerd)
+	}
+}
+
+type stubAttachClient struct {
+	ship.CoreClient
+	reqs chan ship.AttachRequest
+}
+
+func (c *stubAttachClient) Attach(_ context.Context, req ship.AttachRequest) (ship.Stream, error) {
+	c.reqs <- req
+	return nil, &ship.Error{Kind: ship.ErrRefused, Message: "test stop"}
+}
+
+func TestOvernightS1UnfocusedYieldedAttachPreservesForeignTerminalSize(t *testing.T) {
+	cfg := ship.DefaultConfig()
+	cfg.SidebarVisible = false
+	a := newTestAppInternal(t, cfg)
+	a.bgCtx, a.bgCancel = context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		a.bgCancel()
+		a.wg.Wait()
+	})
+	client := &stubAttachClient{reqs: make(chan ship.AttachRequest, 1)}
+	a.client = client
+	a.width, a.height = 44, 18 // local tile ~42x12, deliberately smaller than foreign 80x24
+	a.outerFocused = false
+	a.remoteSizeYielded = true
+	a.session.ApplyInitial(0, []ship.Terminal{
+		{Address: "t1", State: "live", Cwd: "/tmp", Cols: 80, Rows: 24},
+		{Address: "t2", State: "live", Cwd: "/tmp", Cols: 80, Rows: 24},
+	})
+	a.session.CreateSpaceWithIDs("", "sp1", "work", "/tmp", "tb1", "1", "t1")
+	_, _ = a.session.SplitFocused(ship.NodeRow, "t2")
+
+	a.attachTerminal("t2", false)
+	select {
+	case req := <-client.reqs:
+		if req.Cols != 80 || req.Rows != 24 {
+			t.Fatalf("S1: unfocused yielded viewer must attach newly spawned pane at its existing 80x24 size, got %dx%d", req.Cols, req.Rows)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("S1: timed out waiting for Attach call")
+	}
+	rt := a.runtimes["t2"]
+	if rt == nil || !rt.ownedByOther {
+		t.Fatalf("S1: unfocused yielded attach must keep rt.ownedByOther=true (rt=%v)", rt)
+	}
+
+	// Nested split initial spawn size must match the target pane's half-height, not full paneArea height.
+	a.width, a.height = 132, 44
+	a.session.CreateSpaceWithIDs("", "sp2", "nested", "/tmp", "tb2", "1", "t1")
+	_, _ = a.session.SplitFocused(ship.NodeColumn, "t2")
+	curC, curR := a.desiredPaneSize("t2")
+	spawnC, spawnR := a.initialSpawnSize(&spawnTarget{kind: spawnSplitRow})
+	if spawnR != curR || spawnC >= curC {
+		t.Fatalf("nested spawnSplitRow must keep target pane rows (%d) and split cols (<%d), got %dx%d", curR, curC, spawnC, spawnR)
 	}
 }

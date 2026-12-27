@@ -86,15 +86,45 @@ func allocateSidebarBoxes(area uv.Rectangle, spaceCount int, spacesFolded, herdF
 		spRect = uv.Rect(area.Min.X, area.Min.Y, area.Dx(), spH)
 		herdRect = uv.Rect(area.Min.X, area.Min.Y+spH, area.Dx(), h-spH)
 	default:
-		maxSp := max(5, h*2/5)
-		spH := max(5, min(maxSp, spaceCount+4))
-		if h-spH < 5 {
-			spH = max(foldedH, h-5)
+		minBox, padChrome := 5, 4
+		if h >= 19 {
+			minBox, padChrome = 7, 6
+		}
+		maxSp := max(minBox, h*2/5)
+		spH := max(minBox, min(maxSp, spaceCount+padChrome))
+		if h-spH < minBox {
+			spH = max(foldedH, h-minBox)
 		}
 		spRect = uv.Rect(area.Min.X, area.Min.Y, area.Dx(), spH)
 		herdRect = uv.Rect(area.Min.X, area.Min.Y+spH, area.Dx(), h-spH)
 	}
 	return spRect, herdRect
+}
+
+// panelContentRect returns the inner content origin (x, y), width w, and
+// available row count visible inside a rounded Bento panel box with 1-row
+// top/bottom padding (omitted in compact windows < 20 rows) and 1-column
+// left/right padding below the Y+2 header divider.
+func panelContentRect(box uv.Rectangle, compact bool) (x, y, w, visible int) {
+	x, w = box.Min.X+1, max(1, box.Dx()-2)
+	if box.Dx() >= 8 {
+		x, w = box.Min.X+2, box.Dx()-4
+	}
+	switch {
+	case !compact && box.Dy() >= 7:
+		y = box.Min.Y + 4
+		visible = (box.Max.Y - 2) - y
+	case !compact && box.Dy() == 6:
+		y = box.Min.Y + 4
+		visible = (box.Max.Y - 1) - y
+	case box.Dy() >= 5:
+		y = box.Min.Y + 3
+		visible = (box.Max.Y - 1) - y
+	default:
+		y = box.Min.Y + 3
+		visible = 0
+	}
+	return x, y, w, visible
 }
 
 func (a *App) drawSpacesBox(scr uv.Screen, box uv.Rectangle, items []sidebarSpaceItem, hits *HitMap) {
@@ -120,9 +150,10 @@ func (a *App) drawSpacesBox(scr uv.Screen, box uv.Rectangle, items []sidebarSpac
 	}
 	// Row 2 aligns horizontally with Tab Bar bottom border.
 	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
-	innerX, innerW := box.Min.X+1, box.Dx()-2
-	y, maxY := box.Min.Y+3, box.Max.Y-1
-	visible := max(0, maxY-y)
+	innerX, y, innerW, visible := panelContentRect(box, a.height < 20)
+	if visible <= 0 {
+		return
+	}
 	cur := a.clampPanelCursor(panelSpaces)
 	activeIdx := slices.IndexFunc(items, func(it sidebarSpaceItem) bool { return it.machine == activeM && it.space.ID == activeS })
 	syncListScroll(&a.spacesScroll, &a.spacesScrollManual, &a.syncSpacesScroll, &a.lastSpacesActive, activeM+"/"+activeS, activeIdx, cur, len(items), visible, focused)
@@ -238,13 +269,12 @@ func activeSpaceName(items []sidebarSpaceItem, activeM, activeS string) string {
 
 func (a *App) drawSpaceRow(scr uv.Screen, x, y, w, idx int, it *sidebarSpaceItem, isActive, isCursor bool, hits *HitMap) {
 	rowBg, rowFg, bold := a.theme.RailBg, a.pal.Subtext, false
-	marker := ""
-	var markerFg uvColor = a.pal.Accent
+	countFg := a.theme.RailMuted
 	if isActive {
-		rowBg, rowFg, bold, marker = a.theme.ActiveRowBg, a.pal.Text, true, "▎"
+		rowBg, rowFg, countFg, bold = a.theme.ActiveRowBg, a.pal.Text, a.theme.ActiveMuted, true
 	}
 	if isCursor {
-		rowBg, rowFg, bold, marker, markerFg = a.theme.CursorRowBg, a.pal.Text, true, "▎", a.pal.Focus
+		rowBg, rowFg, countFg, bold = a.theme.CursorRowBg, a.pal.Text, a.theme.CursorMuted, true
 	}
 	rowSt := uv.Style{Fg: rowFg, Bg: rowBg}
 	if bold {
@@ -254,20 +284,13 @@ func (a *App) drawSpaceRow(scr uv.Screen, x, y, w, idx int, it *sidebarSpaceItem
 
 	countStr := " " + strconv.Itoa(len(it.space.Tabs)) + " "
 	countW := ansi.StringWidth(countStr)
-	countFg := a.theme.RailMuted
-	if isActive || isCursor {
-		countFg = a.pal.Subtext
-	}
 	drawTextAt(scr, x+w-countW, y, countW, countStr, uv.Style{Fg: countFg, Bg: rowBg})
-	if marker != "" {
-		drawTextAt(scr, x, y, 1, marker, uv.Style{Fg: markerFg, Bg: rowBg})
-	}
-	prefix := " "
+	label := it.space.Name
 	if it.machine != "" {
-		prefix = "◦ "
+		label = "◦ " + label
 	}
 	labelMax := max(1, w-countW-2)
-	drawTextAt(scr, x+1, y, labelMax, truncateText(prefix+it.space.Name, labelMax), rowSt)
+	drawTextAt(scr, x+1, y, labelMax, truncateText(label, labelMax), rowSt)
 
 	mCopy, sCopy := it.machine, it.space.ID
 	hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) {

@@ -378,9 +378,13 @@ func allocateDrawerBoxes(area uv.Rectangle, filesFolded, changesFolded bool) (fi
 		fh := max(foldedH, h-foldedH)
 		return uv.Rect(area.Min.X, area.Min.Y, area.Dx(), fh), uv.Rect(area.Min.X, area.Min.Y+fh, area.Dx(), h-fh)
 	default:
-		fh := max(5, h*3/5)
-		if h-fh < 5 {
-			fh = max(foldedH, h-5)
+		minBox := 5
+		if h >= 19 {
+			minBox = 7
+		}
+		fh := max(minBox, h*3/5)
+		if h-fh < minBox {
+			fh = max(foldedH, h-minBox)
 		}
 		return uv.Rect(area.Min.X, area.Min.Y, area.Dx(), fh), uv.Rect(area.Min.X, area.Min.Y+fh, area.Dx(), h-fh)
 	}
@@ -409,22 +413,24 @@ func (a *App) drawFilesBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) {
 	}
 
 	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
-	y, maxY := box.Min.Y+3, box.Max.Y-1
+	cx, cy, cw, visible := panelContentRect(box, a.height < 20)
+	if visible <= 0 {
+		return
+	}
 	mutedSt := uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg}
 	switch {
 	case a.drawer.remote:
-		drawTextAt(scr, innerX+1, y, max(1, innerW-2), "(remote workspace)", mutedSt)
+		drawTextAt(scr, cx+1, cy, max(1, cw-2), "(remote workspace)", mutedSt)
 	case a.drawer.fileErr != "":
-		drawTextAt(scr, innerX+1, y, max(1, innerW-2), truncateText(a.drawer.fileErr, max(1, innerW-2)), mutedSt)
+		drawTextAt(scr, cx+1, cy, max(1, cw-2), truncateText(a.drawer.fileErr, max(1, cw-2)), mutedSt)
 	case a.drawer.loading && len(a.drawer.files) == 0:
-		drawTextAt(scr, innerX+1, y, max(1, innerW-2), "loading…", mutedSt)
+		drawTextAt(scr, cx+1, cy, max(1, cw-2), "loading…", mutedSt)
 	default:
-		a.drawFilesList(scr, box, innerX, y, innerW, maxY, focused, hits)
+		a.drawFilesList(scr, box, cx, cy, cw, visible, focused, hits)
 	}
 }
 
-func (a *App) drawFilesList(scr uv.Screen, box uv.Rectangle, x, y, w, maxY int, focused bool, hits *HitMap) {
-	visible := max(0, maxY-y)
+func (a *App) drawFilesList(scr uv.Screen, box uv.Rectangle, x, y, w, visible int, focused bool, hits *HitMap) {
 	cur := a.clampPanelCursor(panelFiles)
 	if a.drawer.syncFilesScroll {
 		ensureScrollShowsCursor(&a.drawer.filesScroll, cur, len(a.drawer.files), visible)
@@ -447,7 +453,6 @@ func (a *App) drawFilesList(scr uv.Screen, box uv.Rectangle, x, y, w, maxY int, 
 			rowBg = a.theme.CursorRowBg
 			rowSt = uv.Style{Fg: a.pal.Text, Bg: rowBg, Attrs: uv.AttrBold}
 			fillRect(scr, uv.Rect(x, y, w, 1), rowSt)
-			drawTextAt(scr, x, y, 1, "▎", uv.Style{Fg: a.pal.Focus, Bg: rowBg})
 		}
 		line := repeatChar(' ', ent.depth*2) + glyph + ent.name
 		drawTextAt(scr, x+1, y, max(1, w-2), truncateText(line, max(1, w-2)), rowSt)
@@ -500,22 +505,24 @@ func (a *App) drawChangesBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) {
 	}
 
 	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
-	y, maxY := box.Min.Y+3, box.Max.Y-1
+	cx, cy, cw, visible := panelContentRect(box, a.height < 20)
+	if visible <= 0 {
+		return
+	}
 	mutedSt := uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg}
 	switch {
 	case a.drawer.remote:
-		drawTextAt(scr, innerX+1, y, max(1, innerW-2), "(remote workspace)", mutedSt)
+		drawTextAt(scr, cx+1, cy, max(1, cw-2), "(remote workspace)", mutedSt)
 	case a.drawer.gitErr != "":
-		drawTextAt(scr, innerX+1, y, max(1, innerW-2), truncateText(a.drawer.gitErr, max(1, innerW-2)), mutedSt)
+		drawTextAt(scr, cx+1, cy, max(1, cw-2), truncateText(a.drawer.gitErr, max(1, cw-2)), mutedSt)
 	case len(a.drawer.changes) == 0:
-		drawTextAt(scr, innerX+1, y, max(1, innerW-2), "clean working tree", mutedSt)
+		drawTextAt(scr, cx+1, cy, max(1, cw-2), "clean working tree", mutedSt)
 	default:
-		a.drawChangesList(scr, box, innerX, y, innerW, maxY, focused, hits)
+		a.drawChangesList(scr, box, cx, cy, cw, visible, focused, hits)
 	}
 }
 
-func (a *App) drawChangesList(scr uv.Screen, box uv.Rectangle, x, y, w, maxY int, focused bool, hits *HitMap) {
-	visible := max(0, maxY-y)
+func (a *App) drawChangesList(scr uv.Screen, box uv.Rectangle, x, y, w, visible int, focused bool, hits *HitMap) {
 	cur := a.clampPanelCursor(panelChanges)
 	if a.drawer.syncChangesScroll {
 		ensureScrollShowsCursor(&a.drawer.changesScroll, cur, len(a.drawer.changes), visible)
@@ -531,7 +538,6 @@ func (a *App) drawChangesList(scr uv.Screen, box uv.Rectangle, x, y, w, maxY int
 			rowBg = a.theme.CursorRowBg
 			pathSt = uv.Style{Fg: a.pal.Text, Bg: rowBg, Attrs: uv.AttrBold}
 			fillRect(scr, uv.Rect(x, y, w, 1), pathSt)
-			drawTextAt(scr, x, y, 1, "▎", uv.Style{Fg: a.pal.Focus, Bg: rowBg})
 		}
 		codeFg := a.theme.YellowOnSubtle
 		switch {

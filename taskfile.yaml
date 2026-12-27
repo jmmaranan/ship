@@ -231,11 +231,13 @@ tasks:
     desc: Run golangci-lint
     cmds:
       - golangci-lint run ./...
+      - golangci-lint run --build-tags=e2e ./...
 
   sec:
     desc: Run security linters and govulncheck
     cmds:
       - golangci-lint run --enable-only=gosec,bidichk ./...
+      - golangci-lint run --build-tags=e2e --enable-only=gosec,bidichk ./...
       - govulncheck ./...
 
   test:
@@ -248,6 +250,18 @@ tasks:
       HC_SCOPE: ""
     cmds:
       - go test -race -shuffle=on -cover ./...
+
+  test:e2e:
+    desc: Run headless Wayland + real Ghostty + agy CLI end-to-end tests
+    deps: [build]
+    env:
+      SHIP_E2E_REQUIRED: "1"
+      HC_SOCKET: ""
+      HC_TERMINAL_SOCKET: ""
+      HC_TERMINAL_ID: ""
+      HC_SCOPE: ""
+    cmds:
+      - go test -tags=e2e -race -v -count=1 -timeout=3m ./cmd/ship -run '^TestE2E'
 
   hc:status-dev:
     desc: Check status of the isolated HC_DEV_SESSION daemon

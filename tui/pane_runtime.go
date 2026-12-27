@@ -89,6 +89,12 @@ func newPaneRuntime(app *App, addr string, cols, rows int) *paneRuntime {
 
 func (a *App) attachTerminal(addr string, resumed bool) {
 	cols, rows := a.desiredPaneSize(addr)
+	yieldedUnfocused := !a.outerFocused && a.remoteSizeYielded
+	if yieldedUnfocused {
+		if term, ok := a.session.Terminal(addr); ok && term.Cols > 0 && term.Rows > 0 {
+			cols, rows = int(term.Cols), int(term.Rows)
+		}
+	}
 	rt, exists := a.runtimes[addr]
 	if exists && rt.isRefused() {
 		return
@@ -102,7 +108,7 @@ func (a *App) attachTerminal(addr string, resumed bool) {
 	}
 	rt.sentResizes = rt.sentResizes[:0]
 	attachSeq := rt.recordSentResize(cols, rows)
-	rt.ownedByOther = false
+	rt.ownedByOther = yieldedUnfocused
 	disp := envDisplay(&a.pal, 8, 16)
 	req := ship.AttachRequest{
 		Terminal:            addr,

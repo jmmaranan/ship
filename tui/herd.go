@@ -28,6 +28,7 @@ type herdRow struct {
 	count        int
 	blockedCount int
 	collapsed    bool
+	hasActive    bool
 	inPinned     bool
 	treePrefix   string
 	term         ship.Terminal
@@ -79,6 +80,7 @@ func (a *App) buildHerdRows() []herdRow {
 		{groupKeyAgents, "AGENTS", agents},
 		{groupKeyTerminals, "TERMINALS", others},
 	}
+	activeAddr := a.activeTerminalAddr()
 	rows := make([]herdRow, 0, len(terms)+3)
 	for _, g := range groups {
 		if len(g.items) == 0 {
@@ -93,6 +95,7 @@ func (a *App) buildHerdRows() []herdRow {
 			count:        len(g.items),
 			blockedCount: countBlockedTerminals(g.items),
 			collapsed:    collapsed,
+			hasActive:    containsTerminalAddr(g.items, activeAddr),
 		})
 		if collapsed {
 			continue
@@ -111,6 +114,18 @@ func (a *App) buildHerdRows() []herdRow {
 		}
 	}
 	return rows
+}
+
+func containsTerminalAddr(terms []ship.Terminal, addr string) bool {
+	if addr == "" {
+		return false
+	}
+	for i := range terms {
+		if terms[i].Address == addr {
+			return true
+		}
+	}
+	return false
 }
 
 func countBlockedTerminals(terms []ship.Terminal) int {
@@ -213,12 +228,13 @@ func (a *App) drawHerdBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) {
 		return
 	}
 	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
-	innerX, innerW := box.Min.X+1, box.Dx()-2
-	y, maxY := box.Min.Y+3, box.Max.Y-1
-	visible := max(0, maxY-y)
+	innerX, y, innerW, visible := panelContentRect(box, a.height < 20)
+	if visible <= 0 {
+		return
+	}
 	activeAddr := a.activeTerminalAddr()
 	cur := a.syncHerdCursor(rows)
-	activeIdx := slices.IndexFunc(rows, func(r herdRow) bool { return !r.isGroup && r.term.Address == activeAddr })
+	activeIdx := herdActiveRowIndex(rows, activeAddr)
 	syncListScroll(&a.herdScroll, &a.herdScrollManual, &a.syncHerdScroll, &a.lastHerdActive, activeAddr, activeIdx, cur, len(rows), visible, focused)
 	start, itemRows, more := drawerListWindow(&a.herdScroll, len(rows), visible)
 	for i := start; i < len(rows) && i < start+itemRows; i++ {
@@ -238,6 +254,15 @@ func (a *App) drawHerdBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) {
 		a.herdScrollManual = true
 		a.herdScroll = clampScroll(a.herdScroll-wheelScrollDelta(delta, visible), len(rows), visible)
 		a.markFrameDirty()
+	})
+}
+
+func herdActiveRowIndex(rows []herdRow, activeAddr string) int {
+	return slices.IndexFunc(rows, func(r herdRow) bool {
+		if r.isGroup {
+			return r.collapsed && r.hasActive
+		}
+		return r.term.Address == activeAddr
 	})
 }
 
@@ -268,7 +293,7 @@ func (a *App) drawHerdHeader(scr uv.Screen, box uv.Rectangle, liveCount int, foc
 	})
 }
 
-func (a *App) herdGroupCategoryIcon(groupKey string) (glyph string, fg uvColor) {
+func (a *App) herdGroupCategoryIcon(groupKey string, rowBg uvColor) (glyph string, fg uvColor) {
 	if a.cfg.IconStyle == iconStyleOff {
 		return "", a.pal.Subtext
 	}
@@ -280,10 +305,11 @@ func (a *App) herdGroupCategoryIcon(groupKey string) (glyph string, fg uvColor) 
 		}
 		return "★ ", a.theme.YellowOnSubtle
 	case groupKeyAgents:
+		accentFg := ensureContrast(a.pal.Accent, rowBg, a.pal.Text, contrastInk(rowBg), minMutedContrast)
 		if nerd {
-			return "\uf135 ", a.pal.Accent
+			return "\uf135 ", accentFg
 		}
-		return "◈ ", a.pal.Accent
+		return "◈ ", accentFg
 	default:
 		if nerd {
 			return "\uf120 ", a.theme.GreenOnSubtle
@@ -301,36 +327,40 @@ func drawLipglossText(scr uv.Screen, x, y, maxW int, text string, st *lipgloss.S
 }
 
 func (a *App) drawHerdGroupRow(scr uv.Screen, x, y, w, idx int, r *herdRow, isCursor bool, hits *HitMap) {
+	isGroupActive := r.collapsed && r.hasActive && !isCursor
 	rowBg := a.theme.RailBg
-	if isCursor {
+	switch {
+	case isCursor:
 		rowBg = a.theme.CursorRowBg
+	case isGroupActive:
+		rowBg = a.theme.ActiveRowBg
 	}
 	fillRect(scr, uv.Rect(x, y, w, 1), uv.Style{Bg: rowBg})
-	if isCursor {
-		drawTextAt(scr, x, y, 1, "▎", uv.Style{Fg: a.pal.Focus, Bg: rowBg})
-	}
 	chev, chevFg := "▾ ", uvColor(a.pal.Subtext)
 	if r.collapsed {
 		chev = "▸ "
 	}
-	if isCursor {
+	switch {
+	case isCursor:
 		chevFg = a.theme.FocusOnCursor
+	case isGroupActive:
+		chevFg = a.theme.ActiveMuted
 	}
 	cx := x + 1
 	cx += drawTextAt(scr, cx, y, max(0, x+w-cx), chev, uv.Style{Fg: chevFg, Bg: rowBg})
-	if icon, iconFg := a.herdGroupCategoryIcon(r.groupKey); icon != "" && cx < x+w-2 {
+	if icon, iconFg := a.herdGroupCategoryIcon(r.groupKey, rowBg); icon != "" && cx < x+w-2 {
 		cx += drawTextAt(scr, cx, y, max(0, x+w-cx), icon, uv.Style{Fg: iconFg, Bg: rowBg})
 	}
 
 	titleFg := a.pal.Text
-	if r.collapsed && !isCursor {
+	if r.collapsed && !isCursor && !isGroupActive {
 		titleFg = a.pal.Subtext
 	}
 	titleStyle := lipgloss.NewStyle().Foreground(titleFg).Background(rowBg).Bold(true)
 	alertStr, countStr, rightW := herdGroupRightStrings(r)
 	titleMax := max(1, x+w-cx-rightW)
 	cx += drawLipglossText(scr, cx, y, titleMax, truncateText(r.title, titleMax), &titleStyle)
-	a.drawHerdGroupRightBadge(scr, cx, x+w, y, rowBg, isCursor, alertStr, countStr, rightW)
+	a.drawHerdGroupRightBadge(scr, cx, x+w, y, rowBg, isCursor, isGroupActive, alertStr, countStr, rightW)
 
 	gk, key := r.groupKey, r.key
 	hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) {
@@ -349,7 +379,7 @@ func herdGroupRightStrings(r *herdRow) (alertStr, countStr string, rightW int) {
 	return alertStr, countStr, ansi.StringWidth(alertStr) + ansi.StringWidth(countStr)
 }
 
-func (a *App) drawHerdGroupRightBadge(scr uv.Screen, cx, maxX, y int, rowBg uvColor, isCursor bool, alertStr, countStr string, rightW int) {
+func (a *App) drawHerdGroupRightBadge(scr uv.Screen, cx, maxX, y int, rowBg uvColor, isCursor, isGroupActive bool, alertStr, countStr string, rightW int) {
 	rightX := maxX - rightW
 	if ruleStart := cx + 1; ruleStart < rightX-1 {
 		ruleLen := rightX - 1 - ruleStart
@@ -361,23 +391,26 @@ func (a *App) drawHerdGroupRightBadge(scr uv.Screen, cx, maxX, y int, rowBg uvCo
 		rx += drawLipglossText(scr, rx, y, max(0, maxX-rx), alertStr, &alertStyle)
 	}
 	countFg := a.theme.RailMuted
-	if isCursor {
+	switch {
+	case isCursor:
 		countFg = a.theme.CursorMuted
+	case isGroupActive:
+		countFg = a.theme.ActiveMuted
 	}
 	countStyle := lipgloss.NewStyle().Foreground(countFg).Background(rowBg)
 	drawLipglossText(scr, rx, y, max(0, maxX-rx), countStr, &countStyle)
 }
 
-func (a *App) herdRowStyle(isActive, isCursor, isBlocked bool) (bg, markerFg uvColor, hasMarker, bold bool) {
+func (a *App) herdRowStyle(isActive, isCursor, isBlocked bool) (bg uvColor, bold bool) {
 	switch {
 	case isCursor:
-		return a.theme.CursorRowBg, a.pal.Focus, true, true
+		return a.theme.CursorRowBg, true
 	case isActive:
-		return a.theme.ActiveRowBg, a.pal.Accent, true, true
+		return a.theme.ActiveRowBg, true
 	case isBlocked:
-		return a.theme.RailRedSubtle, a.theme.RailRedFg, true, false
+		return a.theme.RailRedSubtle, false
 	default:
-		return a.theme.RailBg, a.theme.RailMuted, false, false
+		return a.theme.RailBg, false
 	}
 }
 
@@ -385,18 +418,16 @@ func (a *App) drawHerdTermRow(scr uv.Screen, x, y, w, idx int, r *herdRow, isAct
 	t := &r.term
 	ts := t.TriageState()
 	isBlocked := t.IsLive() && (ts == triageBlocked || ts == triageError)
-	rowBg, markerFg, hasMarker, bold := a.herdRowStyle(isActive, isCursor, isBlocked)
+	rowBg, bold := a.herdRowStyle(isActive, isCursor, isBlocked)
 	rowSt := uv.Style{Fg: a.pal.Text, Bg: rowBg}
 	if bold {
 		rowSt.Attrs |= uv.AttrBold
 	}
 	fillRect(scr, uv.Rect(x, y, w, 1), rowSt)
-	if hasMarker {
-		drawTextAt(scr, x, y, 1, "▎", uv.Style{Fg: markerFg, Bg: rowBg})
-	}
 
 	treeFg := a.herdMutedFg(isActive, isCursor, isBlocked)
-	cx := a.drawHerdTermLead(scr, x+2, y, x+w, r, rowBg, treeFg, rowSt)
+	// Start item status icon at x+3 so it aligns vertically under the group header's category icon (x+1 "▾ " + x+3 "★ ").
+	cx := a.drawHerdTermLead(scr, x+3, y, x+w, r, rowBg, treeFg, rowSt)
 	rightTag, rightFg, rightBold := herdRightTag(t, isBlocked, w, &a.theme)
 	if (isActive || isCursor) && !isBlocked && rightFg == a.theme.RailMuted {
 		rightFg = treeFg

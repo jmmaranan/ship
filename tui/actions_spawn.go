@@ -129,18 +129,27 @@ func (a *App) respawnFocusedPane() {
 	})
 }
 
-func (a *App) spawnTerminalForAction(target *spawnTarget) {
-	disp := envDisplay(&a.pal, 8, 16)
+func (a *App) initialSpawnSize(target *spawnTarget) (cols, rows int) {
 	full := uv.Rect(0, 0, max(20, a.width), max(6, a.height))
 	layout := computeBentoLayout(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth, a.drawerOpen, a.drawerWidth, a.cfg.StatusBar)
 	paneArea := layout.panes
-	cols, rows := max(20, paneArea.Dx()-2), max(6, paneArea.Dy()-2)
+	cols, rows = max(20, paneArea.Dx()-2), max(6, paneArea.Dy()-2)
+	if addr := a.activeTerminalAddr(); addr != "" && (target.kind == spawnSplitRow || target.kind == spawnSplitCol || target.kind == spawnStack || target.kind == spawnRespawn) {
+		curC, curR := a.desiredPaneSize(addr)
+		cols, rows = max(20, curC), max(6, curR)
+	}
 	switch target.kind {
 	case spawnSplitRow:
-		cols = max(20, paneArea.Dx()/2-2)
+		cols = max(20, (cols+3)/2-2)
 	case spawnSplitCol:
-		rows = max(6, paneArea.Dy()/2-2)
+		rows = max(6, (rows+3)/2-2)
 	}
+	return cols, rows
+}
+
+func (a *App) spawnTerminalForAction(target *spawnTarget) {
+	disp := envDisplay(&a.pal, 8, 16)
+	cols, rows := a.initialSpawnSize(target)
 	labels := map[string]string{}
 	if target.spaceID != "" {
 		labels[ship.LabelSpace] = target.spaceID

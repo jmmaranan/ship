@@ -91,6 +91,9 @@ func deriveTheme(pal *ship.Palette) themeTokens {
 	railRedSubtle := mixRGB(railBg, pal.Red, 0.16)
 	activeRowBg := mixRGB(railBg, pal.Accent, 0.16)
 	cursorRowBg := mixRGB(railBg, pal.Focus, 0.24)
+	if rgbDistance(activeRowBg, cursorRowBg) < 18 {
+		cursorRowBg = mixRGB(railBg, pal.Focus, 0.40)
+	}
 
 	return themeTokens{
 		isLight:        isLight,
@@ -213,6 +216,15 @@ func colorRGBA8(c color.Color) (r, g, b uint8) {
 	}
 	rr, gg, bb, _ := c.RGBA()
 	return uint8(rr >> 8), uint8(gg >> 8), uint8(bb >> 8) //nolint:gosec // G115: >>8 reduces 16-bit RGBA channel to 0..255
+}
+
+func rgbDistance(a, b color.Color) float64 {
+	ar, ag, ab := colorRGBA8(a)
+	br, bg, bb := colorRGBA8(b)
+	dr := float64(ar) - float64(br)
+	dg := float64(ag) - float64(bg)
+	db := float64(ab) - float64(bb)
+	return math.Sqrt(dr*dr + dg*dg + db*db)
 }
 
 func pillCaps(pillStyle string) (left, right string) {

@@ -262,7 +262,7 @@ func TestBentoDrawerInteractionsFoldingAndChangesColors(t *testing.T) {
 	a.drawDrawer(&buf, layout.drawer, layout.drawerGap, &hits)
 	assertContainsAll(t, "drawer", dumpBuf(&buf), "FILES", "pkg", "main.go", "CHANGES", "feat/bento", "added.go", "old.go")
 
-	hits.dispatchClick(layout.drawer.Min.X+3, 3)
+	hits.dispatchClick(layout.drawer.Min.X+3, 4)
 	if !a.drawer.expanded["pkg"] {
 		t.Fatal("clicking directory row did not expand pkg")
 	}
