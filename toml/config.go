@@ -42,6 +42,9 @@ type rawConfig struct {
 	DimInactivePanes *bool        `toml:"dim_inactive_panes,omitempty"`
 	KittyGraphics    *bool        `toml:"kitty_graphics,omitempty"`
 	ScrollbackLines  *int         `toml:"scrollback_lines,omitempty"`
+	IconStyle        *string      `toml:"icon_style,omitempty"`
+	PillStyle        *string      `toml:"pill_style,omitempty"`
+	StatusBar        *bool        `toml:"status_bar,omitempty"`
 	Keybinds         []rawKeybind `toml:"keybinds,omitempty"`
 }
 
@@ -55,6 +58,9 @@ type encodeConfig struct {
 	DimInactivePanes bool         `toml:"dim_inactive_panes"`
 	KittyGraphics    bool         `toml:"kitty_graphics"`
 	ScrollbackLines  int          `toml:"scrollback_lines"`
+	IconStyle        string       `toml:"icon_style"`
+	PillStyle        string       `toml:"pill_style"`
+	StatusBar        bool         `toml:"status_bar"`
 	Keybinds         []rawKeybind `toml:"keybinds,omitempty"`
 }
 
@@ -158,6 +164,9 @@ func Encode(cfg ship.Config) ([]byte, error) {
 		DimInactivePanes: cfg.DimInactivePanes,
 		KittyGraphics:    cfg.KittyGraphics,
 		ScrollbackLines:  cfg.ScrollbackLines,
+		IconStyle:        cfg.IconStyle,
+		PillStyle:        cfg.PillStyle,
+		StatusBar:        cfg.StatusBar,
 		Keybinds:         make([]rawKeybind, 0, len(cfg.Keybinds)),
 	}
 	for _, kb := range cfg.Keybinds {
@@ -291,6 +300,15 @@ func applyRawScalars(cfg *ship.Config, raw *rawConfig) {
 	if raw.ScrollbackLines != nil {
 		cfg.ScrollbackLines = *raw.ScrollbackLines
 	}
+	if raw.IconStyle != nil {
+		cfg.IconStyle = *raw.IconStyle
+	}
+	if raw.PillStyle != nil {
+		cfg.PillStyle = *raw.PillStyle
+	}
+	if raw.StatusBar != nil {
+		cfg.StatusBar = *raw.StatusBar
+	}
 }
 
 func validateConfigFields(cfg *ship.Config) error {
@@ -324,6 +342,44 @@ func validateConfigFields(cfg *ship.Config) error {
 	}
 	cfg.SidebarWidth = max(minSidebarWidth, min(maxSidebarWidth, cfg.SidebarWidth))
 	cfg.ScrollbackLines = max(minScrollbackLines, min(maxScrollbackLines, cfg.ScrollbackLines))
+	if err := validateVisualFields(cfg); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateVisualFields(cfg *ship.Config) error {
+	iconStyle := strings.ToLower(strings.TrimSpace(cfg.IconStyle))
+	if iconStyle == "" {
+		iconStyle = "unicode"
+	}
+	switch iconStyle {
+	case "unicode", "nerd", "off":
+		cfg.IconStyle = iconStyle
+	default:
+		return &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opDecode,
+			Message: fmt.Sprintf("invalid icon_style %q", cfg.IconStyle),
+			Hint:    `use "unicode", "nerd", or "off"`,
+		}
+	}
+
+	pillStyle := strings.ToLower(strings.TrimSpace(cfg.PillStyle))
+	if pillStyle == "" {
+		pillStyle = "tonal"
+	}
+	switch pillStyle {
+	case "tonal", "nerd", "plain":
+		cfg.PillStyle = pillStyle
+	default:
+		return &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opDecode,
+			Message: fmt.Sprintf("invalid pill_style %q", cfg.PillStyle),
+			Hint:    `use "tonal", "nerd", or "plain"`,
+		}
+	}
 	return nil
 }
 

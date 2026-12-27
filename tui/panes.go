@@ -3,8 +3,10 @@ package tui
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jmmaranan/ship"
 	"github.com/jmmaranan/ship/vt"
@@ -17,66 +19,289 @@ type stackGroup struct {
 	union    uv.Rectangle
 }
 
-func (a *App) drawPaneLayer(scr uv.Screen, area uv.Rectangle, hits *HitMap) ([]visiblePanePlacement, *uv.Cursor) {
+type paneCardMeta struct {
+	icon      string
+	iconColor uvColor
+	name      string
+	addr      string
+}
+
+type paneCardDraw struct {
+	card    uv.Rectangle
+	addr    string
+	focused bool
+	machine string
+	nodeID  string
+}
+
+func (c *outerCompositor) drawPaneLayer(scr uv.Screen, area uv.Rectangle, hits *HitMap) ([]visiblePanePlacement, *uv.Cursor) {
 	if area.Empty() {
 		return nil, nil
 	}
-	tiles, dividers := a.session.SolveActiveTab(toShipRect(area), 1)
+	a := c.app
+	tiles, dividers := a.session.SolveActiveTabSeam(toShipRect(area))
 	if len(tiles) == 0 {
 		msg := "No active pane. Press prefix+c to open a tab or prefix+shift+n for a space."
-		drawTextAt(scr, area.Min.X+2, area.Min.Y+max(0, area.Dy()/2), max(1, area.Dx()-4), msg, uv.Style{Fg: a.pal.Muted, Bg: a.pal.Bg})
+		drawTextAt(scr, area.Min.X+2, area.Min.Y+max(0, area.Dy()/2), max(1, area.Dx()-4), msg, uv.Style{Fg: a.pal.Muted, Bg: a.theme.CanvasBg})
 		return nil, nil
 	}
 
 	machine, _, tabID, activeNodeID := a.session.ActiveCursor()
-	activeAddr := ""
-	for _, tp := range tiles {
-		if tp.NodeID == activeNodeID {
-			activeAddr = tp.TerminalAddr
-			break
-		}
-	}
-
-	// Track which runtimes are visible on this frame.
-	visSet := make(map[string]bool, len(tiles))
-	for _, tp := range tiles {
-		visSet[tp.TerminalAddr] = true
-	}
-	for addr, rt := range a.runtimes {
-		rt.visible.Store(visSet[addr])
-	}
-
+	updateRuntimeVisibility(a.runtimes, tiles)
 	stackGroups, stackHeaderRow := buildStackGroups(tiles)
-	a.drawDividers(scr, dividers, machine, tabID, activeNodeID, tiles, hits)
-	a.drawStackHeaders(scr, stackGroups, machine, hits)
 
 	var visPanes []visiblePanePlacement
 	var activeCur *uv.Cursor
 	for _, tp := range tiles {
 		isFocused := tp.NodeID == activeNodeID
 		tileRect := toUVRect(tp.Rect)
-		hdrRect, innerRect := paneHeaderAndInner(tileRect, stackHeaderRow[tp.NodeID])
-		a.drawPaneHeader(scr, hdrRect, tp.TerminalAddr, isFocused, hits, tp.NodeID)
-
+		hasStackHeader := stackHeaderRow[tp.NodeID]
+		cardRect, innerRect := paneCardInner(tileRect, hasStackHeader)
+		c.drawPaneCardFrame(scr, &paneCardDraw{
+			card:    cardRect,
+			addr:    tp.TerminalAddr,
+			focused: isFocused,
+			machine: machine,
+			nodeID:  tp.NodeID,
+		}, hits)
 		if innerRect.Empty() {
 			continue
 		}
 		hits.OnPaneBody(innerRect, tp.TerminalAddr)
-		rt := a.runtimes[tp.TerminalAddr]
-		if rt != nil && rt.isRefused() {
-			msg := "[current ship host terminal — self-attach suppressed]"
-			drawTextAt(scr, innerRect.Min.X+1, innerRect.Min.Y+max(0, innerRect.Dy()/2), max(1, innerRect.Dx()-2), truncateText(msg, max(1, innerRect.Dx()-2)), uv.Style{Fg: a.pal.Yellow, Bg: a.pal.Bg})
-		} else if rt != nil {
-			cur := a.blitPane(scr, rt, innerRect, isFocused)
+		if vp, cur := c.drawPaneBody(scr, innerRect, tp.TerminalAddr, isFocused); vp != nil {
+			visPanes = append(visPanes, *vp)
 			if isFocused {
 				activeCur = cur
 			}
-			visPanes = append(visPanes, visiblePanePlacement{rt: rt, inner: innerRect})
 		}
-		a.drawPaneRecoveryBanner(scr, innerRect, tp.TerminalAddr, isFocused)
+		c.drawPaneRecoveryBanner(scr, innerRect, tp.TerminalAddr, isFocused)
 	}
-	_ = activeAddr
+	c.registerSeamDrags(dividers, tiles, machine, tabID, hits)
+	// Last, so a stack's tabs win over the seam they sit on.
+	c.drawStackHeaders(scr, stackGroups, machine, hits)
 	return visPanes, activeCur
+}
+
+func updateRuntimeVisibility(runtimes map[string]*paneRuntime, tiles []ship.TilePlacement) {
+	visSet := make(map[string]bool, len(tiles))
+	for _, tp := range tiles {
+		visSet[tp.TerminalAddr] = true
+	}
+	for addr, rt := range runtimes {
+		rt.visible.Store(visSet[addr])
+	}
+}
+
+func paneCardInner(tile uv.Rectangle, hasStackHeader bool) (card, inner uv.Rectangle) {
+	if tile.Empty() {
+		return uv.Rectangle{}, uv.Rectangle{}
+	}
+	card = tile
+	if hasStackHeader && tile.Dy() >= 2 {
+		card = uv.Rect(tile.Min.X, tile.Min.Y+1, tile.Dx(), tile.Dy()-1)
+	}
+	if card.Dx() >= 4 && card.Dy() >= 3 {
+		inner = uv.Rect(card.Min.X+1, card.Min.Y+1, card.Dx()-2, card.Dy()-2)
+		return card, inner
+	}
+	return card, card
+}
+
+func (c *outerCompositor) resolvePaneCardMeta(addr string) paneCardMeta {
+	a := c.app
+	m := paneCardMeta{
+		iconColor: a.theme.CanvasMuted,
+		name:      addr,
+		addr:      addr,
+	}
+	term, ok := a.session.Terminal(addr)
+	if !ok {
+		return m
+	}
+	ts := term.TriageState()
+	if !term.IsLive() || term.IsLost() || ts == triageWorking || ts == triageBlocked || ts == triageError {
+		m.icon, m.iconColor = a.panels.triageGlyphFor(&term, false)
+	} else {
+		icon, brand, _ := detectProgram(&term, a.cfg.IconStyle, &a.theme, &a.pal)
+		m.icon = icon
+		if icon == specShell.unicode || icon == specShell.nerd {
+			m.iconColor = a.theme.GreenOnSubtle
+		} else {
+			m.iconColor = brand
+		}
+	}
+
+	_, _, shortName := detectProgram(&term, a.cfg.IconStyle, &a.theme, &a.pal)
+	switch {
+	case term.Name != nil && strings.TrimSpace(*term.Name) != "":
+		m.name = strings.TrimSpace(*term.Name)
+	case shortName != "":
+		m.name = shortName
+	default:
+		m.name = term.DisplayName()
+	}
+	return m
+}
+
+func (c *outerCompositor) drawPaneCardFrame(scr uv.Screen, d *paneCardDraw, hits *HitMap) {
+	card := d.card
+	if card.Dx() < 4 || card.Dy() < 3 {
+		return
+	}
+	a := c.app
+	borderFg := a.theme.Hairline
+	if d.focused {
+		borderFg = a.pal.Focus
+		if a.panels.focus != panelNone {
+			borderFg = a.pal.Accent
+		}
+	}
+	borderSt := uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg}
+	fillSt := uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg}
+	drawRoundedBox(scr, card, borderSt, fillSt)
+
+	meta := c.resolvePaneCardMeta(d.addr)
+	topY := card.Min.Y
+	rightLimit := card.Max.X - 2
+
+	// Top-right inset: " <addr> ─╮"
+	addrText := truncateText(meta.addr, max(1, card.Dx()/3))
+	addrW := ansi.StringWidth(addrText)
+	addrX := card.Max.X - 2 - addrW - 1
+	if addrX > card.Min.X+4 {
+		addrSt := uv.Style{Fg: a.theme.CanvasMuted, Bg: a.theme.CanvasBg}
+		if d.focused {
+			addrSt = uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg, Attrs: uv.AttrBold}
+		}
+		drawTextAt(scr, addrX-1, topY, 1, " ", borderSt)
+		drawTextAt(scr, addrX, topY, addrW, addrText, addrSt)
+		drawTextAt(scr, addrX+addrW, topY, 1, " ", borderSt)
+		rightLimit = addrX - 2
+	}
+
+	// Top-left inset: "╭─ <icon> ─ <name> "
+	c.drawCardTopLeft(scr, uv.Rect(card.Min.X+2, topY, max(0, rightLimit-(card.Min.X+2)), 1), &meta, borderSt, d.focused)
+
+	machine, nodeID := d.machine, d.nodeID
+	hits.OnClick(uv.Rect(card.Min.X, topY, card.Dx(), 1), func(_, _ int) {
+		a.panels.focus = panelNone
+		a.focusNodeByID(machine, nodeID)
+	})
+}
+
+func (c *outerCompositor) drawCardTopLeft(scr uv.Screen, span uv.Rectangle, meta *paneCardMeta, borderSt uv.Style, focused bool) {
+	a := c.app
+	x, y, rightLimit := span.Min.X, span.Min.Y, span.Max.X
+	if x >= rightLimit {
+		return
+	}
+	drawTextAt(scr, x, y, 1, " ", borderSt)
+	x++
+	if meta.icon != "" && x+3 < rightLimit {
+		x += drawTextAt(scr, x, y, rightLimit-x, meta.icon, uv.Style{Fg: meta.iconColor, Bg: a.theme.CanvasBg})
+		if x+3 < rightLimit {
+			x += drawTextAt(scr, x, y, rightLimit-x, " ─ ", borderSt)
+		}
+	}
+	nameSt := uv.Style{Fg: a.pal.Subtext, Bg: a.theme.CanvasBg}
+	if focused {
+		nameSt = uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg, Attrs: uv.AttrBold}
+	}
+	nameMax := max(0, rightLimit-x-1)
+	if nameMax == 0 {
+		return
+	}
+	w := drawTextAt(scr, x, y, nameMax, truncateText(meta.name, nameMax), nameSt)
+	if x+w < rightLimit {
+		drawTextAt(scr, x+w, y, 1, " ", borderSt)
+	}
+}
+
+func (c *outerCompositor) registerSeamDrags(
+	dividers []ship.SplitDivider,
+	tiles []ship.TilePlacement,
+	machine, tabID string,
+	hits *HitMap,
+) {
+	a := c.app
+	for i := range dividers {
+		d := dividers[i]
+		r := toUVRect(d.Rect)
+		if r.Empty() {
+			continue
+		}
+		dragFn := c.dividerDragHandler(&d, machine, tabID)
+		if d.Axis == ship.NodeRow {
+			hits.OnDrag(r, dragFn)
+			continue
+		}
+		// Horizontal seam straddles upper ╰──╯ (r.Min.Y) and lower ╭──╮ (r.Min.Y+1).
+		// Pressing on the lower card's top border focuses that lower pane AND resizes on drag.
+		lowerY := r.Min.Y + 1
+		tilesCopy := tiles
+		hits.OnDrag(r, func(startX, startY int) (func(int, int), func(int, int)) {
+			if startY == lowerY {
+				if nodeID := findTileAt(tilesCopy, startX, lowerY); nodeID != "" {
+					a.panels.focus = panelNone
+					a.focusNodeByID(machine, nodeID)
+				}
+			}
+			return dragFn(startX, startY)
+		})
+	}
+}
+
+func findTileAt(tiles []ship.TilePlacement, x, y int) string {
+	for i := range tiles {
+		r := toUVRect(tiles[i].Rect)
+		if uv.Pos(x, y).In(r) {
+			return tiles[i].NodeID
+		}
+	}
+	return ""
+}
+
+func (c *outerCompositor) dividerDragHandler(d *ship.SplitDivider, machine, tabID string) func(int, int) (func(int, int), func(int, int)) {
+	a := c.app
+	isRow := d.Axis == ship.NodeRow
+	divCopy := *d
+	return func(startX, startY int) (func(int, int), func(int, int)) {
+		last := startY
+		if isRow {
+			last = startX
+		}
+		return func(x, y int) {
+			cur := y
+			if isRow {
+				cur = x
+			}
+			delta := cur - last
+			if delta == 0 {
+				return
+			}
+			if a.session.ResizeDivider(machine, tabID, divCopy.ParentID, divCopy.Index, delta, divCopy.SpanCells) {
+				last = cur
+				a.syncPaneSizes()
+				a.loop.markFrameDirty()
+			}
+		}, nil
+	}
+}
+
+func (c *outerCompositor) drawPaneBody(scr uv.Screen, innerRect uv.Rectangle, addr string, isFocused bool) (*visiblePanePlacement, *uv.Cursor) {
+	a := c.app
+	rt := a.runtimes[addr]
+	if rt == nil {
+		return nil, nil
+	}
+	if rt.isRefused() {
+		msg := "[current ship host terminal — self-attach suppressed]"
+		drawTextAt(scr, innerRect.Min.X+1, innerRect.Min.Y+max(0, innerRect.Dy()/2), max(1, innerRect.Dx()-2), truncateText(msg, max(1, innerRect.Dx()-2)), uv.Style{Fg: a.theme.YellowOnSubtle, Bg: a.theme.CanvasBg})
+		return nil, nil
+	}
+	cur := blitPane(scr, rt, innerRect, isFocused, a.cfg.DimInactivePanes)
+	vp := visiblePanePlacement{rt: rt, inner: innerRect}
+	return &vp, cur
 }
 
 func buildStackGroups(tiles []ship.TilePlacement) (groups []stackGroup, headerOwned map[string]bool) {
@@ -115,31 +340,15 @@ func buildStackGroups(tiles []ship.TilePlacement) (groups []stackGroup, headerOw
 	return out, headerOwned
 }
 
-func paneHeaderAndInner(tile uv.Rectangle, hasStackHeader bool) (hdr, inner uv.Rectangle) {
-	if tile.Empty() {
-		return uv.Rectangle{}, uv.Rectangle{}
-	}
-	if hasStackHeader {
-		// Stack tab strip already occupies tile.Min.Y.
-		return uv.Rectangle{}, uv.Rect(tile.Min.X, tile.Min.Y+1, tile.Dx(), max(0, tile.Dy()-1))
-	}
-	if tile.Dy() >= 2 {
-		hdr = uv.Rect(tile.Min.X, tile.Min.Y, tile.Dx(), 1)
-		inner = uv.Rect(tile.Min.X, tile.Min.Y+1, tile.Dx(), tile.Dy()-1)
-		return hdr, inner
-	}
-	return uv.Rectangle{}, tile
-}
-
-func (a *App) drawStackHeaders(scr uv.Screen, groups []stackGroup, machine string, hits *HitMap) {
+func (c *outerCompositor) drawStackHeaders(scr uv.Screen, groups []stackGroup, machine string, hits *HitMap) {
+	a := c.app
 	md, _ := a.session.Doc(machine)
 	for _, grp := range groups {
 		if grp.union.Empty() {
 			continue
 		}
 		bar := uv.Rect(grp.union.Min.X, grp.union.Min.Y, grp.union.Dx(), 1)
-		baseSt := uv.Style{Fg: a.pal.Subtext, Bg: a.pal.Surface}
-		fillRect(scr, bar, baseSt)
+		fillRect(scr, bar, uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg})
 
 		x := bar.Min.X
 		for idx, memberID := range grp.members {
@@ -147,15 +356,22 @@ func (a *App) drawStackHeaders(scr uv.Screen, groups []stackGroup, machine strin
 				break
 			}
 			label := stackMemberLabel(&md.Doc, machine, memberID, idx+1)
-			isActive := memberID == grp.activeID
-			st := uv.Style{Fg: a.pal.Subtext, Bg: a.pal.Surface}
-			if isActive {
-				st = uv.Style{Fg: a.pal.AccentFg, Bg: a.pal.Focus, Attrs: uv.AttrBold}
+			fg, bg, bold := a.pal.Subtext, a.theme.ChipBg, false
+			if memberID == grp.activeID {
+				fg, bg, bold = contrastInk(a.pal.Focus), a.pal.Focus, true
 			}
-			w := drawTextAt(scr, x, bar.Min.Y, bar.Max.X-x, " "+label+" ", st)
+			w := drawPill(scr, x, bar.Min.Y, bar.Max.X-x, &pillSpec{
+				text:    label,
+				fg:      fg,
+				bg:      bg,
+				outerBg: a.theme.BarBg,
+				bold:    bold,
+				style:   a.cfg.PillStyle,
+			})
 			if w > 0 {
 				mCopy, idCopy := machine, memberID
 				hits.OnClick(uv.Rect(x, bar.Min.Y, w, 1), func(_, _ int) {
+					a.panels.focus = panelNone
 					a.focusNodeByID(mCopy, idCopy)
 				})
 			}
@@ -180,113 +396,9 @@ func stackMemberLabel(doc *ship.LayoutDoc, machine, memberID string, num int) st
 	return strconv.Itoa(num) + ":" + truncateText(memberID, 12)
 }
 
-func (a *App) drawPaneHeader(scr uv.Screen, hdr uv.Rectangle, addr string, focused bool, hits *HitMap, nodeID string) {
-	if hdr.Empty() {
-		return
-	}
-	st := uv.Style{Fg: a.pal.Subtext, Bg: a.pal.Surface}
-	if focused {
-		st = uv.Style{Fg: a.pal.Text, Bg: a.pal.SurfaceHi, Attrs: uv.AttrBold}
-	}
-	fillRect(scr, hdr, st)
-	title := addr
-	if term, ok := a.session.Terminal(addr); ok {
-		title = term.DisplayName()
-		glyph, gColor := a.triageGlyph(&term)
-		gSt := st
-		gSt.Fg = gColor
-		drawTextAt(scr, hdr.Min.X+1, hdr.Min.Y, 2, glyph, gSt)
-		if term.EffectiveCwd() != "" && hdr.Dx() > 28 {
-			title += " — " + term.EffectiveCwd()
-		}
-	}
-	if rt := a.runtimes[addr]; rt != nil && rt.vt.Title() != "" {
-		title = rt.vt.Title()
-	}
-	drawTextAt(scr, hdr.Min.X+3, hdr.Min.Y, max(1, hdr.Dx()-4), truncateText(title, max(1, hdr.Dx()-4)), st)
-	machine, _, _, _ := a.session.ActiveCursor()
-	hits.OnClick(hdr, func(_, _ int) {
-		a.focusNodeByID(machine, nodeID)
-	})
-}
-
-func (a *App) drawDividers(
-	scr uv.Screen,
-	dividers []ship.SplitDivider,
-	machine, tabID, activeNodeID string,
-	tiles []ship.TilePlacement,
-	hits *HitMap,
-) {
-	var activeRect uv.Rectangle
-	for _, tp := range tiles {
-		if tp.NodeID == activeNodeID {
-			activeRect = toUVRect(tp.Rect)
-			break
-		}
-	}
-	for _, d := range dividers {
-		a.drawOneDivider(scr, &d, machine, tabID, activeRect, hits)
-	}
-}
-
-func (a *App) drawOneDivider(
-	scr uv.Screen,
-	d *ship.SplitDivider,
-	machine, tabID string,
-	activeRect uv.Rectangle,
-	hits *HitMap,
-) {
-	r := toUVRect(d.Rect)
-	st := uv.Style{Fg: a.pal.Border, Bg: a.pal.Bg}
-	if touchesRect(r, activeRect) {
-		st.Fg = a.pal.Focus
-	}
-	glyph := "─"
-	isRow := d.Axis == ship.NodeRow
-	if isRow {
-		glyph = "│"
-	}
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		for x := r.Min.X; x < r.Max.X; x++ {
-			cell := uv.Cell{Content: glyph, Style: st, Width: 1}
-			scr.SetCell(x, y, &cell)
-		}
-	}
-	divCopy := *d
-	hits.OnDrag(r, func(startX, startY int) (func(int, int), func(int, int)) {
-		last := startY
-		if isRow {
-			last = startX
-		}
-		return func(x, y int) {
-			cur := y
-			if isRow {
-				cur = x
-			}
-			delta := cur - last
-			if delta == 0 {
-				return
-			}
-			if a.session.ResizeDivider(machine, tabID, divCopy.ParentID, divCopy.Index, delta, divCopy.SpanCells) {
-				last = cur
-				a.syncPaneSizes()
-				a.markFrameDirty()
-			}
-		}, nil
-	})
-}
-
-func touchesRect(div, tile uv.Rectangle) bool {
-	if div.Empty() || tile.Empty() {
-		return false
-	}
-	expanded := uv.Rect(tile.Min.X-1, tile.Min.Y-1, tile.Dx()+2, tile.Dy()+2)
-	return !div.Intersect(expanded).Empty()
-}
-
-func (a *App) blitPane(scr uv.Screen, rt *paneRuntime, inner uv.Rectangle, focused bool) *uv.Cursor {
+func blitPane(scr uv.Screen, rt *paneRuntime, inner uv.Rectangle, focused, dimInactive bool) *uv.Cursor {
 	cur := rt.vt.Blit(scr, inner, vt.BlitOptions{
-		DimInactive: a.cfg.DimInactivePanes && !focused,
+		DimInactive: dimInactive && !focused,
 	})
 	if !focused || !cur.Visible {
 		return nil
@@ -299,7 +411,8 @@ func (a *App) blitPane(scr uv.Screen, rt *paneRuntime, inner uv.Rectangle, focus
 	}
 }
 
-func (a *App) drawPaneRecoveryBanner(scr uv.Screen, inner uv.Rectangle, addr string, focused bool) {
+func (c *outerCompositor) drawPaneRecoveryBanner(scr uv.Screen, inner uv.Rectangle, addr string, focused bool) {
+	a := c.app
 	term, ok := a.session.Terminal(addr)
 	if !ok {
 		return
@@ -318,11 +431,11 @@ func (a *App) drawPaneRecoveryBanner(scr uv.Screen, inner uv.Rectangle, addr str
 		return
 	}
 	y := inner.Max.Y - 1
-	bg := a.pal.SurfaceHi
-	fg := a.pal.Yellow
+	bg := a.theme.YellowSubtle
+	fg := a.theme.YellowOnSubtle
 	if focused {
 		bg = a.pal.Yellow
-		fg = a.pal.AccentFg
+		fg = contrastInk(a.pal.Yellow)
 	}
 	st := uv.Style{Fg: fg, Bg: bg, Attrs: uv.AttrBold}
 	fillRect(scr, uv.Rect(inner.Min.X, y, inner.Dx(), 1), st)

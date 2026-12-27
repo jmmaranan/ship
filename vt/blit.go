@@ -13,6 +13,13 @@ import (
 type blitScratch struct {
 	cell  uv.Cell
 	blank uv.Cell
+	dst   uv.Screen
+	area  uv.Rectangle
+	maxW  int
+	view  ViewportView
+	fg    color.Color
+	bg    color.Color
+	opts  BlitOptions
 }
 
 var blitScratchPool = sync.Pool{
@@ -165,13 +172,23 @@ func (p *PaneVT) Blit(dst uv.Screen, area uv.Rectangle, opts BlitOptions) Cursor
 	maxH := min(area.Dy(), view.Rows)
 
 	scratch := blitScratchPool.Get().(*blitScratch)
-	defer blitScratchPool.Put(scratch)
+	scratch.dst = dst
+	scratch.area = area
+	scratch.maxW = maxW
+	scratch.view = view
+	scratch.fg = fg
+	scratch.bg = bg
+	scratch.opts = opts
+	defer func() {
+		*scratch = blitScratch{}
+		blitScratchPool.Put(scratch)
+	}()
 
 	for y := 0; y < maxH; y++ {
-		p.blitRowLocked(dst, area, y, maxW, &view, fg, bg, &opts, scratch)
+		p.blitRowLocked(scratch, y)
 	}
 	for y := maxH; y < area.Dy(); y++ {
-		fillBlitBlankRow(dst, area, y, 0, bg, false, scratch)
+		fillBlitBlankRow(scratch, y, 0, false)
 	}
 	cur := view.Cursor
 	cur.X += area.Min.X
@@ -182,41 +199,41 @@ func (p *PaneVT) Blit(dst uv.Screen, area uv.Rectangle, opts BlitOptions) Cursor
 	return cur
 }
 
-func (p *PaneVT) blitRowLocked(dst uv.Screen, area uv.Rectangle, y, maxW int, view *ViewportView, fg, bg color.Color, opts *BlitOptions, scratch *blitScratch) {
-	absRow := view.TopAbsRow + y
-	for x := 0; x < maxW; {
-		scratch.cell = view.CellAt(x, y)
-		if scratch.cell.Content == "" {
-			scratch.cell = uv.EmptyCell
+func (p *PaneVT) blitRowLocked(s *blitScratch, y int) {
+	absRow := s.view.TopAbsRow + y
+	for x := 0; x < s.maxW; {
+		s.cell = s.view.CellAt(x, y)
+		if s.cell.Content == "" {
+			s.cell = uv.EmptyCell
 		}
-		w := max(scratch.cell.Width, 1)
-		if x+w > maxW {
+		w := max(s.cell.Width, 1)
+		if x+w > s.maxW {
 			// Clip trailing wide cell that would overflow the target pane bounds.
-			fillBlitBlankRow(dst, area, y, x, bg, opts.DimInactive, scratch)
+			fillBlitBlankRow(s, y, x, s.opts.DimInactive)
 			return
 		}
-		if scratch.cell.Style.Fg == nil && fg != nil {
-			scratch.cell.Style.Fg = fg
+		if s.cell.Style.Fg == nil && s.fg != nil {
+			s.cell.Style.Fg = s.fg
 		}
-		if scratch.cell.Style.Bg == nil && bg != nil {
-			scratch.cell.Style.Bg = bg
+		if s.cell.Style.Bg == nil && s.bg != nil {
+			s.cell.Style.Bg = s.bg
 		}
-		remapKittyPlaceholderCell(&scratch.cell, view.Graphics)
-		p.applyCellOverlaysLocked(&scratch.cell, absRow, x, opts)
-		dst.SetCell(area.Min.X+x, area.Min.Y+y, &scratch.cell)
+		remapKittyPlaceholderCell(&s.cell, s.view.Graphics)
+		p.applyCellOverlaysLocked(&s.cell, absRow, x, &s.opts)
+		s.dst.SetCell(s.area.Min.X+x, s.area.Min.Y+y, &s.cell)
 		x += w
 	}
-	fillBlitBlankRow(dst, area, y, maxW, bg, opts.DimInactive, scratch)
+	fillBlitBlankRow(s, y, s.maxW, s.opts.DimInactive)
 }
 
-func fillBlitBlankRow(dst uv.Screen, area uv.Rectangle, y, startX int, bg color.Color, dim bool, scratch *blitScratch) {
-	scratch.blank = uv.EmptyCell
-	scratch.blank.Style.Bg = bg
+func fillBlitBlankRow(s *blitScratch, y, startX int, dim bool) {
+	s.blank = uv.EmptyCell
+	s.blank.Style.Bg = s.bg
 	if dim {
-		scratch.blank.Style.Attrs |= uv.AttrFaint
+		s.blank.Style.Attrs |= uv.AttrFaint
 	}
-	for x := startX; x < area.Dx(); x++ {
-		dst.SetCell(area.Min.X+x, area.Min.Y+y, &scratch.blank)
+	for x := startX; x < s.area.Dx(); x++ {
+		s.dst.SetCell(s.area.Min.X+x, s.area.Min.Y+y, &s.blank)
 	}
 }
 
@@ -377,6 +394,8 @@ func (p *PaneVT) ClearSelection() bool {
 }
 
 // SelectionBounds returns the normalized selection bounds if active.
+//
+//nolint:revive // function-result-limit: exported 004 PaneVT API signature
 func (p *PaneVT) SelectionBounds() (r0, c0, r1, c1 int, ok bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()

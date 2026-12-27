@@ -35,6 +35,12 @@ var validActions = map[string]struct{}{
 	"reload_config":  {},
 	"toggle_sidebar": {},
 	"focus_sidebar":  {},
+	"toggle_drawer":  {},
+	"focus_drawer":   {},
+	"toggle_spaces":  {},
+	"toggle_herd":    {},
+	"toggle_files":   {},
+	"toggle_changes": {},
 	"jump_attention": {},
 	"toast":          {},
 	// Spaces & tabs
@@ -123,8 +129,11 @@ func DefaultKeybinds() []ship.Keybind {
 		// Session & Chrome
 		{Key: "prefix+q", Action: "detach"},
 		{Key: "prefix+shift+r", Action: "reload_config"},
-		{Key: "prefix+w", Action: "toggle_sidebar"},
-		{Key: "prefix+a", Action: "focus_sidebar"},
+		{Key: "prefix+w", Action: "toggle_spaces"},
+		{Key: "prefix+a", Action: "toggle_herd"},
+		{Key: "prefix+e", Action: "toggle_drawer"},
+		{Key: "prefix+f", Action: "toggle_files"},
+		{Key: "prefix+d", Action: "toggle_changes"},
 		{Key: "prefix+o", Action: "jump_attention"},
 		// Spaces & Tabs
 		{Key: "prefix+shift+n", Action: "new_space"},
@@ -175,6 +184,10 @@ func DefaultKeybinds() []ship.Keybind {
 		{Key: "prefix+shift+t", Action: "rename_tab"},
 		{Key: "prefix+shift+p", Action: "rename_pane"},
 	}
+	return appendTabSelectKeybinds(binds)
+}
+
+func appendTabSelectKeybinds(binds []ship.Keybind) []ship.Keybind {
 	for i := 1; i <= 9; i++ {
 		idx := strconv.Itoa(i)
 		binds = append(binds, ship.Keybind{

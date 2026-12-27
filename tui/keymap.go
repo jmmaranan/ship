@@ -117,7 +117,7 @@ func normBindKeyToken(k string) (key string, shift bool) {
 	case "plus":
 		return "+", false
 	case "backtab":
-		return "tab", true
+		return hintLabelTab, true
 	default:
 		return strings.ToLower(k), false
 	}
@@ -202,7 +202,7 @@ func addShiftedRune(add *func(bool, bool, bool, bool, string), sr rune, ctrl, al
 
 var specialKeyNames = map[rune]string{
 	uv.KeyEnter:     "enter",
-	uv.KeyTab:       "tab",
+	uv.KeyTab:       hintLabelTab,
 	uv.KeySpace:     "space",
 	uv.KeyEscape:    "esc",
 	uv.KeyBackspace: "backspace",

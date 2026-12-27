@@ -4,32 +4,29 @@ import (
 	"fmt"
 	"strconv"
 
-	uv "github.com/charmbracelet/ultraviolet"
-
 	"github.com/jmmaranan/ship"
 )
 
+const (
+	actToggleSidebar   = "toggle_sidebar"
+	actToggleSpaces    = "toggle_spaces"
+	actNewTab          = "new_tab"
+	respSidebarVisible = "sidebar_visible"
+	respDrawerOpen     = "drawer_open"
+)
+
 func (a *App) dispatchAction(action string, args map[string]any) (any, error) {
+	if res, ok := a.dispatchPanelAction(action, args); ok {
+		return res, nil
+	}
 	switch action {
-	case "detach":
-		a.requestQuit(nil)
+	case hintLabelDetach:
+		a.loop.requestQuit(nil)
 		return map[string]any{"ok": true}, nil
 	case "reload_config":
 		return a.actionReloadConfig()
-	case "toggle_sidebar":
-		a.cfg.SidebarVisible = !a.cfg.SidebarVisible
-		a.syncPaneSizes()
-		a.markFrameDirty()
-		return map[string]any{"sidebar_visible": a.cfg.SidebarVisible}, nil
-	case "focus_sidebar":
-		if !a.cfg.SidebarVisible {
-			a.cfg.SidebarVisible = true
-			a.syncPaneSizes()
-		}
-		a.sidebarFocus = true
-		a.clampSidebarCursor()
-		return map[string]any{"ok": true}, nil
 	case "jump_attention":
+		a.panels.focus = panelNone
 		a.actionJumpAttention()
 		return map[string]any{"ok": true}, nil
 	case "toast":
@@ -42,61 +39,104 @@ func (a *App) dispatchAction(action string, args map[string]any) (any, error) {
 	}
 }
 
+func (a *App) dispatchPanelAction(action string, args map[string]any) (any, bool) {
+	switch action {
+	case actToggleSidebar:
+		a.actionToggleSidebar()
+		return map[string]any{respSidebarVisible: a.cfg.SidebarVisible}, true
+	case "focus_sidebar":
+		a.panels.actionFocusSidebar(args)
+		return map[string]any{"ok": true}, true
+	case "toggle_drawer":
+		a.actionToggleDrawer()
+		return map[string]any{respDrawerOpen: a.panels.drawerOpen}, true
+	case "focus_drawer":
+		a.panels.actionFocusDrawer(args)
+		return map[string]any{"ok": true}, true
+	case actToggleSpaces:
+		a.panels.actionTogglePanel(panelSpaces)
+		return map[string]any{respSidebarVisible: a.cfg.SidebarVisible}, true
+	case "toggle_herd":
+		a.panels.actionTogglePanel(panelHerd)
+		return map[string]any{respSidebarVisible: a.cfg.SidebarVisible}, true
+	case "toggle_files":
+		a.panels.actionTogglePanel(panelFiles)
+		return map[string]any{respDrawerOpen: a.panels.drawerOpen}, true
+	case "toggle_changes":
+		a.panels.actionTogglePanel(panelChanges)
+		return map[string]any{respDrawerOpen: a.panels.drawerOpen}, true
+	default:
+		return nil, false
+	}
+}
+
 func (a *App) dispatchLayoutAction(action string, args map[string]any) (any, error) {
 	switch action {
 	case "new_space", "prev_space", "next_space", "select_space", "delete_space":
 		a.handleSpaceAction(action, args)
-	case "new_tab", "next_tab", "prev_tab", "select_tab", "close_tab":
+	case actNewTab, "next_tab", "prev_tab", "select_tab", "close_tab":
 		a.handleTabAction(action, args)
 	case "split_right":
-		a.actionSplit(ship.NodeRow)
+		a.panels.focus = panelNone
+		a.sync.actionSplit(ship.NodeRow)
 	case "split_down":
-		a.actionSplit(ship.NodeColumn)
+		a.panels.focus = panelNone
+		a.sync.actionSplit(ship.NodeColumn)
 	case "stack_pane":
-		a.actionStack()
+		a.panels.focus = panelNone
+		a.sync.actionStack()
 	case "unstack_pane":
+		a.panels.focus = panelNone
 		a.session.UnstackFocused()
 		a.syncPaneSizes()
 	case "stack_next":
+		a.panels.focus = panelNone
 		a.session.CycleFocusedStack(1)
 		a.syncPaneSizes()
 	case "stack_prev":
+		a.panels.focus = panelNone
 		a.session.CycleFocusedStack(-1)
 		a.syncPaneSizes()
 	default:
 		return a.dispatchFocusAndPaneAction(action, args)
 	}
-	a.markFrameDirty()
+	a.loop.markFrameDirty()
 	return map[string]any{"ok": true}, nil
 }
 
 func (a *App) handleSpaceAction(action string, args map[string]any) {
 	switch action {
 	case "new_space":
-		a.actionNewSpace()
+		a.sync.actionNewSpace()
 	case "prev_space":
+		a.panels.focus = panelNone
 		a.cycleSpace(-1)
 	case "next_space":
+		a.panels.focus = panelNone
 		a.cycleSpace(1)
 	case "select_space":
+		a.panels.focus = panelNone
 		a.actionSelectSpace(argString(args, "machine"), argString(args, "space_id"))
 	case "delete_space":
-		a.deleteActiveSpace()
+		a.sync.deleteActiveSpace()
 	}
 }
 
 func (a *App) handleTabAction(action string, args map[string]any) {
 	switch action {
-	case "new_tab":
-		a.actionNewTab()
+	case actNewTab:
+		a.sync.actionNewTab()
 	case "next_tab":
+		a.panels.focus = panelNone
 		a.cycleTab(1)
 	case "prev_tab":
+		a.panels.focus = panelNone
 		a.cycleTab(-1)
 	case "select_tab":
+		a.panels.focus = panelNone
 		a.actionSelectTabByArg(args)
 	case "close_tab":
-		a.closeActiveTab()
+		a.sync.closeActiveTab()
 	}
 }
 
@@ -105,7 +145,7 @@ func (a *App) dispatchFocusAndPaneAction(action string, args map[string]any) (an
 		if err != nil {
 			return nil, err
 		}
-		a.markFrameDirty()
+		a.loop.markFrameDirty()
 		return map[string]any{"ok": true}, nil
 	}
 	switch action {
@@ -116,18 +156,18 @@ func (a *App) dispatchFocusAndPaneAction(action string, args map[string]any) (an
 		a.session.EqualizeActiveTab()
 		a.syncPaneSizes()
 	case "resize_mode":
-		a.resizeMode = !a.resizeMode
+		a.input.resizeMode = !a.input.resizeMode
 	case "scroll_mode":
-		a.scrollMode = !a.scrollMode
+		a.input.scrollMode = !a.input.scrollMode
 	case "close_pane":
-		a.closeFocusedPane()
+		a.sync.closeFocusedPane()
 	case "toggle_pin":
 		if addr := a.activeTerminalAddr(); addr != "" {
-			a.togglePinTerminal(addr)
+			a.sync.togglePinTerminal(addr)
 		}
 	case "mark_seen":
 		if addr := a.activeTerminalAddr(); addr != "" {
-			a.maybeAdvanceSeen(addr)
+			a.sync.maybeAdvanceSeen(addr)
 		}
 	default:
 		return nil, &ship.Error{
@@ -136,25 +176,30 @@ func (a *App) dispatchFocusAndPaneAction(action string, args map[string]any) (an
 			Message: fmt.Sprintf("unknown action %q", action),
 		}
 	}
-	a.markFrameDirty()
+	a.loop.markFrameDirty()
 	return map[string]any{"ok": true}, nil
 }
 
 func (a *App) handleFocusOrSwapAction(action string, args map[string]any) (bool, error) {
 	switch action {
 	case "focus_left":
+		a.panels.focus = panelNone
 		a.moveFocusDir(ship.NavLeft)
 	case "focus_down":
+		a.panels.focus = panelNone
 		a.moveFocusDir(ship.NavDown)
 	case "focus_up":
+		a.panels.focus = panelNone
 		a.moveFocusDir(ship.NavUp)
 	case "focus_right":
+		a.panels.focus = panelNone
 		a.moveFocusDir(ship.NavRight)
 	case "focus_terminal":
 		addr := argString(args, "terminal")
 		if addr == "" {
 			return false, &ship.Error{Kind: ship.ErrInvalid, Op: "tui.do", Message: "terminal arg is required"}
 		}
+		a.panels.focus = panelNone
 		a.focusOrMountTerminal(addr)
 	case "swap_left":
 		a.swapFocusedDir(ship.NavLeft)
@@ -181,16 +226,37 @@ func (a *App) actionReloadConfig() (any, error) {
 	}
 	a.applyConfig(&cfg, &pal)
 	a.showToastNow("Config reloaded", false)
-	a.markFrameDirty()
+	a.loop.markFrameDirty()
 	return map[string]any{"ok": true}, nil
+}
+
+func (a *App) actionToggleSidebar() {
+	a.cfg.SidebarVisible = !a.cfg.SidebarVisible
+	a.panels.reconcileFocus()
+	a.syncPaneSizes()
+	a.loop.markFrameDirty()
+}
+
+func (a *App) actionToggleDrawer() {
+	a.panels.drawerOpen = !a.panels.drawerOpen
+	if a.panels.drawerOpen {
+		a.panels.drawer.loaded = false // always show a fresh listing on open
+		a.panels.drawer.maybeRefresh()
+	}
+	a.panels.reconcileFocus()
+	a.syncPaneSizes()
+	a.loop.markFrameDirty()
 }
 
 func (a *App) moveFocusDir(dir ship.NavDir) {
 	if _, addr, ok := a.session.FocusDir(dir); ok && addr != "" {
-		a.maybeAdvanceSeen(addr)
+		a.sync.maybeAdvanceSeen(addr)
+		if a.session.IsZoomed() {
+			a.syncPaneSizes()
+		}
 	}
-	a.updateOuterMouseMode()
-	a.updateOuterKeyboardMode()
+	a.comp.updateMouseMode()
+	a.comp.updateKeyboardMode()
 }
 
 func (a *App) swapFocusedDir(dir ship.NavDir) {
@@ -212,9 +278,8 @@ func (a *App) resizeFocusedPane(axis ship.NodeType, delta int) {
 	if !found {
 		return
 	}
-	full := uv.Rect(0, 0, a.width, a.height)
-	_, _, paneArea := splitOuterViewport(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth)
-	_, divs := a.session.SolveActiveTab(toShipRect(paneArea), 1)
+	paneArea := a.currentBentoLayout().panes
+	_, divs := a.session.SolveActiveTabSeam(toShipRect(paneArea))
 	spanCells := 0
 	for _, d := range divs {
 		if d.ParentID == parentID && d.Index == divIdx {
@@ -272,7 +337,7 @@ func walkFindAxisAncestor(n *ship.Node, activeID string, axis ship.NodeType, bes
 }
 
 func (a *App) cycleSpace(delta int) {
-	items := a.sidebarSpacesList()
+	items := a.panels.sidebarSpacesList()
 	if len(items) == 0 {
 		return
 	}
@@ -286,7 +351,7 @@ func (a *App) cycleSpace(delta int) {
 	}
 	next := (idx + delta + len(items)) % len(items)
 	a.session.SelectSpace(items[next].machine, items[next].space.ID)
-	a.reconcileAttachments()
+	a.sync.reconcileAttachments()
 	a.syncPaneSizes()
 }
 
@@ -310,7 +375,7 @@ func (a *App) cycleTab(delta int) {
 		}
 		next := (idx + delta + len(sp.Tabs)) % len(sp.Tabs)
 		a.session.SelectTab(machine, spaceID, sp.Tabs[next].ID)
-		a.reconcileAttachments()
+		a.sync.reconcileAttachments()
 		a.syncPaneSizes()
 		return
 	}
@@ -321,7 +386,7 @@ func (a *App) actionSelectSpace(machine, spaceID string) {
 		return
 	}
 	a.session.SelectSpace(machine, spaceID)
-	a.reconcileAttachments()
+	a.sync.reconcileAttachments()
 	a.syncPaneSizes()
 }
 
@@ -329,7 +394,7 @@ func (a *App) actionSelectTabByArg(args map[string]any) {
 	machine, spaceID, _, _ := a.session.ActiveCursor()
 	if tabID := argString(args, "tab_id"); tabID != "" {
 		a.session.SelectTab(machine, spaceID, tabID)
-		a.reconcileAttachments()
+		a.sync.reconcileAttachments()
 		a.syncPaneSizes()
 		return
 	}
@@ -346,7 +411,7 @@ func (a *App) actionSelectTabByArg(args map[string]any) {
 		sp := &md.Doc.Spaces[i]
 		if sp.ID == spaceID && n <= len(sp.Tabs) {
 			a.session.SelectTab(machine, spaceID, sp.Tabs[n-1].ID)
-			a.reconcileAttachments()
+			a.sync.reconcileAttachments()
 			a.syncPaneSizes()
 			return
 		}
@@ -354,13 +419,14 @@ func (a *App) actionSelectTabByArg(args map[string]any) {
 }
 
 func (a *App) actionJumpAttention() {
-	terms := a.sortedHerdTerminals()
+	terms := a.panels.sortedHerdTerminals()
 	for i := range terms {
 		if !terms[i].IsLive() {
 			continue
 		}
 		switch terms[i].TriageState() {
 		case triageBlocked, triageError, triageDone:
+			a.panels.focus = panelNone
 			a.focusOrMountTerminal(terms[i].Address)
 			return
 		}
@@ -369,10 +435,10 @@ func (a *App) actionJumpAttention() {
 
 func (a *App) focusOrMountTerminal(addr string) {
 	if a.session.FocusTerminal(addr) {
-		a.maybeAdvanceSeen(addr)
-		a.reconcileAttachments()
+		a.sync.maybeAdvanceSeen(addr)
+		a.sync.reconcileAttachments()
 		a.syncPaneSizes()
-		a.markFrameDirty()
+		a.loop.markFrameDirty()
 		return
 	}
 	term, ok := a.session.Terminal(addr)
@@ -386,10 +452,10 @@ func (a *App) focusOrMountTerminal(addr string) {
 	} else {
 		a.session.CreateTab(machine, md.Doc.Spaces[0].ID, term.DisplayName(), localID)
 	}
-	a.maybeAdvanceSeen(addr)
-	a.reconcileAttachments()
+	a.sync.maybeAdvanceSeen(addr)
+	a.sync.reconcileAttachments()
 	a.syncPaneSizes()
-	a.markFrameDirty()
+	a.loop.markFrameDirty()
 }
 
 func (a *App) focusNodeByID(machine, nodeID string) {
@@ -404,11 +470,11 @@ func (a *App) focusNodeByID(machine, nodeID string) {
 			if tb.Root.FindByID(nodeID) != nil {
 				a.session.FocusNode(machine, sp.ID, tb.ID, nodeID)
 				if addr := a.activeTerminalAddr(); addr != "" {
-					a.maybeAdvanceSeen(addr)
+					a.sync.maybeAdvanceSeen(addr)
 				}
-				a.reconcileAttachments()
+				a.sync.reconcileAttachments()
 				a.syncPaneSizes()
-				a.markFrameDirty()
+				a.loop.markFrameDirty()
 				return
 			}
 		}

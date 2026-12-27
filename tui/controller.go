@@ -30,7 +30,7 @@ const (
 // Execute implements ship.Controller by marshaling ControlRequest execution onto
 // the single-writer App.Run goroutine.
 func (a *App) Execute(ctx context.Context, req ship.ControlRequest) (any, error) {
-	if a.isDone() {
+	if a.loop.isDone() {
 		return nil, &ship.Error{Kind: ship.ErrUnavailable, Op: opExecute, Message: msgAppExited}
 	}
 	type reply struct {
@@ -38,14 +38,14 @@ func (a *App) Execute(ctx context.Context, req ship.ControlRequest) (any, error)
 		err error
 	}
 	ch := make(chan reply, 1)
-	a.post(func() { //nolint:contextcheck // action loop dispatches async RPCs on App's bgCtx
+	a.loop.post(func() { //nolint:contextcheck // action loop dispatches async RPCs on App's bgCtx
 		val, err := a.executeOnLoop(&req)
 		ch <- reply{val: val, err: err}
 	})
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case <-a.done:
+	case <-a.loop.done:
 		return nil, &ship.Error{Kind: ship.ErrUnavailable, Op: opExecute, Message: msgAppExited}
 	case r := <-ch:
 		return r.val, r.err
@@ -79,15 +79,15 @@ func (a *App) executeOnLoop(req *ship.ControlRequest) (any, error) {
 // DumpScreen returns a plain-text snapshot of the rendered outer screen cells
 // captured strictly on the single-writer App.Run goroutine.
 func (a *App) DumpScreen(ctx context.Context) (string, error) {
-	if a.isDone() {
+	if a.loop.isDone() {
 		return "", &ship.Error{Kind: ship.ErrUnavailable, Op: "tui.DumpScreen", Message: msgAppExited}
 	}
 	ch := make(chan string, 1)
-	a.post(func() {
+	a.loop.post(func() {
 		var sb strings.Builder
-		for y := 0; y < a.height; y++ {
-			for x := 0; x < a.width; {
-				c := a.scr.CellAt(x, y)
+		for y := 0; y < a.comp.height; y++ {
+			for x := 0; x < a.comp.width; {
+				c := a.comp.scr.CellAt(x, y)
 				if c == nil || c.Content == "" {
 					sb.WriteByte(' ')
 					x++
@@ -107,7 +107,7 @@ func (a *App) DumpScreen(ctx context.Context) (string, error) {
 	select {
 	case <-ctx.Done():
 		return "", ctx.Err()
-	case <-a.done:
+	case <-a.loop.done:
 		return "", &ship.Error{Kind: ship.ErrUnavailable, Op: "tui.DumpScreen", Message: msgAppExited}
 	case out := <-ch:
 		return out, nil
@@ -129,7 +129,7 @@ func (a *App) statusSnapshot() StatusSnapshot {
 		Zoomed:         a.session.IsZoomed(),
 		SidebarVisible: a.cfg.SidebarVisible,
 		Theme:          a.pal.Name,
-		SpaceCount:     len(a.sidebarSpacesList()),
+		SpaceCount:     len(a.panels.sidebarSpacesList()),
 		TerminalCount:  len(a.session.Terminals()),
 	}
 }

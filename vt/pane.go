@@ -429,7 +429,7 @@ func (p *PaneVT) writeSingleChunkLocked(chunk []byte, startEsc escScanState) {
 	p.gfx.hookScrolledUp = 0
 	p.gfx.flushPendingCursor(p.emu)
 	afterLen := p.emu.ScrollbackLen()
-	if p.freeze.absorbNextED2 {
+	if p.freeze.sb.absorbNextED2 {
 		p.finishAbsorbED2Locked(afterLen)
 	}
 	p.applyMainScreenScrollDeltasLocked(beforeLen, afterLen, userOffset, hookScrolled, fullRegion)
@@ -455,8 +455,10 @@ func (p *PaneVT) ResizeWithFreeze(cols, rows int) {
 	defer p.mu.Unlock()
 	wasAlt := p.emu.IsAltScreen()
 	p.resizeLocked(cols, rows)
-	if !wasAlt && p.freeze.active && !p.freeze.attachHold {
-		p.captureFreezeLocked()
+	if !wasAlt && p.freeze.active && !p.freeze.attachHold && !p.freeze.collapseHold {
+		if liveRows := p.countLiveTextRowsLocked(); liveRows > 0 && !p.isCollapsedRedraw(liveRows) {
+			p.refreshFreezeSnapFromLiveLocked()
+		}
 	}
 }
 
@@ -471,6 +473,9 @@ func (p *PaneVT) resizeLocked(cols, rows int) {
 	p.flushSyncClusterCarryLocked()
 	p.onSyncModeChangedLocked(false)
 	p.emu.Resize(cols, rows)
+	if p.freeze.pendingTarget && cols == p.freeze.pendingCols && rows == p.freeze.pendingRows {
+		p.freeze.pendingTarget = false
+	}
 	p.rep.setMaxRepeat(cols * rows)
 	p.lastPrint.valid = false
 	p.altPhantom = false

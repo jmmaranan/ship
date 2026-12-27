@@ -6,34 +6,33 @@ package tui
 import (
 	"context"
 	"image/color"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jmmaranan/ship"
 )
 
 const (
-	frameCoalesceDelay  = 4 * time.Millisecond
-	docSaveDebounce     = 50 * time.Millisecond
-	resizeDebounce      = 16 * time.Millisecond
-	toastDuration       = 3 * time.Second
-	spinnerInterval     = 100 * time.Millisecond
-	syncTimeoutDelay    = 1050 * time.Millisecond
-	freezeWatchdogDelay = 1550 * time.Millisecond
-	attachQuietDelay    = 50 * time.Millisecond
-	attachCapDelay      = 250 * time.Millisecond
-	shutdownFlushBudget = 500 * time.Millisecond
-	reconnectMinDelay   = 250 * time.Millisecond
-	reconnectMaxDelay   = 2 * time.Second
-	reattachMinDelay    = 200 * time.Millisecond
-	reattachMaxDelay    = 2 * time.Second
-	docBackoffMinDelay  = 250 * time.Millisecond
-	docBackoffMaxDelay  = 5 * time.Second
-	maxDocFollowupTries = 3
+	frameCoalesceDelay     = 4 * time.Millisecond
+	docSaveDebounce        = 50 * time.Millisecond
+	resizeDebounce         = 16 * time.Millisecond
+	altResizeFallbackDelay = 40 * time.Millisecond
+	ownResizeEchoWindow    = 2 * time.Second
+	toastDuration          = 3 * time.Second
+	spinnerInterval        = 100 * time.Millisecond
+	syncTimeoutDelay       = 1050 * time.Millisecond
+	freezeWatchdogDelay    = 1550 * time.Millisecond
+	attachQuietDelay       = 50 * time.Millisecond
+	attachCapDelay         = 250 * time.Millisecond
+	shutdownFlushBudget    = 500 * time.Millisecond
+	reconnectMinDelay      = 250 * time.Millisecond
+	reconnectMaxDelay      = 2 * time.Second
+	reattachMinDelay       = 200 * time.Millisecond
+	reattachMaxDelay       = 2 * time.Second
+	docBackoffMinDelay     = 250 * time.Millisecond
+	docBackoffMaxDelay     = 5 * time.Second
+	maxDocFollowupTries    = 3
 
 	triageBlocked = "blocked"
 	triageError   = "error"
@@ -120,102 +119,20 @@ type modalEntry struct {
 
 // App is the single-writer ship TUI multiplexer.
 type App struct {
-	opts    Options
-	client  ship.CoreClient
-	backend TerminalBackend
-	scr     *uv.TerminalScreen
+	opts     Options
+	session  *ship.Session
+	cfg      ship.Config
+	pal      ship.Palette
+	theme    themeTokens
+	runtimes map[string]*paneRuntime
+	toast    toastState
 
-	// State owned exclusively by Run(ctx).
-	session           *ship.Session
-	cfg               ship.Config
-	pal               ship.Palette
-	keymap            *compiledKeymap
-	runtimes          map[string]*paneRuntime
-	modals            []modalEntry
-	nextModalSeq      uint64
-	hitmap            HitMap
-	drag              dragLatch
-	sel               selectionState
-	toast             toastState
-	width, height     int
-	outerFocused      bool
-	outerMouseAny     bool
-	outerKittyFlags   int
-	lastCursor        cursorSnapshot
-	cursorSaved       bool
-	justResized       bool
-	remoteSizeYielded bool
-	uiDirty           bool
-	lastRenderAt      time.Time
-	gfx               *hostGraphics
-
-	// Input modes
-	prefixArmed   bool
-	resizeMode    bool
-	scrollMode    bool
-	sidebarFocus  bool
-	sidebarSec    int // 0 = spaces, 1 = herd
-	sidebarCursor int
-	spinnerFrame  int
-
-	// Sync & persistence tracking
-	evStream            ship.EventStream
-	knownMachineIDs     map[string]string
-	maxSeenDocVersion   map[string]uint64
-	docFollowupTries    map[string]int
-	docGetInFlight      map[string]bool
-	docGetBackoff       map[string]time.Duration
-	docGetRetryAt       map[string]time.Time
-	docGetToasted       map[string]bool
-	docSaveInFlight     int
-	docConflictTries    map[string]int
-	docSaveBackoff      map[string]time.Duration
-	docSaveRetryAt      map[string]time.Time
-	docSaveToasted      map[string]bool
-	docSaveFireAt       time.Time
-	labelSyncInFlight   map[string]bool
-	labelSyncSent       map[string]string
-	seenSentTurn        map[string]uint64
-	inFlightSpaceSpawns map[string]int
-	hadSpaces           bool
-	localDocLoaded      bool
-	autoSpawned         bool
-	machineRefreshRun   bool
-	reconnecting        bool
-
-	// Timers (all one-shot except spinner while workingCount > 0)
-	frameTimer    *time.Timer
-	frameArmed    bool
-	docSaveTimer  *time.Timer
-	docSaveArmed  bool
-	docGetTimer   *time.Timer
-	docGetArmed   bool
-	resizeTimer   *time.Timer
-	resizeArmed   bool
-	toastTimer    *time.Timer
-	reattachTimer *time.Timer
-	reattachArmed bool
-	spinnerTick   *time.Ticker
-	spinnerOn     bool
-
-	// Unbounded single-writer FIFO post queue.
-	postMu     sync.Mutex
-	postQueue  []func()
-	postWake   chan struct{}
-	frameWake  chan struct{}
-	frameDirty atomic.Bool
-	started    atomic.Bool
-	loopGID    atomic.Uint64
-	done       chan struct{}
-	doneOnce   sync.Once
-	runCancel  context.CancelFunc
-	bgCtx      context.Context
-	bgCancel   context.CancelFunc
-	mu         sync.Mutex
-	closed     bool
-	quitReq    bool
-	lastErr    error
-	wg         sync.WaitGroup
+	loop   loopQueue
+	timers timerBank
+	comp   outerCompositor
+	sync   coreSync
+	panels panelState
+	input  inputState
 }
 
 // New constructs an initialized App without starting I/O.
@@ -244,82 +161,61 @@ func New(opts Options) (*App, error) {
 		backend = defaultTerminalBackend()
 	}
 	a := &App{
-		opts:                opts,
-		client:              opts.Client,
-		backend:             backend,
-		scr:                 backend.Screen(),
-		session:             ship.NewSession(ship.SessionOptions{DocName: docName}),
-		cfg:                 cfg,
-		pal:                 pal,
-		keymap:              compileKeymap(cfg.PrefixKey, cfg.Keybinds),
-		runtimes:            make(map[string]*paneRuntime),
-		outerFocused:        true,
-		knownMachineIDs:     make(map[string]string),
-		maxSeenDocVersion:   make(map[string]uint64),
-		docFollowupTries:    make(map[string]int),
-		docGetInFlight:      make(map[string]bool),
-		docGetBackoff:       make(map[string]time.Duration),
-		docGetRetryAt:       make(map[string]time.Time),
-		docGetToasted:       make(map[string]bool),
-		docConflictTries:    make(map[string]int),
-		docSaveBackoff:      make(map[string]time.Duration),
-		docSaveRetryAt:      make(map[string]time.Time),
-		docSaveToasted:      make(map[string]bool),
-		labelSyncInFlight:   make(map[string]bool),
-		labelSyncSent:       make(map[string]string),
-		seenSentTurn:        make(map[string]uint64),
-		inFlightSpaceSpawns: make(map[string]int),
-		postWake:            make(chan struct{}, 1),
-		frameWake:           make(chan struct{}, 1),
-		done:                make(chan struct{}),
+		opts:     opts,
+		session:  ship.NewSession(ship.SessionOptions{DocName: docName}),
+		cfg:      cfg,
+		pal:      pal,
+		theme:    deriveTheme(&pal),
+		runtimes: make(map[string]*paneRuntime),
+		loop:     newLoopQueue(),
 	}
-	a.gfx = newHostGraphics(cfg.KittyGraphics, a.markFrameDirty)
+	a.comp = outerCompositor{
+		app:          a,
+		backend:      backend,
+		scr:          backend.Screen(),
+		outerFocused: true,
+	}
+	a.comp.gfx = newHostGraphics(cfg.KittyGraphics, a.loop.markFrameDirty)
+	a.sync = newCoreSync(a, opts.Client)
+	a.panels = newPanelState(a)
+	a.input = inputState{
+		app:    a,
+		keymap: compileKeymap(cfg.PrefixKey, cfg.Keybinds),
+	}
 	return a, nil
 }
 
 // Run starts the outer terminal backend, subscribes to herdr-core, and drives
 // the single-writer event and render loop until ctx is canceled or detach runs.
 func (a *App) Run(ctx context.Context) (retErr error) {
-	runCtx, runCancel := context.WithCancel(ctx)
-	bgCtx, bgCancel := context.WithCancel(context.Background())
-	a.mu.Lock()
-	a.runCancel = runCancel
-	a.bgCtx = bgCtx
-	a.bgCancel = bgCancel
-	a.closed = false
-	a.loopGID.Store(currentGoroutineID())
-	a.started.Store(true)
-	a.mu.Unlock()
+	runCtx, runCancel, bgCancel := a.loop.beginRun(ctx)
 
 	defer func() { //nolint:contextcheck // teardown flushes docs with a bounded shutdown context decoupled from canceled Run ctx
 		rec := recover()
 		a.teardown(rec != nil, bgCancel)
-		runCancel()
-		a.wg.Wait()
-		a.loopGID.Store(0)
-		a.doneOnce.Do(func() { close(a.done) })
+		a.loop.finishRun(runCancel)
 		if rec != nil {
 			panic(rec)
 		}
 	}()
 
-	a.configureOuterTerminal()
-	if err := a.backend.Start(); err != nil {
+	a.comp.configureTerminal()
+	if err := a.comp.backend.Start(); err != nil {
 		return err
 	}
-	a.initSize()
+	a.comp.initSize()
 	if a.cfg.KittyGraphics {
-		_, _ = a.scr.Write(a.gfx.startProbes())
+		_, _ = a.comp.scr.Write(a.comp.gfx.startProbes())
 	}
-	_, _ = a.scr.WriteString("\x1b[?1004h\x1b[?2027h")
-	_ = a.scr.Flush()
+	_, _ = a.comp.scr.WriteString("\x1b[?1004h\x1b[?2027h")
+	_ = a.comp.scr.Flush()
 
-	a.startBootstrap() //nolint:contextcheck // background bootstrap uses App's bgCtx
-	a.renderFrame()    //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
+	a.sync.startBootstrap() //nolint:contextcheck // background bootstrap uses App's bgCtx
+	a.comp.renderFrame()    //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
 
 	for {
-		if a.quitReq || runCtx.Err() != nil {
-			return a.lastErr
+		if a.loop.quitReq || runCtx.Err() != nil {
+			return a.loop.lastErr
 		}
 		if err := a.stepLoop(runCtx); err != nil {
 			return err
@@ -327,133 +223,62 @@ func (a *App) Run(ctx context.Context) (retErr error) {
 	}
 }
 
-type timerChans struct {
-	frame    <-chan time.Time
-	docSave  <-chan time.Time
-	docGet   <-chan time.Time
-	reattach <-chan time.Time
-	resize   <-chan time.Time
-	toast    <-chan time.Time
-	spinner  <-chan time.Time
-}
-
 func (a *App) stepLoop(ctx context.Context) error {
-	tc := a.activeTimerChans()
+	tc := a.timers.activeChans()
 	select {
 	case <-ctx.Done():
 		return nil
-	case ev, ok := <-a.backend.Events():
+	case ev, ok := <-a.comp.backend.Events():
 		if !ok {
 			return nil
 		}
 		a.handleBackendEvent(ev) //nolint:contextcheck // event handlers enqueue RPCs on App's bgCtx
-	case <-a.postWake:
-		a.drainPosts()
+	case <-a.loop.postWake:
+		a.loop.drainPosts()
 		a.syncTimers() //nolint:contextcheck // syncTimers enqueues label RPCs on App's bgCtx
-		if a.frameDirty.Load() {
+		if a.loop.frameDirty.Load() {
 			a.renderOrScheduleFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
 		}
-	case <-a.frameWake:
+	case <-a.loop.frameWake:
 		a.renderOrScheduleFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
 	case <-tc.frame:
-		a.frameArmed = false
-		a.frameDirty.Store(false)
-		a.syncTimers()  //nolint:contextcheck // syncTimers enqueues label RPCs on App's bgCtx
-		a.renderFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
+		a.timers.frameArmed = false
+		a.loop.frameDirty.Store(false)
+		a.syncTimers()       //nolint:contextcheck // syncTimers enqueues label RPCs on App's bgCtx
+		a.comp.renderFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
 	case <-tc.docSave:
-		a.docSaveArmed = false
-		a.docSaveFireAt = time.Time{}
-		a.flushDirtyDocs() //nolint:contextcheck // async saves use App's bgCtx
+		a.timers.docSaveArmed = false
+		a.timers.docSaveFireAt = time.Time{}
+		a.sync.flushDirtyDocs() //nolint:contextcheck // async saves use App's bgCtx
 	case <-tc.docGet:
-		a.docGetArmed = false
-		a.retryFailedDocGets() //nolint:contextcheck // async DocGet retries use App's bgCtx
+		a.timers.docGetArmed = false
+		a.sync.retryFailedDocGets() //nolint:contextcheck // async DocGet retries use App's bgCtx
 	case <-tc.reattach:
-		a.reattachArmed = false
-		a.retryDroppedStreams() //nolint:contextcheck // async Attach retries use App's bgCtx
+		a.timers.reattachArmed = false
+		a.sync.retryDroppedStreams() //nolint:contextcheck // async Attach retries use App's bgCtx
 	case <-tc.resize:
-		a.resizeArmed = false
+		a.timers.resizeArmed = false
 		a.syncPaneSizes()
-		a.renderFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
+		a.comp.renderFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
 	case <-tc.toast:
 		a.toast.visible = false
-		a.toastTimer = nil
-		a.renderFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
+		a.timers.toastTimer = nil
+		a.comp.renderFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
 	case <-tc.spinner:
-		a.spinnerFrame = (a.spinnerFrame + 1) % len(spinnerFrames)
-		a.syncTimers()  //nolint:contextcheck // syncTimers enqueues label RPCs on App's bgCtx
-		a.renderFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
+		a.panels.spinnerFrame = (a.panels.spinnerFrame + 1) % len(spinnerFrames)
+		a.syncTimers()       //nolint:contextcheck // syncTimers enqueues label RPCs on App's bgCtx
+		a.comp.renderFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
 	}
 	return nil
 }
 
 func (a *App) handleBackendEvent(ev uv.Event) {
-	a.uiDirty = false
-	a.handleEvent(ev)
-	a.drainPendingEvents()
-	if a.uiDirty || a.frameDirty.Swap(false) {
-		a.uiDirty = false
+	a.comp.uiDirty = false
+	a.input.handleEvent(ev)
+	a.input.drainPendingEvents()
+	if a.comp.uiDirty || a.loop.frameDirty.Swap(false) {
+		a.comp.uiDirty = false
 		a.syncTimers()
-		a.renderFrame()
+		a.comp.renderFrame()
 	}
-}
-
-func (a *App) activeTimerChans() timerChans {
-	var tc timerChans
-	if a.frameArmed && a.frameTimer != nil {
-		tc.frame = a.frameTimer.C
-	}
-	if a.docSaveArmed && a.docSaveTimer != nil {
-		tc.docSave = a.docSaveTimer.C
-	}
-	if a.docGetArmed && a.docGetTimer != nil {
-		tc.docGet = a.docGetTimer.C
-	}
-	if a.reattachArmed && a.reattachTimer != nil {
-		tc.reattach = a.reattachTimer.C
-	}
-	if a.resizeArmed && a.resizeTimer != nil {
-		tc.resize = a.resizeTimer.C
-	}
-	if a.toastTimer != nil {
-		tc.toast = a.toastTimer.C
-	}
-	if a.spinnerOn && a.spinnerTick != nil {
-		tc.spinner = a.spinnerTick.C
-	}
-	return tc
-}
-
-func (a *App) configureOuterTerminal() {
-	// Disable ultraviolet's internal Mode 2027 writer before Start() to avoid
-	// racing TerminalScreen.Write against the reader goroutine.
-	a.scr.SetWidthMethod(ansi.GraphemeWidth)
-	a.scr.EnterAltScreen()
-	// Keep TerminalScreen's own cursor hidden so Flush() never invokes its
-	// broken MoveTo (which writes into s.rend.buf without flushing).
-	// Outer cursor control is emitted explicitly in flushScreenAndGraphics.
-	a.scr.HideCursor()
-	a.scr.SetSynchronizedUpdates(true)
-	a.scr.EnableBracketedPaste()
-	a.scr.SetMouseEncoding(uv.MouseEncodingSGR)
-	if a.cfg.Mouse {
-		a.scr.SetMouseMode(uv.MouseModeDrag)
-	}
-	a.scr.SetKeyboardEnhancements(&uv.KeyboardEnhancements{
-		DisambiguateEscapeCodes: true,
-		ReportAlternateKeys:     true,
-	})
-}
-
-func (a *App) initSize() {
-	ws, err := a.backend.GetWinsize()
-	if err == nil && ws != nil && ws.Col > 0 && ws.Row > 0 {
-		a.width = int(ws.Col)
-		a.height = int(ws.Row)
-	} else {
-		a.width = max(1, a.scr.Width())
-		a.height = max(1, a.scr.Height())
-	}
-	a.scr.Resize(a.width, a.height)
-	a.justResized = true
-	a.gfx.clearPrevPlacements()
 }

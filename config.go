@@ -42,6 +42,9 @@ type Config struct {
 	DimInactivePanes bool
 	KittyGraphics    bool
 	ScrollbackLines  int
+	IconStyle        string
+	PillStyle        string
+	StatusBar        bool
 	Keybinds         []Keybind
 }
 
@@ -57,6 +60,9 @@ func DefaultConfig() Config {
 		DimInactivePanes: true,
 		KittyGraphics:    true,
 		ScrollbackLines:  10000,
+		IconStyle:        "unicode",
+		PillStyle:        "tonal",
+		StatusBar:        true,
 	}
 }
 

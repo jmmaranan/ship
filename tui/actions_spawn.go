@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 
+	uv "github.com/charmbracelet/ultraviolet"
+
 	"github.com/jmmaranan/ship"
 )
 
@@ -31,14 +33,16 @@ type spawnTarget struct {
 	kind      spawnKind
 }
 
-func (a *App) actionNewSpace() {
+func (s *coreSync) actionNewSpace() {
+	a := s.app
+	a.panels.focus = panelNone
 	machine, _, _, _ := a.session.ActiveCursor()
-	cwd := a.activeCwdOrDefault()
+	cwd := s.activeCwdOrDefault()
 	name := filepath.Base(cwd)
 	if name == "" || name == "." || name == "/" {
 		name = "space"
 	}
-	a.spawnTerminalForAction(&spawnTarget{
+	s.spawnTerminalForAction(&spawnTarget{
 		machine:   machine,
 		spaceID:   a.session.ReserveID(machine, "sp"),
 		tabID:     a.session.ReserveID(machine, "tb"),
@@ -49,10 +53,12 @@ func (a *App) actionNewSpace() {
 	})
 }
 
-func (a *App) actionNewTab() {
+func (s *coreSync) actionNewTab() {
+	a := s.app
+	a.panels.focus = panelNone
 	machine, spaceID, _, _ := a.session.ActiveCursor()
 	if spaceID == "" {
-		a.actionNewSpace()
+		s.actionNewSpace()
 		return
 	}
 	tabNum := 1
@@ -64,70 +70,93 @@ func (a *App) actionNewTab() {
 			}
 		}
 	}
-	a.spawnTerminalForAction(&spawnTarget{
+	s.spawnTerminalForAction(&spawnTarget{
 		machine: machine,
 		spaceID: spaceID,
 		tabID:   a.session.ReserveID(machine, "tb"),
-		cwd:     a.activeCwdOrDefault(),
+		cwd:     s.activeCwdOrDefault(),
 		kind:    spawnNewTab,
 		tabName: strconv.Itoa(tabNum),
 	})
 }
 
-func (a *App) actionSplit(axis ship.NodeType) {
+func (s *coreSync) actionSplit(axis ship.NodeType) {
+	a := s.app
 	machine, spaceID, tabID, nodeID := a.session.ActiveCursor()
 	if nodeID == "" {
-		a.actionNewTab()
+		s.actionNewTab()
 		return
 	}
 	kind := spawnSplitRow
 	if axis == ship.NodeColumn {
 		kind = spawnSplitCol
 	}
-	a.spawnTerminalForAction(&spawnTarget{
+	s.spawnTerminalForAction(&spawnTarget{
 		machine: machine,
 		spaceID: spaceID,
 		tabID:   tabID,
 		nodeID:  nodeID,
-		cwd:     a.activeCwdOrDefault(),
+		cwd:     s.activeCwdOrDefault(),
 		kind:    kind,
 	})
 }
 
-func (a *App) actionStack() {
+func (s *coreSync) actionStack() {
+	a := s.app
 	machine, spaceID, tabID, nodeID := a.session.ActiveCursor()
 	if nodeID == "" {
-		a.actionNewTab()
+		s.actionNewTab()
 		return
 	}
-	a.spawnTerminalForAction(&spawnTarget{
+	s.spawnTerminalForAction(&spawnTarget{
 		machine: machine,
 		spaceID: spaceID,
 		tabID:   tabID,
 		nodeID:  nodeID,
-		cwd:     a.activeCwdOrDefault(),
+		cwd:     s.activeCwdOrDefault(),
 		kind:    spawnStack,
 	})
 }
 
-func (a *App) respawnFocusedPane() {
+func (s *coreSync) respawnFocusedPane() {
+	a := s.app
 	machine, spaceID, tabID, nodeID := a.session.ActiveCursor()
 	if nodeID == "" {
 		return
 	}
-	a.spawnTerminalForAction(&spawnTarget{
+	s.spawnTerminalForAction(&spawnTarget{
 		machine: machine,
 		spaceID: spaceID,
 		tabID:   tabID,
 		nodeID:  nodeID,
-		cwd:     a.activeCwdOrDefault(),
+		cwd:     s.activeCwdOrDefault(),
 		kind:    spawnRespawn,
 	})
 }
 
-func (a *App) spawnTerminalForAction(target *spawnTarget) {
+func (s *coreSync) initialSpawnSize(target *spawnTarget) (cols, rows int) {
+	a := s.app
+	full := uv.Rect(0, 0, max(20, a.comp.width), max(6, a.comp.height))
+	layout := computeBentoLayout(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth, a.panels.drawerOpen, a.panels.drawerWidth, a.cfg.StatusBar)
+	paneArea := layout.panes
+	cols, rows = max(20, paneArea.Dx()-2), max(6, paneArea.Dy()-2)
+	if addr := a.activeTerminalAddr(); addr != "" && (target.kind == spawnSplitRow || target.kind == spawnSplitCol || target.kind == spawnStack || target.kind == spawnRespawn) {
+		curC, curR := a.desiredPaneSize(addr)
+		cols, rows = max(20, curC), max(6, curR)
+	}
+	switch target.kind {
+	case spawnSplitRow:
+		cols = max(20, (cols+3)/2-2)
+	case spawnSplitCol:
+		rows = max(6, (rows+3)/2-2)
+	}
+	return cols, rows
+}
+
+func (s *coreSync) spawnTerminalForAction(target *spawnTarget) {
+	a := s.app
 	disp := envDisplay(&a.pal, 8, 16)
-	cols, rows := max(20, a.width/2), max(6, a.height-2)
+	cols, rows := s.initialSpawnSize(target)
 	labels := map[string]string{}
 	if target.spaceID != "" {
 		labels[ship.LabelSpace] = target.spaceID
@@ -150,27 +179,27 @@ func (a *App) spawnTerminalForAction(target *spawnTarget) {
 		Rm: false,
 	}
 	if target.spaceID != "" {
-		a.inFlightSpaceSpawns[target.spaceID]++
-		a.hadSpaces = true
+		s.inFlightSpaceSpawns[target.spaceID]++
+		s.hadSpaces = true
 	}
 	tCopy := *target
-	client := a.client
-	a.spawnBG(func(ctx context.Context) {
+	client := s.client
+	a.loop.spawnBG(func(ctx context.Context) {
 		term, err := client.RunTerminal(ctx, req)
-		a.post(func() { //nolint:contextcheck // single-writer loop attaches streams on App's bgCtx
+		a.loop.post(func() { //nolint:contextcheck // single-writer loop attaches streams on App's bgCtx
 			if tCopy.spaceID != "" {
-				if a.inFlightSpaceSpawns[tCopy.spaceID] <= 1 {
-					delete(a.inFlightSpaceSpawns, tCopy.spaceID)
+				if s.inFlightSpaceSpawns[tCopy.spaceID] <= 1 {
+					delete(s.inFlightSpaceSpawns, tCopy.spaceID)
 				} else {
-					a.inFlightSpaceSpawns[tCopy.spaceID]--
+					s.inFlightSpaceSpawns[tCopy.spaceID]--
 				}
 			}
 			if err != nil {
 				a.showToastNow(fmt.Sprintf("Spawn failed: %v", err), true)
-				a.pruneEmptySpacesAndMaybeQuit()
+				s.pruneEmptySpacesAndMaybeQuit()
 				return
 			}
-			a.mountSpawnedTerminal(&tCopy, &term)
+			s.mountSpawnedTerminal(&tCopy, &term)
 		})
 	})
 }
@@ -186,7 +215,8 @@ func spawnWhereLabel(target *spawnTarget) string {
 	}
 }
 
-func (a *App) mountSpawnedTerminal(target *spawnTarget, term *ship.Terminal) {
+func (s *coreSync) mountSpawnedTerminal(target *spawnTarget, term *ship.Terminal) {
+	a := s.app
 	localID := ship.LocalID(term.Address, target.machine)
 	switch target.kind {
 	case spawnNewSpace:
@@ -200,25 +230,26 @@ func (a *App) mountSpawnedTerminal(target *spawnTarget, term *ship.Terminal) {
 	case spawnStack:
 		_, _ = a.session.StackFocused(localID)
 	case spawnRespawn:
-		a.replaceLeafTerminal(target.machine, target.nodeID, localID)
+		s.replaceLeafTerminal(target.machine, target.nodeID, localID)
 	}
-	if a.totalSpacesCount() > 0 {
-		a.hadSpaces = true
+	if s.totalSpacesCount() > 0 {
+		s.hadSpaces = true
 	}
-	a.reconcileAttachments()
+	s.reconcileAttachments()
 	a.syncPaneSizes()
 	a.syncTimers()
-	a.markFrameDirty()
+	a.loop.markFrameDirty()
 }
 
-func (a *App) replaceLeafTerminal(machine, nodeID, newLocalID string) {
-	oldAddr, ok := a.session.ReplaceNodeTerminal(machine, nodeID, newLocalID)
+func (s *coreSync) replaceLeafTerminal(machine, nodeID, newLocalID string) {
+	oldAddr, ok := s.app.session.ReplaceNodeTerminal(machine, nodeID, newLocalID)
 	if ok && oldAddr != "" && oldAddr != ship.QualifyAddr(newLocalID, machine) {
-		a.disposeTerminals([]string{oldAddr})
+		s.disposeTerminals([]string{oldAddr})
 	}
 }
 
-func (a *App) closeFocusedPane() {
+func (s *coreSync) closeFocusedPane() {
+	a := s.app
 	machine, _, _, nodeID := a.session.ActiveCursor()
 	if nodeID == "" {
 		return
@@ -228,31 +259,38 @@ func (a *App) closeFocusedPane() {
 		return
 	}
 	if addr != "" {
-		a.disposeTerminals([]string{addr})
+		s.disposeTerminals([]string{addr})
 	}
-	a.pruneEmptySpacesAndMaybeQuit()
-	a.reconcileAttachments()
+	s.pruneEmptySpacesAndMaybeQuit()
+	s.reconcileAttachments()
 	a.syncPaneSizes()
 	a.syncTimers()
 }
 
-func (a *App) closeActiveTab() {
-	machine, _, tabID, _ := a.session.ActiveCursor()
+func (s *coreSync) closeActiveTab() {
+	machine, _, tabID, _ := s.app.session.ActiveCursor()
+	s.closeTabByID(machine, tabID)
+}
+
+func (s *coreSync) closeTabByID(machine, tabID string) {
 	if tabID == "" {
 		return
 	}
+	a := s.app
 	addrs, ok := a.session.CloseTab(machine, tabID)
 	if !ok {
 		return
 	}
-	a.disposeTerminals(addrs)
-	a.pruneEmptySpacesAndMaybeQuit()
-	a.reconcileAttachments()
+	s.disposeTerminals(addrs)
+	s.pruneEmptySpacesAndMaybeQuit()
+	s.reconcileAttachments()
 	a.syncPaneSizes()
 	a.syncTimers()
+	a.loop.markFrameDirty()
 }
 
-func (a *App) deleteActiveSpace() {
+func (s *coreSync) deleteActiveSpace() {
+	a := s.app
 	machine, spaceID, _, _ := a.session.ActiveCursor()
 	if spaceID == "" {
 		return
@@ -261,30 +299,32 @@ func (a *App) deleteActiveSpace() {
 	if !ok {
 		return
 	}
-	a.disposeTerminals(addrs)
-	a.pruneEmptySpacesAndMaybeQuit()
-	a.reconcileAttachments()
+	s.disposeTerminals(addrs)
+	s.pruneEmptySpacesAndMaybeQuit()
+	s.reconcileAttachments()
 	a.syncPaneSizes()
 	a.syncTimers()
 }
 
-func (a *App) totalSpacesCount() int {
+func (s *coreSync) totalSpacesCount() int {
+	sess := s.app.session
 	total := 0
-	if md, ok := a.session.Doc(""); ok {
+	if md, ok := sess.Doc(""); ok {
 		total += len(md.Doc.Spaces)
 	}
-	machines := a.session.Machines()
+	machines := sess.Machines()
 	for i := range machines {
-		if md, ok := a.session.Doc(machines[i].Name); ok {
+		if md, ok := sess.Doc(machines[i].Name); ok {
 			total += len(md.Doc.Spaces)
 		}
 	}
 	return total
 }
 
-func (a *App) pruneEmptySpacesAndMaybeQuit() {
-	if a.totalSpacesCount() > 0 {
-		a.hadSpaces = true
+func (s *coreSync) pruneEmptySpacesAndMaybeQuit() {
+	a := s.app
+	if s.totalSpacesCount() > 0 {
+		s.hadSpaces = true
 	}
 	peers := a.session.Machines()
 	machines := make([]string, 1, 1+len(peers))
@@ -299,26 +339,27 @@ func (a *App) pruneEmptySpacesAndMaybeQuit() {
 		var emptyIDs []string
 		for i := range md.Doc.Spaces {
 			sp := &md.Doc.Spaces[i]
-			if len(sp.Tabs) == 0 && a.inFlightSpaceSpawns[sp.ID] == 0 {
+			if len(sp.Tabs) == 0 && s.inFlightSpaceSpawns[sp.ID] == 0 {
 				emptyIDs = append(emptyIDs, sp.ID)
 			}
 		}
 		for _, spID := range emptyIDs {
 			addrs, deleted := a.session.DeleteSpace(m, spID)
 			if deleted && len(addrs) > 0 {
-				a.disposeTerminals(addrs)
+				s.disposeTerminals(addrs)
 			}
 		}
 	}
-	if a.hadSpaces && a.totalSpacesCount() == 0 && len(a.inFlightSpaceSpawns) == 0 {
-		a.requestQuit(nil)
+	if s.hadSpaces && s.totalSpacesCount() == 0 && len(s.inFlightSpaceSpawns) == 0 {
+		a.loop.requestQuit(nil)
 	}
 }
 
 // disposeTerminals closes attached streams and kills only non-Caller, non-Keep
 // terminals. Caller and Keep==true terminals have their placement labels cleared instead.
-func (a *App) disposeTerminals(addrs []string) {
-	client := a.client
+func (s *coreSync) disposeTerminals(addrs []string) {
+	a := s.app
+	client := s.client
 	for _, addr := range addrs {
 		if rt, ok := a.runtimes[addr]; ok {
 			rt.close()
@@ -335,14 +376,14 @@ func (a *App) disposeTerminals(addrs []string) {
 				ship.LabelWhere: "",
 			}
 			tAddr := addr
-			a.spawnBG(func(ctx context.Context) {
+			a.loop.spawnBG(func(ctx context.Context) {
 				_, _ = client.SetLabels(ctx, tAddr, clearLabels)
 			})
 			continue
 		}
 		tAddr := addr
 		live := term.IsLive() && !term.IsLost()
-		a.spawnBG(func(ctx context.Context) {
+		a.loop.spawnBG(func(ctx context.Context) {
 			if live {
 				_, _ = client.KillTerminal(ctx, tAddr)
 			}
@@ -351,7 +392,8 @@ func (a *App) disposeTerminals(addrs []string) {
 	}
 }
 
-func (a *App) togglePinTerminal(addr string) {
+func (s *coreSync) togglePinTerminal(addr string) {
+	a := s.app
 	term, ok := a.session.Terminal(addr)
 	if !ok {
 		return
@@ -360,15 +402,16 @@ func (a *App) togglePinTerminal(addr string) {
 	if term.IsPinned() {
 		val = ""
 	}
-	client := a.client
-	a.spawnBG(func(ctx context.Context) {
+	client := s.client
+	a.loop.spawnBG(func(ctx context.Context) {
 		_, _ = client.SetLabels(ctx, addr, map[string]string{ship.LabelPinned: val})
 	})
 }
 
-func (a *App) activeCwdOrDefault() string {
+func (s *coreSync) activeCwdOrDefault() string {
+	a := s.app
 	if rt := a.activeRuntime(); rt != nil {
-		if cwd := rt.vt.ReportedCwd(); cwd != "" {
+		if cwd := localReportedCwd(rt.vt.ReportedCwd()); cwd != "" {
 			return cwd
 		}
 		if t, ok := a.session.Terminal(rt.addr); ok && t.EffectiveCwd() != "" {

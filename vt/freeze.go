@@ -22,25 +22,8 @@ type freezeSnapshot struct {
 	graphics *GraphicsSnapshot
 }
 
-type freezeState struct {
-	active        bool
-	snap          freezeSnapshot
-	attachHold    bool
-	pendingTarget bool
-	pendingCols   int
-	pendingRows   int
-	pendingUntil  time.Time
-	resizeUntil   time.Time
-	sbGuardUntil  time.Time
-	priorTextRows int
-	collapseHold  bool
-	inPaintState  bool
-	sawPaintWrite bool
-
-	syncOpenedAt time.Time
-
+type sbGuardState struct {
 	// Post-resize CSI 3 J primary-screen scrollback preservation (#70).
-	ed2Pushed         bool
 	hasPreED2         bool
 	preED2SBLen       int
 	absorbNextED2     bool
@@ -59,6 +42,24 @@ type freezeState struct {
 	lastCheckHasScr   bool
 	lastCheckSBPushed int
 	unprovenPushed    int
+}
+
+type freezeState struct {
+	active        bool
+	snap          freezeSnapshot
+	attachHold    bool
+	pendingTarget bool
+	pendingCols   int
+	pendingRows   int
+	pendingUntil  time.Time
+	resizeUntil   time.Time
+	sbGuardUntil  time.Time
+	priorTextRows int
+	collapseHold  bool
+	inPaintState  bool
+	sawPaintWrite bool
+	syncOpenedAt  time.Time
+	sb            sbGuardState
 }
 
 func (p *PaneVT) nowTime() time.Time {
@@ -155,26 +156,39 @@ func (p *PaneVT) FreezeForPendingResize(targetCols, targetRows int) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	ok := p.captureFreezeLocked()
-	now := p.nowTime()
-	p.freeze.pendingTarget = true
-	p.freeze.pendingCols = targetCols
-	p.freeze.pendingRows = targetRows
-	p.freeze.pendingUntil = now.Add(pendingResizeMaxWait)
+	if p.emu.Width() != targetCols || p.emu.Height() != targetRows {
+		now := p.nowTime()
+		p.freeze.pendingTarget = true
+		p.freeze.pendingCols = targetCols
+		p.freeze.pendingRows = targetRows
+		p.freeze.pendingUntil = now.Add(pendingResizeMaxWait)
+	} else {
+		p.freeze.pendingTarget = false
+	}
 	p.armPostResizeLocked(ok)
 	return ok
 }
 
 func (p *PaneVT) armPostResizeLocked(captured bool) {
-	until := p.nowTime().Add(postResizeWindow)
-	p.freeze.resizeUntil = until
+	now := p.nowTime()
+	continuing := !p.freeze.resizeUntil.IsZero() && !now.After(p.freeze.resizeUntil)
+	until := now.Add(postResizeWindow)
+	if !p.freeze.collapseHold || !continuing {
+		p.freeze.resizeUntil = until
+	}
 	p.freeze.sbGuardUntil = until
-	if p.freeze.minGuardCols == 0 {
-		p.freeze.minGuardCols = p.emu.Width()
+	if p.freeze.sb.minGuardCols == 0 {
+		p.freeze.sb.minGuardCols = p.emu.Width()
 	} else {
-		p.freeze.minGuardCols = min(p.freeze.minGuardCols, p.emu.Width())
+		p.freeze.sb.minGuardCols = min(p.freeze.sb.minGuardCols, p.emu.Width())
 	}
 	if captured {
-		p.freeze.priorTextRows = countTextRows(p.freeze.snap.cells, p.freeze.snap.cols, p.freeze.snap.rows)
+		rows := countTextRows(p.freeze.snap.cells, p.freeze.snap.cols, p.freeze.snap.rows)
+		if continuing {
+			p.freeze.priorTextRows = max(p.freeze.priorTextRows, rows)
+		} else {
+			p.freeze.priorTextRows = rows
+		}
 	}
 }
 
@@ -228,6 +242,7 @@ func (p *PaneVT) unfreezeLocked() bool {
 	p.freeze.attachHold = false
 	p.freeze.collapseHold = false
 	p.freeze.pendingTarget = false
+	p.freeze.priorTextRows = 0
 	p.freeze.snap.cells = nil
 	p.freeze.snap.graphics = nil
 	if changed {
@@ -237,6 +252,20 @@ func (p *PaneVT) unfreezeLocked() bool {
 }
 
 func (p *PaneVT) captureFreezeLocked() bool {
+	if p.freeze.active && !p.freeze.attachHold && !p.freeze.resizeUntil.IsZero() && !p.nowTime().Before(p.freeze.resizeUntil) {
+		p.releaseFreezeLocked()
+	}
+	// Never overwrite a good pre-collapse snapshot with an intermediate collapsed prompt
+	// during multi-step window drags.
+	if p.freeze.active && !p.freeze.attachHold && p.freeze.snap.cells != nil {
+		if p.freeze.collapseHold || p.isCollapsedRedraw(p.countLiveTextRowsLocked()) {
+			return true
+		}
+	}
+	return p.refreshFreezeSnapFromLiveLocked()
+}
+
+func (p *PaneVT) refreshFreezeSnapFromLiveLocked() bool {
 	w, h := p.emu.Width(), p.emu.Height()
 	if w <= 0 || h <= 0 {
 		return false
@@ -297,7 +326,8 @@ func (p *PaneVT) evaluateFreezeAfterWriteLocked() {
 	}
 	now := p.nowTime()
 	if p.freeze.pendingTarget {
-		if now.Before(p.freeze.pendingUntil) {
+		if now.Before(p.freeze.pendingUntil) &&
+			(p.emu.Width() != p.freeze.pendingCols || p.emu.Height() != p.freeze.pendingRows) {
 			return
 		}
 		p.freeze.pendingTarget = false
@@ -321,6 +351,7 @@ func (p *PaneVT) releaseFreezeLocked() {
 	p.freeze.active = false
 	p.freeze.collapseHold = false
 	p.freeze.pendingTarget = false
+	p.freeze.priorTextRows = 0
 	p.freeze.resizeUntil = time.Time{}
 	p.freeze.snap.cells = nil
 	p.freeze.snap.graphics = nil
@@ -330,7 +361,10 @@ func (p *PaneVT) isCollapsedRedraw(liveRows int) bool {
 	if p.freeze.priorTextRows < denseRowThreshold {
 		return false
 	}
-	h := max(p.emu.Height(), 1)
+	h := p.emu.Height()
+	if h < 12 || liveRows >= h-1 {
+		return false
+	}
 	tinyCap := max(8, h/5)
 	ratioCap := max(1, p.freeze.priorTextRows/5)
 	return liveRows <= min(tinyCap, ratioCap) || liveRows == 0

@@ -19,6 +19,15 @@ type SolveOptions struct {
 	ZoomNodeID string
 	// DividerCells is the split border thickness in cells (0 defaults to 1; negative clamped to 0).
 	DividerCells int
+	// SeamDividers, when true and effective DividerCells is 0, emits 2-cell-thick
+	// border-straddling SplitDividers at each seam between touching split siblings.
+	SeamDividers bool
+}
+
+type solveCfg struct {
+	machine      string
+	div          int
+	seamDividers bool
 }
 
 type stackContext struct {
@@ -53,15 +62,19 @@ func SolveRects(root *Node, viewport Rect, opts SolveOptions) ([]TilePlacement, 
 	}
 	var tiles []TilePlacement
 	var dividers []SplitDivider
-	solveNode(root, viewport, opts.Machine, div, stackContext{}, &tiles, &dividers)
+	cfg := solveCfg{
+		machine:      opts.Machine,
+		div:          div,
+		seamDividers: opts.SeamDividers,
+	}
+	solveNode(root, viewport, cfg, stackContext{}, &tiles, &dividers)
 	return tiles, dividers
 }
 
 func solveNode(
 	n *Node,
 	rect Rect,
-	machine string,
-	div int,
+	cfg solveCfg,
 	stack stackContext,
 	tiles *[]TilePlacement,
 	dividers *[]SplitDivider,
@@ -71,19 +84,18 @@ func solveNode(
 	}
 	switch n.Type {
 	case NodeBlock:
-		*tiles = append(*tiles, buildTilePlacement(n, rect, machine, stack))
+		*tiles = append(*tiles, buildTilePlacement(n, rect, cfg.machine, stack))
 	case NodeStack:
-		solveStack(n, rect, machine, div, tiles, dividers)
+		solveStack(n, rect, cfg, tiles, dividers)
 	case NodeRow, NodeColumn:
-		solveSplit(n, rect, machine, div, stack, tiles, dividers)
+		solveSplit(n, rect, cfg, stack, tiles, dividers)
 	}
 }
 
 func solveStack(
 	n *Node,
 	rect Rect,
-	machine string,
-	div int,
+	cfg solveCfg,
 	tiles *[]TilePlacement,
 	dividers *[]SplitDivider,
 ) {
@@ -102,14 +114,13 @@ func solveStack(
 		members:  members,
 		activeID: active.ID,
 	}
-	solveNode(active, rect, machine, div, ctx, tiles, dividers)
+	solveNode(active, rect, cfg, ctx, tiles, dividers)
 }
 
 func solveSplit(
 	n *Node,
 	rect Rect,
-	machine string,
-	div int,
+	cfg solveCfg,
 	stack stackContext,
 	tiles *[]TilePlacement,
 	dividers *[]SplitDivider,
@@ -127,15 +138,18 @@ func solveSplit(
 		origin = rect.X
 	}
 	if count == 1 {
-		solveNode(children[0], rect, machine, div, stack, tiles, dividers)
+		solveNode(children[0], rect, cfg, stack, tiles, dividers)
 		return
 	}
-	effDiv := div
+	effDiv := cfg.div
 	if totalSpan < count+(count-1)*effDiv {
 		effDiv = 0
 	}
 	if totalSpan < count {
-		solveTightSplit(children, rect, isRow, origin, totalSpan, machine, div, stack, tiles, dividers)
+		solveTightSplit(&tightSplitArgs{
+			children: children, rect: rect, isRow: isRow, origin: origin,
+			totalSpan: totalSpan, cfg: cfg, stack: stack, tiles: tiles, dividers: dividers,
+		})
 		return
 	}
 	avail := totalSpan - (count-1)*effDiv
@@ -143,35 +157,46 @@ func solveSplit(
 	pos := origin
 	for i, child := range children {
 		childRect := axisRect(rect, isRow, pos, sizes[i])
-		solveNode(child, childRect, machine, div, stack, tiles, dividers)
+		solveNode(child, childRect, cfg, stack, tiles, dividers)
 		pos += sizes[i]
-		if effDiv > 0 && i < count-1 {
-			*dividers = append(*dividers, SplitDivider{
-				ParentID:  n.ID,
-				Index:     i,
-				Axis:      n.Type,
-				Rect:      axisRect(rect, isRow, pos, effDiv),
-				SpanCells: avail,
-			})
-			pos += effDiv
+		if i < count-1 {
+			if effDiv > 0 {
+				*dividers = append(*dividers, SplitDivider{ParentID: n.ID, Index: i, Axis: n.Type, Rect: axisRect(rect, isRow, pos, effDiv), SpanCells: avail})
+				pos += effDiv
+			} else if cfg.seamDividers {
+				*dividers = append(*dividers, SplitDivider{ParentID: n.ID, Index: i, Axis: n.Type, Rect: seamDividerRect(rect, isRow, pos), SpanCells: avail})
+			}
 		}
 	}
 }
 
-func solveTightSplit(
-	children []*Node,
-	rect Rect,
-	isRow bool,
-	origin, totalSpan int,
-	machine string,
-	div int,
-	stack stackContext,
-	tiles *[]TilePlacement,
-	dividers *[]SplitDivider,
-) {
-	for i := range totalSpan {
-		childRect := axisRect(rect, isRow, origin+i, 1)
-		solveNode(children[i], childRect, machine, div, stack, tiles, dividers)
+func seamDividerRect(rect Rect, isRow bool, pos int) Rect {
+	if isRow {
+		start := max(rect.X, pos-1)
+		w := min(2, rect.X+rect.W-start)
+		return Rect{X: start, Y: rect.Y, W: max(0, w), H: rect.H}
+	}
+	start := max(rect.Y, pos-1)
+	h := min(2, rect.Y+rect.H-start)
+	return Rect{X: rect.X, Y: start, W: rect.W, H: max(0, h)}
+}
+
+type tightSplitArgs struct {
+	children  []*Node
+	rect      Rect
+	isRow     bool
+	origin    int
+	totalSpan int
+	cfg       solveCfg
+	stack     stackContext
+	tiles     *[]TilePlacement
+	dividers  *[]SplitDivider
+}
+
+func solveTightSplit(a *tightSplitArgs) {
+	for i := range a.totalSpan {
+		childRect := axisRect(a.rect, a.isRow, a.origin+i, 1)
+		solveNode(a.children[i], childRect, a.cfg, a.stack, a.tiles, a.dividers)
 	}
 }
 

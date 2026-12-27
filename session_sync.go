@@ -62,6 +62,7 @@ func (s *Session) loadRemoteDoc(machine string, snap DocSnapshot) error {
 			}
 		}
 	}
+	focusedTerm := s.focusedLocalTerminal(machine)
 	prevRoots := collectTabRoots(&md.Doc)
 	for i := range doc.Spaces {
 		for j := range doc.Spaces[i].Tabs {
@@ -86,8 +87,40 @@ func (s *Session) loadRemoteDoc(machine string, snap DocSnapshot) error {
 		s.pruneVanishedLocalTerminals()
 	}
 	s.adoptOrphansForMachine(machine)
+	s.refocusLocalTerminal(focusedTerm)
 	s.repairActiveCursor()
 	return nil
+}
+
+// focusedLocalTerminal returns the local terminal ID mounted in the focused
+// node when machine is the active machine, or "".
+func (s *Session) focusedLocalTerminal(machine string) string {
+	if machine != s.activeMachine {
+		return ""
+	}
+	_, tb := s.activeLocation()
+	if tb == nil || tb.Root == nil {
+		return ""
+	}
+	if n := tb.Root.FindByID(s.activeNodeID); n != nil && n.Content != nil {
+		return n.Content.Terminal
+	}
+	return ""
+}
+
+// refocusLocalTerminal keeps focus on localID when a reloaded document mounts it
+// under a different node ID (another client adopted the same terminal first).
+func (s *Session) refocusLocalTerminal(localID string) {
+	if localID == "" {
+		return
+	}
+	_, tb := s.activeLocation()
+	if tb == nil || tb.Root == nil || tb.Root.FindByID(s.activeNodeID) != nil {
+		return
+	}
+	if n := tb.Root.findTerminal(localID); n != nil {
+		s.activeNodeID = n.ID
+	}
 }
 
 func (s *Session) pruneStaleZoom(machine string, doc *LayoutDoc) {

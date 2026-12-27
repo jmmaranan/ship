@@ -45,14 +45,14 @@ This specification builds on **[001-core-domain/spec.md](../001-core-domain/spec
 │   ├── graphics.go             (hostGraphics implementing vt.GraphicsSink, Kitty probe, 64 MiB LRU, direct a=p clip/diff)
 │   ├── surface.go              (Surface & Modal interfaces, Modal stack, Toast banner, outer chrome rect solver)
 │   ├── hitmap.go               (HitMap immediate-mode Z-ordered click/wheel/drag router + active drag capture latch)
-│   ├── topbar.go               (1-row TopBar surface: brand, machine state, space/tab pills, [+], Herd badges, mode pill)
+│   ├── topbar.go               (3-row Bento TabBar surface: << / >> toggles, sliding tab window, clickable × close, + new tab)
 │   ├── sidebar.go              (Spaces tree + Herd priority triage list, dynamic spinner, keyboard & drag-resize support)
 │   ├── panes.go                (SolveActiveTab renderer: NodeStack union tab strips, pane headers, dividers, Blit, exit banner)
 │   ├── input.go                (compiled uv.KeyPressEvent keymap, Kitty/legacy shift parity, prefix/resize/scroll modes, 64-key burst coalescing, mouse selection + OSC 52)
 │   ├── actions.go              (canonical multiplexer actions, Keep/Caller-safe close_pane, herdr.seen auto-ack)
 │   ├── controller.go           (ship.Controller Execute("ping"|"status"|"do") marshaled onto single-writer loop)
 │   ├── app_test.go             (headless TerminalBackend + mock.CoreClient lifecycle, CAS conflict, hidden stream credits)
-│   ├── render_test.go          (uv.TerminalScreen / uv.Buffer tests for TopBar, Sidebar, NodeStack union header, modals)
+│   ├── render_test.go          (uv.TerminalScreen / uv.Buffer tests for TabBar, Sidebar, NodeStack union header, modals)
 │   ├── input_test.go           (prefix chords, Kitty vs legacy shifted keys, resize/scroll modes, HitMap drag, OSC 52 copy)
 │   └── live_hc_test.go         (isolated temp HC_SESSION end-to-end attach, split, input, DocSet, and clean detach test)
 └── cmd/
@@ -123,6 +123,9 @@ animate_spinner = true
 dim_inactive_panes = true
 kitty_graphics = true
 scrollback_lines = 10000     # clamped to [100, 100000]
+icon_style = "unicode"       # "unicode", "nerd", or "off"
+pill_style = "tonal"         # "tonal", "nerd", or "plain"
+status_bar = true            # 1-row contextual bottom status bar
 
 [[keybinds]]
 key = "prefix+v"
@@ -154,7 +157,7 @@ func ValidateAction(action string) bool
   - Case-insensitively strips optional leading `prefix+`, sorts modifiers into canonical order `ctrl+alt+shift+super+<key>`, normalizes aliases (`escape` → `esc`, `return` → `enter`, `pageup` → `pgup`, `pagedown` → `pgdn`, `minus` → `-`, `plus` → `+`), and canonicalizes shifted ASCII letters (`"prefix+R"` and `"prefix+shift+r"` both normalize to `"prefix+shift+r"`).
   - Rejects empty keys, duplicate modifiers, `prefix+` inside `Config.PrefixKey` itself, or unknown key tokens with `*ship.Error{Kind: ship.ErrInvalid}`.
 - **Default Multiplexer Keybindings (`DefaultKeybinds()`):**
-  - **Session & Chrome:** `prefix+q` (`detach`), `prefix+shift+r` (`reload_config`), `prefix+w` (`toggle_sidebar`), `prefix+a` (`focus_sidebar`), `prefix+o` (`jump_attention`).
+  - **Session & Chrome:** `prefix+q` (`detach`), `prefix+shift+r` (`reload_config`), `prefix+w` (`toggle_spaces`), `prefix+a` (`toggle_herd`), `prefix+f` (`toggle_files`), `prefix+d` (`toggle_changes`), `prefix+e` (`toggle_drawer`), `prefix+o` (`jump_attention`), plus backward-compatible `toggle_sidebar`, `focus_sidebar`, and `focus_drawer`.
   - **Spaces & Tabs:** `prefix+shift+n` (`new_space`), `prefix+(` (`prev_space`), `prefix+)` (`next_space`), `prefix+c` (`new_tab`), `prefix+n` (`next_tab`), `prefix+p` (`prev_tab`), `prefix+1`..`prefix+9` (`select_tab` with `args: {"index": "1".."9"}`), `prefix+shift+x` (`close_tab`).
   - **Panes & i3 Tree:** `prefix+v` & `prefix+%` (`split_right`), `prefix+-` & `prefix+"` (`split_down`), `prefix+s` (`stack_pane`), `prefix+shift+s` (`unstack_pane`), `prefix+}` & `prefix+]` (`stack_next`), `prefix+{` (`stack_prev`), `prefix+h`/`prefix+left` (`focus_left`), `prefix+j`/`prefix+down` (`focus_down`), `prefix+k`/`prefix+up` (`focus_up`), `prefix+l`/`prefix+right` (`focus_right`), `prefix+shift+h/j/k/l` (`swap_left`/`swap_down`/`swap_up`/`swap_right`), `prefix+z` (`toggle_zoom`), `prefix+=` (`equalize_panes`), `prefix+r` (`resize_mode`), `prefix+x` (`close_pane`), `prefix+[` (`scroll_mode`).
   - **Triage Labels:** `prefix+*` (`toggle_pin`), `prefix+u` (`mark_seen`).
@@ -281,7 +284,7 @@ func (a *App) Execute(ctx context.Context, req ship.ControlRequest) (any, error)
      - Assigns unnamed placements (`dp.PlacementID == 0`) a deterministic synthetic non-zero host `PlacementID` (`0x400000 + slotIndex`) so repeated `a=p` updates replace in place instead of stacking duplicate unnamed Kitty placements.
      - Compares the frame's active placements map against `prevPlacements`: any `(HostID, EffectivePlacementID)` that vanished appends `vt.AppendHostDirectPlacementDeleteSeq` to `preGfxBytes`, while newly visible or moved placements append `\x1b[<row>;<col>H` + `vt.AppendHostDirectPutSeq` to `postGfxBytes`.
 4. **Single-Write Mode 2026 Flush Order (`uv.TerminalScreen`):**
-   - Draws `TopBar`, `Sidebar` (when visible), `PaneLayer`, `Modal` stack (with dimmed backdrop), and floating `Toast` into `scr` (`*uv.TerminalScreen`), filling background regions with non-zero `uv.Cell`s (`Content: " ", Width: 1`) so `TerminalScreen.Render()` overwrites stale cells cleanly.
+   - Draws `TabBar`, `Sidebar`/`Drawer` (when visible), `PaneLayer`, `StatusBar` (when enabled), `Modal` stack (with dimmed backdrop), and floating `Toast` into `scr` (`*uv.TerminalScreen`), filling background regions with non-zero `uv.Cell`s (`Content: " ", Width: 1`) so `TerminalScreen.Render()` overwrites stale cells cleanly.
    - Keeps `scr.HideCursor()` set on `TerminalScreen` (bypassing `ultraviolet`'s un-flushed `s.rend.MoveTo` in `TerminalScreen.Flush()`) and emits explicit `DECRC`/`DECSC` (`\x1b8` before `Render()`, `\x1b7` after `Render()`) plus explicit `\x1b[<Y+1>;<X+1>H` (`CUP`) and diffed style/color/`?25h`/`?25l` directly into `scr.Write` after `scr.Render()` and `postGfxBytes` so the outer cursor never lingers on background animated cells (e.g. Claude Code `/snow`).
    - Executes in exact buffer order:
      1. `if hostKittyConfirmed && len(preGfxBytes) > 0 { _, _ = scr.Write(preGfxBytes) }`
@@ -337,21 +340,25 @@ type Modal interface {
 
 - **`HitMap`:** Cleared before every frame's `Draw` pass. Surfaces register `OnClick`, `OnWheel`, `OnDrag` (`OnMove`/`OnEnd` latched across the pointer drag lifetime), and `OnPaneBody`. Hit lookup walks registered regions in **reverse registration order** (topmost Z first); pushing a `Modal` registers a full-screen backdrop hit region before calling `modal.Draw`, automatically isolating underlying surfaces from stray clicks/scrolls.
 
-### 5.2 Chrome Surfaces (`tui/topbar.go`, `tui/sidebar.go`, `tui/panes.go`)
+### 5.2 Bento Card Chrome Surfaces (`tui/topbar.go`, `tui/sidebar.go`, `tui/herd.go`, `tui/drawer.go`, `tui/panes.go`, `tui/statusbar.go`)
 
-1. **`TopBar` (1 row at `Y = 0`):**
-   - Left: `ship` badge, active machine pill (`local` or `<machine>` + state dot), active `Space` name, numbered `Tab` pills (`1:<name>`..`N:<name>`, `[Z]` badge when zoomed, `[+]` new-tab button).
-   - Right: global `HERD` attention counters (`!N` blocked/error in `Palette.Red`, `⠋N` working in `Palette.Blue`, `●N` unseen done in `Palette.Green`) and active mode pill (`PREFIX`, `RESIZE`, `SCROLL +N`, or `SIDEBAR`).
-2. **`Sidebar` (`W = cfg.SidebarWidth` at `X = 0`, `Y = 1..H-1` when `cfg.SidebarVisible` and outer `Width >= cfg.SidebarWidth + 20`):**
-   - 1-cell draggable right border (`HitMap.OnDrag`) resizing `SidebarWidth` within `[18, 60]`.
-   - Top section (`SPACES`): machines (`local` first, then sorted `session.Machines()`) and their `Spaces` (tab count + attention dot; click selects space, `[+]` creates a space).
-   - **Bottom section (`HERD`):** live/lost terminals (plus mounted finished panes awaiting dismissal; unmounted `"finished"` shells are omitted) sorted deterministically by triage priority: pinned boost within attention tier, `blocked`/`error` → `unseen done` → `working` (Braille spinner when `AnimateSpinner`) → `lost` → `idle` → `finished`. Clicking or pressing `Enter` on an entry focuses its mounted pane (or mounts an unmounted live terminal into a new tab on its machine) and advances `herdr.seen`.
-3. **`PaneLayer` (`SolveActiveTab` over remaining viewport) & Shell Exit Lifecycle:**
-   - Draws 1-cell `SplitDivider`s (`│` / `─` with clean box-drawing intersections, highlighted with `Palette.Focus` along the active tile's border) and wires each divider to `HitMap.OnDrag` → `session.ResizeDivider`.
-   - Honors `SolveRects`'s nested-stack contract: groups tiles sharing a non-empty `StackNodeID`, renders the clickable `NodeStack` tab strip (`StackMembers`, highlighting `ActiveID`) across row `unionRect.Y` of their bounding union rectangle, and insets top-row tiles by 1 row.
-   - Renders a 1-row tile header (when `H >= 2` and not already covered by a 1-pane stack tab strip, or showing title/cwd/status pill) and blits `PaneVT.Blit` into the inner `uv.Rectangle` with `DimInactive: cfg.DimInactivePanes && !isFocused`.
+1. **`TabBar` (3-row rounded Bento box at `Y = 0..2`, collapsing to 1 row in ultra-short windows):**
+   - Left: `<<` / `>>` left-sidebar toggle (no vertical `│` separator wall), sliding active-visible window of tabs (active tab highlighted on its 1-row label background with clickable `×` close button, `[Z]` suffix when zoomed), and `+` new-tab button.
+   - Right: `<<` / `>>` right-drawer toggle (no vertical separator wall; mode and triage badges live on the bottom `StatusBar`).
+2. **Left Accordion Column — `SPACES` & `HERD` (`W = cfg.SidebarWidth` at `X = 0`, 2-col right drag gutter resizing within `[18, 60]`):**
+   - Independent rounded cards aligned with `TabBar` at `Y = 0`, with no horizontal `├───┤` divider below card headers and 1-row top/bottom (omitted below 20 rows) plus 1-column left/right inner padding. Active and cursor rows use `ActiveRowBg` and `CursorRowBg` fills (`>= 18` RGB distance, zero left `▎` bars).
+   - **`SPACES` (`SPACES N + <`):** live workspace count `N`, `+` new-space button, `<`/`>` fold chevron, and scrollable machine/space rows with tab counts and attention markers.
+   - **`HERD` (`HERD N <`):** collapsible `PINNED`, `AGENTS`, and `TERMINALS` sections (category icon aligned above item triage glyphs, right-aligned count and collapsed `! N` alert rollup, active-section highlight when collapsed without horizontal `───` leader rules, and sub-agent tree nesting). Clicking or pressing `Enter` focuses or mounts the terminal and advances `herdr.seen`.
+3. **Right Accordion Column — `FILES` & `CHANGES` Drawer (toggled via `prefix+f`, `prefix+d`, `prefix+e`, or Tab Bar `<<`/`>>`):**
+   - **`FILES`:** async `os.OpenRoot`-confined workspace file tree for the active local pane's `cwd` (including decoded local `file://` OSC 7 paths), supporting folder expand/collapse and wheel/keyboard navigation.
+   - **`CHANGES`:** async bounded `git --no-optional-locks -c core.fsmonitor=false -C <cwd> status --porcelain=v1 -b -z` list with `Enter` reveal-in-`FILES`.
+4. **`PaneLayer` (`SolveActiveTabSeam` rounded cards) & Shell Exit Lifecycle:**
+   - Renders each visible pane inside a 4-sided rounded card (`Palette.Focus` border when focused, `Palette.Accent` when a side panel holds focus) with top-left program icon/name, top-right terminal address, draggable shared-seam borders (`HitMap.OnDrag` → `session.ResizeDivider`), and clickable `NodeStack` union tab strips.
+   - Blits `PaneVT.Blit` into the card's inner `uv.Rectangle` with `DimInactive: cfg.DimInactivePanes && !isFocused`.
    - When a mounted non-`Keep` terminal finishes via clean exit (`exit 0`), interactive login shell exit (`exit`/`Ctrl+D`, where arguments after `argv[0]` are only `-l`/`-i`/`-il`/`-li`/`--login`), or external kill/signal/close, `App` auto-closes its mounted pane (calling `RemoveTerminal` only for mounted interactive shells so unmounted background `hc` jobs and `Rm: false` layout persistence across daemon restarts remain intact), deletes any `Space` whose last tab closed, and exits `ship` cleanly when the very last `Space` closes.
    - Non-shell commands exiting non-zero (or `Keep == true` terminals) stay mounted and overlay a non-destructive 1-row recovery banner at the bottom of `IsLost()` or `"finished"` panes (`Enter`: respawn shell in place; `x`: close pane) without obscuring scrollback.
+5. **`StatusBar` (1-row full-width bottom bar when `cfg.StatusBar` is true):**
+   - Displays active mode pill (`PREFIX`, `RESIZE`, `SCROLL +N`, `SPACES`, `HERD`, `FILES`, `CHANGES`), dynamic bound-key hints clipped only on whole-hint boundaries, active workspace/cwd path, and global `HERD` attention badges (`! N` clickable via `actionJumpAttention`).
 
 ### 5.3 Keyboard Modes, Kitty/Legacy Parity, Mouse Selection & `close_pane` Rules (`tui/input.go`, `tui/actions.go`)
 
@@ -413,4 +420,4 @@ bin/ship2 [--session <name>] [--socket <path>] [--config <path>] [--theme <name>
      - `App.Execute` (`ping`, `status`, `do`) exercises `ship.Controller` concurrently under `-race`.
 3. **Isolated Live `herdr-core` End-to-End Test (`tui/live_hc_test.go`) & `cmd/ship` Tests (`cmd/ship/main_test.go`):**
    - Spins up a dedicated temporary `HC_SESSION` (`ship-v2-tui-test-<pid>` with isolated temp `XDG_STATE_HOME`/`XDG_RUNTIME_DIR` and `HC_SOCKET=""`, leaving the user's `default` session untouched), boots `tui.App` with a real `hc.Client`, verifies initial shell spawn + PTY output blitting into `TerminalScreen`, splits a second pane via `Execute("do", "split_right")`, sends keystrokes, verifies persisted `herdr-app` `LayoutDoc` via `DocGet`, detaches cleanly, and stops only the temporary test daemon.
-   - `mise exec -- task build` produces `bin/ship2` and `mise exec -- task check` passes with `0` issues across Linux and `darwin/arm64`.
+   - `mise exec -- task build` produces `bin/ship2`, `mise exec -- task check` (including `arch_test.go` AST struct/method budgets and `.golangci.yml` structural guards) passes with `0` issues across Linux and `darwin/arm64`, and `mise exec -- task test:e2e` verifies real Ghostty Kitty graphics, multi-viewer resize stability, and agent TUI rendering inside an isolated headless Wayland session.

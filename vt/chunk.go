@@ -322,7 +322,12 @@ func (p *PaneVT) writeChunkedLocked(data []byte, isLastSeg bool) bool {
 		startEsc := p.escState
 		hasDirect := len(p.gfx.direct) > 0
 		splitLF := p.gfx.needsLineFeedSplit(p.emu)
-		end, lfAfter := p.safeChunkEndVT(data, off, maxChunk, splitLF, hasDirect, p.sbGuardActiveLocked(), p.sbMax < 4)
+		end, lfAfter := p.safeChunkEndVT(data, off, maxChunk, chunkSplitFlags{
+			splitLF:   splitLF,
+			hasDirect: hasDirect,
+			splitED:   p.sbGuardActiveLocked(),
+			tinySB:    p.sbMax < 4,
+		})
 		rawChunk, joined := p.processChunkCarriesLocked(data[off:end], startEsc, isLastSeg && end == len(data))
 		if joined {
 			mutated = true
@@ -366,7 +371,14 @@ func (p *PaneVT) findInProgressEscEnd(data []byte, off, limit int) (int, bool) {
 	return limit, true
 }
 
-func (p *PaneVT) safeChunkEndVT(data []byte, off, maxLen int, splitLF, hasDirect, splitED, tinySB bool) (end int, lfAfter bool) {
+type chunkSplitFlags struct {
+	splitLF   bool
+	hasDirect bool
+	splitED   bool
+	tinySB    bool
+}
+
+func (p *PaneVT) safeChunkEndVT(data []byte, off, maxLen int, flags chunkSplitFlags) (end int, lfAfter bool) {
 	limit := min(off+maxLen, len(data))
 	// Always finish any in-progress ESC/CSI/OSC/DCS/APC in its own sub-chunk (E3).
 	if p.escState != escGround {
@@ -377,10 +389,10 @@ func (p *PaneVT) safeChunkEndVT(data []byte, off, maxLen int, splitLF, hasDirect
 	if endIdx, ok := p.findApcGEnd(data[off:limit]); ok {
 		return off + endIdx, false
 	}
-	if idx, lf := p.findSplitTrigger(data[off:limit], splitLF || tinySB, hasDirect, splitED); idx > 0 {
-		return off + idx + boolToInt(splitLF && lf), splitLF && lf
+	if idx, lf := p.findSplitTrigger(data[off:limit], flags.splitLF || flags.tinySB, flags.hasDirect, flags.splitED); idx > 0 {
+		return off + idx + boolToInt(flags.splitLF && lf), flags.splitLF && lf
 	}
-	if splitLF && off < limit && isLineFeedByte(data[off]) {
+	if flags.splitLF && off < limit && isLineFeedByte(data[off]) {
 		return off + 1, true
 	}
 	return trimGraphemeSafeEnd(data, off, limit), false
@@ -496,37 +508,44 @@ func isDecModeToggle(b byte, params []byte, mode string) bool {
 	return (b == 'h' || b == 'l') && bytes.Equal(params, []byte(mode))
 }
 
+type csiSplitFlags struct {
+	margins bool
+	cursor  bool
+	ed      bool
+}
+
 func classifyCsiSplit(buf []byte, i int, splitMargins, splitCursor, splitED bool) int {
 	if buf[i] != '[' {
 		return -1
 	}
+	flags := csiSplitFlags{margins: splitMargins, cursor: splitCursor, ed: splitED}
 	for j := i + 1; j < len(buf) && j-i <= 24; j++ {
 		b := buf[j]
 		if b < 0x40 || b > 0x7e {
 			continue
 		}
-		return csiSplitAtFinal(i, j, b, buf[i+1:j], splitMargins, splitCursor, splitED)
+		return csiSplitAtFinal(i, j, b, buf[i+1:j], flags)
 	}
 	return -1
 }
 
-func csiSplitAtFinal(i, j int, b byte, params []byte, splitMargins, splitCursor, splitED bool) int {
+func csiSplitAtFinal(i, j int, b byte, params []byte, flags csiSplitFlags) int {
 	if isDecModeToggle(b, params, "?2026") {
 		if i > 1 {
 			return i - 1
 		}
 		return j + 1
 	}
-	if splitMargins && b == 'J' && i > 1 {
+	if flags.margins && b == 'J' && i > 1 {
 		return i - 1
 	}
-	if splitED && b == 'J' {
+	if flags.ed && b == 'J' {
 		return j + 1
 	}
-	if splitMargins && (b == 'r' || b == 's' || isDecModeToggle(b, params, "?69")) {
+	if flags.margins && (b == 'r' || b == 's' || isDecModeToggle(b, params, "?69")) {
 		return j + 1
 	}
-	if splitCursor && isCursorMoveFinal(b) {
+	if flags.cursor && isCursorMoveFinal(b) {
 		return j + 1
 	}
 	return -1
@@ -587,19 +606,25 @@ func (p *PaneVT) writeAltScreenChunkLocked(chunk []byte, startEsc escScanState) 
 	}
 }
 
-func advanceAltWrapCursor(x, y, cw, bot, left, right int, phantom bool) (nx, ny int, wrapped, nPhantom bool) {
-	if phantom || x+cw > right {
-		if y == bot-1 {
-			return left + cw, y, true, false
+type altWrapBounds struct {
+	bot   int
+	left  int
+	right int
+}
+
+func advanceAltWrapCursor(x, y, cw int, bounds altWrapBounds, phantom bool) (nx, ny int, wrapped, nPhantom bool) {
+	if phantom || x+cw > bounds.right {
+		if y == bounds.bot-1 {
+			return bounds.left + cw, y, true, false
 		}
-		if y < bot-1 {
-			return left + cw, y + 1, false, false
+		if y < bounds.bot-1 {
+			return bounds.left + cw, y + 1, false, false
 		}
-		return left + cw, y, false, false
+		return bounds.left + cw, y, false, false
 	}
 	nx = x + cw
-	if nx == right {
-		return right - 1, y, false, true
+	if nx == bounds.right {
+		return bounds.right - 1, y, false, true
 	}
 	return nx, y, false, false
 }
@@ -655,7 +680,7 @@ func (p *PaneVT) countAltAutowrapScrollsLocked(chunk []byte, startEsc escScanSta
 		cw, step := altGroundCellWidth(chunk, i)
 		i += step
 		var wrapped bool
-		x, y, wrapped, phantom = advanceAltWrapCursor(x, y, cw, bot, left, right, phantom)
+		x, y, wrapped, phantom = advanceAltWrapCursor(x, y, cw, altWrapBounds{bot: bot, left: left, right: right}, phantom)
 		if wrapped {
 			wraps++
 		}

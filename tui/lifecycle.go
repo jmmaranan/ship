@@ -1,231 +1,54 @@
 package tui
 
 import (
-	"bytes"
 	"context"
 	"image/color"
 	"os"
-	"runtime"
-	"strconv"
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jmmaranan/ship"
 	"github.com/jmmaranan/ship/vt"
 )
 
 func (a *App) teardown(panicking bool, bgCancel context.CancelFunc) {
-	a.stopAllTimers()
-	if a.evStream != nil {
-		_ = a.evStream.Close()
-		a.evStream = nil
-	}
+	a.timers.stopAll()
+	a.sync.closeEventStream()
 	if !panicking {
-		a.waitInFlightDocSavesAndFlush()
+		a.sync.waitInFlightDocSavesAndFlush()
 	}
-
-	a.mu.Lock()
-	a.closed = true
-	a.mu.Unlock()
-	if bgCancel != nil {
-		bgCancel()
-	}
+	a.loop.closeAndCancelBG(bgCancel)
 
 	for _, rt := range a.runtimes {
 		rt.close()
 	}
 	clear(a.runtimes)
-	if a.gfx != nil {
-		a.gfx.cleanupShmProbe()
-		if a.gfx.isConfirmed() {
-			_, _ = a.scr.WriteString("\x1b_Ga=d,d=A,q=2\x1b\\")
-		}
-	}
-	_, _ = a.scr.WriteString("\x1b[?2027l\x1b[?1004l\x1b[0 q\x1b]112\x07\x1b[?25h")
-	a.scr.ShowCursor()
-	a.scr.Reset()
-	_ = a.scr.Flush()
-	_ = a.backend.Stop()
-}
-
-func (a *App) stopAllTimers() {
-	stopTimer(a.frameTimer)
-	a.frameArmed = false
-	stopTimer(a.docSaveTimer)
-	a.docSaveArmed = false
-	a.docSaveFireAt = time.Time{}
-	stopTimer(a.docGetTimer)
-	a.docGetArmed = false
-	stopTimer(a.reattachTimer)
-	a.reattachArmed = false
-	stopTimer(a.resizeTimer)
-	a.resizeArmed = false
-	stopTimer(a.toastTimer)
-	a.toastTimer = nil
-	if a.spinnerTick != nil {
-		a.spinnerTick.Stop()
-		a.spinnerTick = nil
-	}
-	a.spinnerOn = false
-}
-
-// post enqueues fn onto the unbounded single-writer FIFO queue so callers never
-// block or self-deadlock on channel backpressure.
-func (a *App) post(fn func()) {
-	if fn == nil {
-		return
-	}
-	a.mu.Lock()
-	closed := a.closed
-	a.mu.Unlock()
-	if closed {
-		return
-	}
-	a.postMu.Lock()
-	a.postQueue = append(a.postQueue, fn)
-	a.postMu.Unlock()
-	select {
-	case a.postWake <- struct{}{}:
-	default:
-	}
-}
-
-func (a *App) drainPosts() {
-	for {
-		a.postMu.Lock()
-		if len(a.postQueue) == 0 {
-			a.postMu.Unlock()
-			return
-		}
-		batch := a.postQueue
-		a.postQueue = nil
-		a.postMu.Unlock()
-		for _, fn := range batch {
-			fn()
-		}
-	}
-}
-
-func (a *App) markFrameDirty() {
-	a.frameDirty.Store(true)
-	select {
-	case a.frameWake <- struct{}{}:
-	default:
-	}
+	a.comp.teardown()
 }
 
 func (a *App) renderOrScheduleFrame() {
-	if a.frameArmed {
+	if a.timers.frameArmed {
 		return
 	}
-	elapsed := time.Since(a.lastRenderAt)
-	if a.lastRenderAt.IsZero() || elapsed >= frameCoalesceDelay {
-		a.frameDirty.Store(false)
+	elapsed := time.Since(a.comp.lastRenderAt)
+	if a.comp.lastRenderAt.IsZero() || elapsed >= frameCoalesceDelay {
+		a.loop.frameDirty.Store(false)
 		a.syncTimers()
-		a.renderFrame()
+		a.comp.renderFrame()
 		return
 	}
-	a.scheduleFrameDelay(max(time.Millisecond, frameCoalesceDelay-elapsed))
-}
-
-func (a *App) scheduleFrameDelay(delay time.Duration) {
-	if a.frameArmed {
-		return
-	}
-	if a.frameTimer == nil {
-		a.frameTimer = time.NewTimer(delay)
-	} else {
-		resetTimer(a.frameTimer, delay)
-	}
-	a.frameArmed = true
-}
-
-func (a *App) scheduleDocSave() {
-	now := time.Now()
-	best := time.Duration(0)
-	found := false
-	for _, m := range a.session.DirtyMachines() {
-		delay := docSaveDebounce
-		if retryAt, ok := a.docSaveRetryAt[m]; ok && retryAt.After(now) {
-			delay = retryAt.Sub(now)
-		}
-		if !found || delay < best {
-			best = delay
-			found = true
-		}
-	}
-	if found {
-		a.armDocSaveTimer(best)
-	}
-}
-
-func (a *App) armDocSaveTimer(delay time.Duration) {
-	fireAt := time.Now().Add(delay)
-	if a.docSaveArmed && !a.docSaveFireAt.IsZero() && !fireAt.Before(a.docSaveFireAt) {
-		return
-	}
-	if a.docSaveTimer == nil {
-		a.docSaveTimer = time.NewTimer(delay)
-	} else {
-		resetTimer(a.docSaveTimer, delay)
-	}
-	a.docSaveFireAt = fireAt
-	a.docSaveArmed = true
-}
-
-func (a *App) armDocGetTimer(delay time.Duration) {
-	if a.docGetArmed {
-		return
-	}
-	if a.docGetTimer == nil {
-		a.docGetTimer = time.NewTimer(delay)
-	} else {
-		resetTimer(a.docGetTimer, delay)
-	}
-	a.docGetArmed = true
-}
-
-func (a *App) armReattachTimer(delay time.Duration) {
-	if a.reattachArmed {
-		return
-	}
-	if a.reattachTimer == nil {
-		a.reattachTimer = time.NewTimer(delay)
-	} else {
-		resetTimer(a.reattachTimer, delay)
-	}
-	a.reattachArmed = true
-}
-
-func (a *App) scheduleResize() {
-	if a.resizeTimer == nil {
-		a.resizeTimer = time.NewTimer(resizeDebounce)
-	} else {
-		resetTimer(a.resizeTimer, resizeDebounce)
-	}
-	a.resizeArmed = true
+	a.timers.armFrame(max(time.Millisecond, frameCoalesceDelay-elapsed))
 }
 
 func (a *App) syncTimers() {
 	working := a.workingTerminalCount()
-	wantSpinner := a.cfg.AnimateSpinner && working > 0
-	if wantSpinner && !a.spinnerOn {
-		a.spinnerTick = time.NewTicker(spinnerInterval)
-		a.spinnerOn = true
-	} else if !wantSpinner && a.spinnerOn {
-		if a.spinnerTick != nil {
-			a.spinnerTick.Stop()
-			a.spinnerTick = nil
-		}
-		a.spinnerOn = false
-	}
+	a.timers.syncSpinner(a.cfg.AnimateSpinner && working > 0)
 	if len(a.session.DirtyMachines()) > 0 {
-		a.scheduleDocSave()
+		a.sync.scheduleDocSave()
 	}
 	if len(a.session.PendingLabelSyncs()) > 0 {
-		a.dispatchLabelSyncs()
+		a.sync.dispatchLabelSyncs()
 	}
 }
 
@@ -246,10 +69,10 @@ func (a *App) workingTerminalCount() int {
 func (a *App) ReloadConfig(cfg ship.Config, pal ship.Palette) {
 	cp := cfg.Clone()
 	p := normalizePalette(&pal)
-	a.post(func() {
+	a.loop.post(func() {
 		a.applyConfig(&cp, &p)
 		a.ShowToast("Config reloaded", false)
-		a.markFrameDirty()
+		a.loop.markFrameDirty()
 	})
 }
 
@@ -257,23 +80,25 @@ func (a *App) applyConfig(cfg *ship.Config, pal *ship.Palette) {
 	prevMouse := a.cfg.Mouse
 	a.cfg = *cfg
 	a.pal = *pal
-	a.keymap = compileKeymap(cfg.PrefixKey, cfg.Keybinds)
-	a.gfx.setEnabled(cfg.KittyGraphics)
-	gfxOn := cfg.KittyGraphics && a.gfx.isConfirmed()
-	shmOn := gfxOn && a.gfx.isShmConfirmed()
+	a.theme = deriveTheme(&a.pal)
+	a.input.keymap = compileKeymap(cfg.PrefixKey, cfg.Keybinds)
+	a.comp.gfx.setEnabled(cfg.KittyGraphics)
+	gfxOn := cfg.KittyGraphics && a.comp.gfx.isConfirmed()
+	shmOn := gfxOn && a.comp.gfx.isShmConfirmed()
 	for _, rt := range a.runtimes {
 		rt.vt.ApplyPalette(&a.pal)
-		rt.vt.SetGraphicsConfig(gfxOn, paneGraphicsSink{hg: a.gfx, addr: rt.addr, pane: rt.vt})
+		rt.vt.SetGraphicsConfig(gfxOn, paneGraphicsSink{hg: a.comp.gfx, addr: rt.addr, pane: rt.vt})
 		rt.vt.SetGraphicsShmEnabled(shmOn && rt.machine == "")
 	}
 	if prevMouse != cfg.Mouse {
 		if cfg.Mouse {
-			a.updateOuterMouseMode()
+			a.comp.updateMouseMode()
 		} else {
-			a.scr.SetMouseMode(uv.MouseModeNone)
-			a.outerMouseAny = false
+			a.comp.scr.SetMouseMode(uv.MouseModeNone)
+			a.comp.outerMouseAny = false
 		}
 	}
+	a.panels.reconcileFocus()
 	a.syncPaneSizes()
 	a.syncTimers()
 }
@@ -285,187 +110,64 @@ func (a *App) PushModal(m Modal) {
 	if m == nil {
 		return
 	}
-	if a.onLoop() {
-		a.pushModalNow(m)
+	if a.loop.onLoop() {
+		a.input.pushModalNow(m)
 		return
 	}
-	a.mu.Lock()
-	if !a.started.Load() {
-		a.pushModalNow(m)
-		a.mu.Unlock()
+	a.loop.mu.Lock()
+	if !a.loop.started.Load() {
+		a.input.pushModalNow(m)
+		a.loop.mu.Unlock()
 		return
 	}
-	a.mu.Unlock()
-	a.post(func() {
-		a.pushModalNow(m)
+	a.loop.mu.Unlock()
+	a.loop.post(func() {
+		a.input.pushModalNow(m)
 	})
-}
-
-func (a *App) pushModalNow(m Modal) {
-	a.nextModalSeq++
-	a.modals = append(a.modals, modalEntry{seq: a.nextModalSeq, modal: m})
-	a.prefixArmed = false
-	a.markFrameDirty()
 }
 
 // PopModal removes the topmost modal matching id (or the top modal if id == "").
 // It runs inline when called on the App.Run goroutine or before Run starts, and
 // waits synchronously (bounded by App exit) when called from another goroutine.
 func (a *App) PopModal(id string) bool {
-	if a.onLoop() {
-		return a.popModalNow(id)
+	if a.loop.onLoop() {
+		return a.input.popModalNow(id)
 	}
-	a.mu.Lock()
-	if !a.started.Load() {
-		ok := a.popModalNow(id)
-		a.mu.Unlock()
+	a.loop.mu.Lock()
+	if !a.loop.started.Load() {
+		ok := a.input.popModalNow(id)
+		a.loop.mu.Unlock()
 		return ok
 	}
-	a.mu.Unlock()
+	a.loop.mu.Unlock()
 	select {
-	case <-a.done:
+	case <-a.loop.done:
 		return false
 	default:
 	}
 	res := make(chan bool, 1)
-	a.post(func() {
-		res <- a.popModalNow(id)
+	a.loop.post(func() {
+		res <- a.input.popModalNow(id)
 	})
 	select {
 	case ok := <-res:
 		return ok
-	case <-a.done:
+	case <-a.loop.done:
 		return false
 	}
-}
-
-func (a *App) popModalNow(id string) bool {
-	for i := len(a.modals) - 1; i >= 0; i-- {
-		if id == "" || a.modals[i].modal.ID() == id {
-			a.modals = append(a.modals[:i], a.modals[i+1:]...)
-			a.markFrameDirty()
-			return true
-		}
-	}
-	return false
-}
-
-func (a *App) popModalBySeq(seq uint64) {
-	for i := len(a.modals) - 1; i >= 0; i-- {
-		if a.modals[i].seq == seq {
-			a.modals = append(a.modals[:i], a.modals[i+1:]...)
-			a.markFrameDirty()
-			return
-		}
-	}
-}
-
-func (a *App) onLoop() bool {
-	gid := a.loopGID.Load()
-	return gid != 0 && gid == currentGoroutineID()
-}
-
-func (a *App) isDone() bool {
-	select {
-	case <-a.done:
-		return true
-	default:
-		return false
-	}
-}
-
-func currentGoroutineID() uint64 {
-	var buf [64]byte
-	n := runtime.Stack(buf[:], false)
-	fields := bytes.Fields(buf[:n])
-	if len(fields) < 2 {
-		return 0
-	}
-	id, err := strconv.ParseUint(string(fields[1]), 10, 64)
-	if err != nil {
-		return 0
-	}
-	return id
 }
 
 // ShowToast displays a transient status or error notification banner.
 func (a *App) ShowToast(msg string, isError bool) {
-	a.post(func() {
+	a.loop.post(func() {
 		a.showToastNow(msg, isError)
 	})
 }
 
 func (a *App) showToastNow(msg string, isError bool) {
 	a.toast = toastState{visible: true, text: msg, isError: isError}
-	if a.toastTimer == nil {
-		a.toastTimer = time.NewTimer(toastDuration)
-	} else {
-		resetTimer(a.toastTimer, toastDuration)
-	}
-	a.markFrameDirty()
-}
-
-func (a *App) spawnBG(fn func(ctx context.Context)) {
-	a.mu.Lock()
-	ctx := a.bgCtx
-	if a.closed || ctx == nil {
-		a.mu.Unlock()
-		return
-	}
-	a.wg.Add(1)
-	a.mu.Unlock()
-	go func() {
-		defer a.wg.Done()
-		fn(ctx)
-	}()
-}
-
-func (a *App) updateOuterMouseMode() {
-	if !a.cfg.Mouse {
-		return
-	}
-	wantAny := false
-	if rt := a.activeRuntime(); rt != nil {
-		wantAny = rt.vt.MouseAnyMotionEnabled()
-	}
-	if wantAny == a.outerMouseAny {
-		return
-	}
-	a.outerMouseAny = wantAny
-	if wantAny {
-		a.scr.SetMouseMode(uv.MouseModeMotion)
-	} else {
-		a.scr.SetMouseMode(uv.MouseModeDrag)
-	}
-}
-
-func (a *App) updateOuterKeyboardMode() {
-	wantFlags := 0
-	if rt := a.activeRuntime(); rt != nil {
-		kf, _ := rt.vt.KeyboardState()
-		if kf&ansi.KittyReportEventTypes != 0 {
-			wantFlags |= ansi.KittyReportEventTypes
-		}
-		if kf&ansi.KittyReportAllKeysAsEscapeCodes != 0 {
-			wantFlags |= ansi.KittyReportAllKeysAsEscapeCodes | ansi.KittyReportAssociatedKeys
-		}
-	}
-	if wantFlags == a.outerKittyFlags {
-		return
-	}
-	a.outerKittyFlags = wantFlags
-	a.scr.SetKeyboardEnhancements(&uv.KeyboardEnhancements{
-		DisambiguateEscapeCodes:    true,
-		ReportAlternateKeys:        true,
-		ReportEventTypes:           wantFlags&ansi.KittyReportEventTypes != 0,
-		ReportAllKeysAsEscapeCodes: wantFlags&ansi.KittyReportAllKeysAsEscapeCodes != 0,
-		ReportAssociatedText:       wantFlags&ansi.KittyReportAssociatedKeys != 0,
-	})
-}
-
-func (a *App) requestQuit(err error) {
-	a.lastErr = err
-	a.quitReq = true
+	a.timers.armToast()
+	a.loop.markFrameDirty()
 }
 
 func (a *App) activeRuntime() *paneRuntime {
@@ -476,21 +178,8 @@ func (a *App) activeRuntime() *paneRuntime {
 	return a.runtimes[addr]
 }
 
-func stopTimer(t *time.Timer) {
-	if t == nil {
-		return
-	}
-	if !t.Stop() {
-		select {
-		case <-t.C:
-		default:
-		}
-	}
-}
-
-func resetTimer(t *time.Timer, d time.Duration) {
-	stopTimer(t)
-	t.Reset(d)
+func (a *App) activeTerminalAddr() string {
+	return a.session.ActiveTerminalAddr()
 }
 
 func envDisplay(pal *ship.Palette, cellW, cellH uint32) ship.Display {

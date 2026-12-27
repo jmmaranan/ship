@@ -6,11 +6,17 @@ import (
 	"sync/atomic"
 	"time"
 
-	uv "github.com/charmbracelet/ultraviolet"
-
 	"github.com/jmmaranan/ship"
 	"github.com/jmmaranan/ship/vt"
 )
+
+const maxSentResizes = 16
+
+type sentResize struct {
+	cols, rows int
+	seq        uint64
+	at         time.Time
+}
 
 type paneRuntime struct {
 	addr    string
@@ -28,9 +34,13 @@ type paneRuntime struct {
 	refused         bool
 	lastCols        int
 	lastRows        int
+	sentResizes     []sentResize
+	nextResizeSeq   uint64
+	ownedByOther    bool
 	visible         atomic.Bool
 	syncTimer       *time.Timer
 	freezeTimer     *time.Timer
+	pendingAltTimer *time.Timer
 	quietTimer      *time.Timer
 	capTimer        *time.Timer
 	attachHeld      bool
@@ -53,7 +63,7 @@ func newPaneRuntime(app *App, addr string, cols, rows int) *paneRuntime {
 		lastRows: rows,
 	}
 	// Construct with KittyGraphics=false until outer host t=d probe confirms support.
-	gfxOn := app.cfg.KittyGraphics && app.gfx.isConfirmed()
+	gfxOn := app.cfg.KittyGraphics && app.comp.gfx.isConfirmed()
 	paneVT := vt.New(vt.Options{
 		Cols:            cols,
 		Rows:            rows,
@@ -66,8 +76,8 @@ func newPaneRuntime(app *App, addr string, cols, rows int) *paneRuntime {
 	})
 	rt.vt = paneVT
 	if gfxOn {
-		paneVT.SetGraphicsConfig(true, paneGraphicsSink{hg: app.gfx, addr: addr, pane: paneVT})
-		if app.gfx.isShmConfirmed() && machine == "" {
+		paneVT.SetGraphicsConfig(true, paneGraphicsSink{hg: app.comp.gfx, addr: addr, pane: paneVT})
+		if app.comp.gfx.isShmConfirmed() && machine == "" {
 			paneVT.SetGraphicsShmEnabled(true)
 		}
 	}
@@ -77,8 +87,24 @@ func newPaneRuntime(app *App, addr string, cols, rows int) *paneRuntime {
 	return rt
 }
 
+type attachJob struct {
+	client    ship.CoreClient
+	rt        *paneRuntime
+	addr      string
+	cols      int
+	rows      int
+	attachSeq uint64
+	req       ship.AttachRequest
+}
+
 func (a *App) attachTerminal(addr string, resumed bool) {
 	cols, rows := a.desiredPaneSize(addr)
+	yieldedUnfocused := !a.comp.outerFocused && a.sync.remoteSizeYielded
+	if yieldedUnfocused {
+		if term, ok := a.session.Terminal(addr); ok && term.Cols > 0 && term.Rows > 0 {
+			cols, rows = int(term.Cols), int(term.Rows)
+		}
+	}
 	rt, exists := a.runtimes[addr]
 	if exists && rt.isRefused() {
 		return
@@ -90,40 +116,44 @@ func (a *App) attachTerminal(addr string, resumed bool) {
 	if !rt.beginAttach() {
 		return
 	}
+	rt.sentResizes = rt.sentResizes[:0]
+	attachSeq := rt.recordSentResize(cols, rows)
+	rt.ownedByOther = yieldedUnfocused
 	disp := envDisplay(&a.pal, 8, 16)
-	req := ship.AttachRequest{
-		Terminal:            addr,
-		Caller:              a.opts.Caller,
-		ResizeNotifications: true,
-		History:             safeUint32(a.cfg.ScrollbackLines),
-		Cols:                safeUint16(cols),
-		Rows:                safeUint16(rows),
-		Display:             &disp,
-		Resumed:             resumed,
+	job := attachJob{
+		client:    a.sync.client,
+		rt:        rt,
+		addr:      addr,
+		cols:      cols,
+		rows:      rows,
+		attachSeq: attachSeq,
+		req: ship.AttachRequest{
+			Terminal:            addr,
+			Caller:              a.opts.Caller,
+			ResizeNotifications: true,
+			History:             safeUint32(a.cfg.ScrollbackLines),
+			Cols:                safeUint16(cols),
+			Rows:                safeUint16(rows),
+			Display:             &disp,
+			Resumed:             resumed,
+		},
 	}
-	client := a.client
-	a.spawnBG(func(ctx context.Context) {
-		a.runAttachStream(ctx, client, rt, addr, cols, rows, &req)
+	a.loop.spawnBG(func(ctx context.Context) {
+		a.runAttachStream(ctx, &job)
 	})
 }
 
-func (a *App) runAttachStream(
-	ctx context.Context,
-	client ship.CoreClient,
-	rt *paneRuntime,
-	addr string,
-	cols, rows int,
-	req *ship.AttachRequest,
-) {
-	stream, err := client.Attach(ctx, *req)
+func (a *App) runAttachStream(ctx context.Context, job *attachJob) {
+	rt := job.rt
+	stream, err := job.client.Attach(ctx, job.req)
 	if err != nil {
 		rt.endAttach(ship.IsErrorKind(err, ship.ErrRefused))
-		a.post(func() {
+		a.loop.post(func() {
 			rt.releaseAttachHold()
 			if !ship.IsErrorKind(err, ship.ErrRefused) {
-				a.scheduleReattach(rt)
+				a.sync.scheduleReattach(rt)
 			}
-			a.markFrameDirty()
+			a.loop.markFrameDirty()
 		})
 		return
 	}
@@ -142,21 +172,22 @@ func (a *App) runAttachStream(
 	// B2/S1: reconcile size if tile dimensions changed while Attach was in flight.
 	// Compare against the cols/rows sent in AttachRequest because the resize debounce
 	// may already have updated rt.lastCols/rt.lastRows while rt.stream was nil.
-	a.post(func() {
-		if !a.outerFocused || rt.getStream() != stream {
+	a.loop.post(func() {
+		if rt.getStream() != stream {
 			return
 		}
-		curCols, curRows := a.desiredPaneSize(addr)
-		if curCols > 0 && curRows > 0 && (curCols != cols || curRows != rows) {
-			_ = stream.Resize(safeUint16(curCols), safeUint16(curRows))
-			rt.resizeIfNeeded(curCols, curRows, false)
+		rt.refreshSentResizeAt(job.attachSeq)
+		curCols, curRows := a.desiredPaneSize(job.addr)
+		if curCols > 0 && curRows > 0 && (curCols != job.cols || curRows != job.rows) {
+			rt.resizeIfNeeded(curCols, curRows, true)
 		}
 	})
 	rt.pumpStream(ctx, stream)
 	rt.clearStreamIf(stream)
+	_ = stream.Close()
 	if ctx.Err() == nil {
-		a.post(func() {
-			a.scheduleReattach(rt)
+		a.loop.post(func() {
+			a.sync.scheduleReattach(rt)
 		})
 	}
 }
@@ -305,26 +336,84 @@ func (rt *paneRuntime) handleStreamEvent(s ship.Stream, ev *ship.StreamEvent) {
 		rt.bumpAttachQuiet()
 		rt.armSyncWatchdogIfNeeded()
 		if rt.visible.Load() || rt.vt.ConsumeBell() {
-			rt.app.markFrameDirty()
+			rt.app.loop.markFrameDirty()
 		}
 	case ship.FrameResize:
 		cols, rows := ev.Cols, ev.Rows
 		if cols == 0 || rows == 0 {
 			return
 		}
-		rt.app.post(func() {
+		rt.app.loop.post(func() {
 			rt.syncRemoteSize(cols, rows)
 		})
 	case ship.FrameClose:
 		reason := ev.Reason
-		rt.app.post(func() {
+		rt.app.loop.post(func() {
 			rt.releaseAttachHold()
 			if reason == "" && rt.machine != "" {
-				rt.app.fetchMachines()
+				rt.app.sync.fetchMachines()
 			}
-			rt.app.markFrameDirty()
+			rt.app.loop.markFrameDirty()
 		})
 	}
+}
+
+func (rt *paneRuntime) pruneSentResizes(now time.Time) {
+	kept := rt.sentResizes[:0]
+	for _, ent := range rt.sentResizes {
+		if now.Sub(ent.at) <= ownResizeEchoWindow {
+			kept = append(kept, ent)
+		}
+	}
+	rt.sentResizes = kept
+}
+
+func (rt *paneRuntime) recordSentResize(cols, rows int) uint64 {
+	now := time.Now()
+	rt.pruneSentResizes(now)
+	rt.nextResizeSeq++
+	seq := rt.nextResizeSeq
+	rt.sentResizes = append(rt.sentResizes, sentResize{cols: cols, rows: rows, seq: seq, at: now})
+	if len(rt.sentResizes) > maxSentResizes {
+		rt.sentResizes = rt.sentResizes[len(rt.sentResizes)-maxSentResizes:]
+	}
+	return seq
+}
+
+func (rt *paneRuntime) refreshSentResizeAt(seq uint64) {
+	now := time.Now()
+	for i := len(rt.sentResizes) - 1; i >= 0; i-- {
+		if rt.sentResizes[i].seq == seq {
+			rt.sentResizes[i].at = now
+			return
+		}
+	}
+}
+
+func (rt *paneRuntime) latestSentResize() (cols, rows int, ok bool) {
+	if len(rt.sentResizes) == 0 {
+		return 0, 0, false
+	}
+	last := rt.sentResizes[len(rt.sentResizes)-1]
+	return last.cols, last.rows, true
+}
+
+func (rt *paneRuntime) consumeSentResize(cols, rows int, now time.Time) (sentResize, bool) {
+	for idx := range rt.sentResizes {
+		ent := rt.sentResizes[idx]
+		if now.Sub(ent.at) > ownResizeEchoWindow {
+			continue
+		}
+		if ent.cols == cols && ent.rows == rows {
+			if idx < len(rt.sentResizes)-1 {
+				rt.sentResizes = append(rt.sentResizes[:0], rt.sentResizes[idx+1:]...)
+			} else {
+				rt.sentResizes = append(rt.sentResizes[:0], rt.sentResizes[idx:]...)
+			}
+			return ent, true
+		}
+	}
+	return sentResize{}, false
 }
 
 // syncRemoteSize aligns PaneVT to an authoritative size reported by a 'size'
@@ -334,19 +423,75 @@ func (rt *paneRuntime) syncRemoteSize(cols, rows uint16) {
 	if ic <= 0 || ir <= 0 {
 		return
 	}
-	curW, curH := rt.vt.Size()
-	if curW == ic && curH == ir {
+	if ent, ok := rt.consumeSentResize(ic, ir, time.Now()); ok {
+		if ent.seq < rt.nextResizeSeq {
+			// Stale echo for an earlier step while a newer resize is already in flight.
+			return
+		}
+		rt.stopPendingAltTimer()
+		rt.applyAuthoritativeSize(ic, ir)
 		return
 	}
-	rt.vt.FreezeForResize()
-	rt.vt.ResizeWithFreeze(ic, ir)
+	rt.stopPendingAltTimer()
+	rt.ownedByOther = true
+	rt.sentResizes = rt.sentResizes[:0]
+	rt.app.sync.remoteSizeYielded = true
+	rt.applyAuthoritativeSize(ic, ir)
+}
+
+func (rt *paneRuntime) applyAuthoritativeSize(ic, ir int) {
+	if curW, curH := rt.vt.Size(); curW != ic || curH != ir {
+		rt.vt.FreezeForResize()
+		rt.vt.ResizeWithFreeze(ic, ir)
+		rt.armFreezeWatchdog()
+		if rt.visible.Load() {
+			rt.app.loop.markFrameDirty()
+		}
+	}
 	rt.lastCols = ic
 	rt.lastRows = ir
-	rt.app.remoteSizeYielded = true
-	rt.armFreezeWatchdog()
-	if rt.visible.Load() {
-		rt.app.markFrameDirty()
+}
+
+func (rt *paneRuntime) stopPendingAltTimer() {
+	rt.mu.Lock()
+	stopTimer(rt.pendingAltTimer)
+	rt.pendingAltTimer = nil
+	rt.mu.Unlock()
+}
+
+func (rt *paneRuntime) armPendingAltResize(cols, rows int) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if rt.closed {
+		return
 	}
+	stopTimer(rt.pendingAltTimer)
+	rt.pendingAltTimer = time.AfterFunc(altResizeFallbackDelay, func() {
+		rt.mu.Lock()
+		rt.pendingAltTimer = nil
+		closed := rt.closed
+		rt.mu.Unlock()
+		if closed {
+			return
+		}
+		rt.app.loop.post(func() {
+			if rt.isClosed() || rt.lastCols != cols || rt.lastRows != rows {
+				return
+			}
+			if w, h := rt.vt.Size(); w != cols || h != rows {
+				rt.vt.ResizeWithFreeze(cols, rows)
+				if rt.visible.Load() {
+					rt.app.loop.markFrameDirty()
+				}
+			}
+		})
+	})
+}
+
+func (rt *paneRuntime) isClosed() bool {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.closed
 }
 
 func (rt *paneRuntime) armAttachTimers() {
@@ -384,7 +529,7 @@ func (rt *paneRuntime) releaseAttachHold() {
 	rt.mu.Unlock()
 	rt.vt.UnfreezeViewport()
 	if rt.visible.Load() {
-		rt.app.markFrameDirty()
+		rt.app.loop.markFrameDirty()
 	}
 }
 
@@ -410,7 +555,7 @@ func (rt *paneRuntime) armSyncWatchdogIfNeeded() {
 			return
 		}
 		if rt.vt.ExpireTimers() {
-			rt.app.markFrameDirty()
+			rt.app.loop.markFrameDirty()
 		}
 	})
 }
@@ -419,6 +564,9 @@ func (rt *paneRuntime) armFreezeWatchdog() {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if rt.closed {
+		return
+	}
+	if rt.vt.IsCollapseHolding() && rt.freezeTimer != nil {
 		return
 	}
 	stopTimer(rt.freezeTimer)
@@ -431,23 +579,62 @@ func (rt *paneRuntime) armFreezeWatchdog() {
 			return
 		}
 		if rt.vt.ExpireTimers() {
-			rt.app.markFrameDirty()
+			rt.app.loop.markFrameDirty()
+		}
+		if rt.vt.IsFrozen() {
+			rt.armFreezeWatchdog()
 		}
 	})
 }
 
 func (rt *paneRuntime) resizeIfNeeded(cols, rows int, sendRemote bool) {
-	if cols <= 0 || rows <= 0 || (cols == rt.lastCols && rows == rt.lastRows) {
+	if cols <= 0 || rows <= 0 {
 		return
 	}
-	rt.lastCols = cols
-	rt.lastRows = rows
-	rt.vt.FreezeForPendingResize(cols, rows)
-	rt.vt.ResizeWithFreeze(cols, rows)
-	rt.armFreezeWatchdog()
-	if sendRemote {
+	canOwnSize := rt.app.comp.outerFocused || (!rt.ownedByOther && !rt.app.sync.remoteSizeYielded)
+	if !canOwnSize {
+		return
+	}
+	isAlt := rt.vt.IsAltScreen()
+	if !isAlt {
+		w, h := rt.vt.Size()
+		if cols != rt.lastCols || rows != rt.lastRows || w != cols || h != rows {
+			rt.lastCols = cols
+			rt.lastRows = rows
+			rt.stopPendingAltTimer()
+			rt.vt.FreezeForResize()
+			rt.vt.ResizeWithFreeze(cols, rows)
+			rt.armFreezeWatchdog()
+		}
+	} else if cols != rt.lastCols || rows != rt.lastRows {
+		rt.lastCols = cols
+		rt.lastRows = rows
+		rt.vt.FreezeForPendingResize(cols, rows)
+		rt.armFreezeWatchdog()
+	}
+	if !sendRemote {
+		return
+	}
+	rt.sendRemoteResizeIfNeeded(cols, rows, isAlt)
+}
+
+func (rt *paneRuntime) sendRemoteResizeIfNeeded(cols, rows int, isAlt bool) {
+	lastC, lastR, hasLast := rt.latestSentResize()
+	if !hasLast || cols != lastC || rows != lastR || rt.ownedByOther {
 		if s := rt.getStream(); s != nil {
 			_ = s.Resize(safeUint16(cols), safeUint16(rows))
+			rt.recordSentResize(cols, rows)
+			rt.ownedByOther = false
+			if rt.app.comp.outerFocused {
+				rt.app.sync.remoteSizeYielded = false
+			}
+		}
+	}
+	if isAlt {
+		if w, h := rt.vt.Size(); w != cols || h != rows {
+			rt.vt.FreezeForPendingResize(cols, rows)
+			rt.armFreezeWatchdog()
+			rt.armPendingAltResize(cols, rows)
 		}
 	}
 }
@@ -474,6 +661,8 @@ func (rt *paneRuntime) close() {
 	rt.syncTimer = nil
 	stopTimer(rt.freezeTimer)
 	rt.freezeTimer = nil
+	stopTimer(rt.pendingAltTimer)
+	rt.pendingAltTimer = nil
 	stopTimer(rt.quietTimer)
 	rt.quietTimer = nil
 	stopTimer(rt.capTimer)
@@ -484,39 +673,45 @@ func (rt *paneRuntime) close() {
 		_ = s.Close()
 	}
 	_ = rt.vt.Close()
-	rt.app.gfx.releaseOwner(rt.vt)
+	rt.app.comp.gfx.releaseOwner(rt.vt)
 }
 
 func (a *App) syncPaneSizes() {
-	if !a.outerFocused {
-		return
-	}
-	full := uv.Rect(0, 0, a.width, a.height)
-	_, _, paneArea := splitOuterViewport(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth)
-	tiles, _ := a.session.SolveActiveTab(toShipRect(paneArea), 1)
+	a.syncPaneSizesMode(true)
+}
+
+func (a *App) syncPaneSizesMode(sendRemoteNow bool) {
+	paneArea := a.currentBentoLayout().panes
+	tiles, _ := a.session.SolveActiveTabSeam(toShipRect(paneArea))
 	_, stackHeaders := buildStackGroups(tiles)
 	for _, tp := range tiles {
 		rt := a.runtimes[tp.TerminalAddr]
 		if rt == nil || rt.isRefused() {
 			continue
 		}
-		_, inner := paneHeaderAndInner(toUVRect(tp.Rect), stackHeaders[tp.NodeID])
-		rt.resizeIfNeeded(inner.Dx(), inner.Dy(), a.outerFocused)
+		_, inner := paneCardInner(toUVRect(tp.Rect), stackHeaders[tp.NodeID])
+		rt.resizeIfNeeded(inner.Dx(), inner.Dy(), sendRemoteNow)
+	}
+}
+
+func (a *App) reclaimOwnedSizes() {
+	a.sync.remoteSizeYielded = false
+	for _, rt := range a.runtimes {
+		rt.ownedByOther = false
 	}
 }
 
 func (a *App) desiredPaneSize(addr string) (cols, rows int) {
-	full := uv.Rect(0, 0, a.width, a.height)
-	_, _, paneArea := splitOuterViewport(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth)
-	tiles, _ := a.session.SolveActiveTab(toShipRect(paneArea), 1)
+	paneArea := a.currentBentoLayout().panes
+	tiles, _ := a.session.SolveActiveTabSeam(toShipRect(paneArea))
 	_, stackHeaders := buildStackGroups(tiles)
 	for _, tp := range tiles {
 		if tp.TerminalAddr == addr {
-			_, inner := paneHeaderAndInner(toUVRect(tp.Rect), stackHeaders[tp.NodeID])
+			_, inner := paneCardInner(toUVRect(tp.Rect), stackHeaders[tp.NodeID])
 			return max(1, inner.Dx()), max(1, inner.Dy())
 		}
 	}
-	return max(1, paneArea.Dx()), max(1, paneArea.Dy()-1)
+	return max(1, paneArea.Dx()-2), max(1, paneArea.Dy()-2)
 }
 
 func safeUint16(v int) uint16 {
