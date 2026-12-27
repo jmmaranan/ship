@@ -7,32 +7,26 @@ import (
 	"github.com/jmmaranan/ship"
 )
 
+const (
+	actToggleSidebar   = "toggle_sidebar"
+	actToggleSpaces    = "toggle_spaces"
+	actNewTab          = "new_tab"
+	respSidebarVisible = "sidebar_visible"
+	respDrawerOpen     = "drawer_open"
+)
+
 func (a *App) dispatchAction(action string, args map[string]any) (any, error) {
+	if res, ok := a.dispatchPanelAction(action, args); ok {
+		return res, nil
+	}
 	switch action {
 	case hintLabelDetach:
 		a.requestQuit(nil)
 		return map[string]any{"ok": true}, nil
 	case "reload_config":
 		return a.actionReloadConfig()
-	case "toggle_sidebar":
-		a.actionToggleSidebar()
-		return map[string]any{"sidebar_visible": a.cfg.SidebarVisible}, nil
-	case "focus_sidebar":
-		if !a.cfg.SidebarVisible {
-			a.cfg.SidebarVisible = true
-			a.syncPaneSizes()
-		}
-		if a.isSidebarRendered() {
-			a.sidebarFocus = true
-			a.clampSidebarCursor()
-		} else {
-			a.sidebarFocus = false
-		}
-		return map[string]any{"ok": true}, nil
-	case "toggle_drawer":
-		a.actionToggleDrawer()
-		return map[string]any{"drawer_open": a.drawerOpen}, nil
 	case "jump_attention":
+		a.panelFocus = panelNone
 		a.actionJumpAttention()
 		return map[string]any{"ok": true}, nil
 	case "toast":
@@ -45,25 +39,62 @@ func (a *App) dispatchAction(action string, args map[string]any) (any, error) {
 	}
 }
 
+func (a *App) dispatchPanelAction(action string, args map[string]any) (any, bool) {
+	switch action {
+	case actToggleSidebar:
+		a.actionToggleSidebar()
+		return map[string]any{respSidebarVisible: a.cfg.SidebarVisible}, true
+	case "focus_sidebar":
+		a.actionFocusSidebar(args)
+		return map[string]any{"ok": true}, true
+	case "toggle_drawer":
+		a.actionToggleDrawer()
+		return map[string]any{respDrawerOpen: a.drawerOpen}, true
+	case "focus_drawer":
+		a.actionFocusDrawer(args)
+		return map[string]any{"ok": true}, true
+	case actToggleSpaces:
+		a.actionTogglePanel(panelSpaces)
+		return map[string]any{respSidebarVisible: a.cfg.SidebarVisible}, true
+	case "toggle_herd":
+		a.actionTogglePanel(panelHerd)
+		return map[string]any{respSidebarVisible: a.cfg.SidebarVisible}, true
+	case "toggle_files":
+		a.actionTogglePanel(panelFiles)
+		return map[string]any{respDrawerOpen: a.drawerOpen}, true
+	case "toggle_changes":
+		a.actionTogglePanel(panelChanges)
+		return map[string]any{respDrawerOpen: a.drawerOpen}, true
+	default:
+		return nil, false
+	}
+}
+
 func (a *App) dispatchLayoutAction(action string, args map[string]any) (any, error) {
 	switch action {
 	case "new_space", "prev_space", "next_space", "select_space", "delete_space":
 		a.handleSpaceAction(action, args)
-	case "new_tab", "next_tab", "prev_tab", "select_tab", "close_tab":
+	case actNewTab, "next_tab", "prev_tab", "select_tab", "close_tab":
 		a.handleTabAction(action, args)
 	case "split_right":
+		a.panelFocus = panelNone
 		a.actionSplit(ship.NodeRow)
 	case "split_down":
+		a.panelFocus = panelNone
 		a.actionSplit(ship.NodeColumn)
 	case "stack_pane":
+		a.panelFocus = panelNone
 		a.actionStack()
 	case "unstack_pane":
+		a.panelFocus = panelNone
 		a.session.UnstackFocused()
 		a.syncPaneSizes()
 	case "stack_next":
+		a.panelFocus = panelNone
 		a.session.CycleFocusedStack(1)
 		a.syncPaneSizes()
 	case "stack_prev":
+		a.panelFocus = panelNone
 		a.session.CycleFocusedStack(-1)
 		a.syncPaneSizes()
 	default:
@@ -78,10 +109,13 @@ func (a *App) handleSpaceAction(action string, args map[string]any) {
 	case "new_space":
 		a.actionNewSpace()
 	case "prev_space":
+		a.panelFocus = panelNone
 		a.cycleSpace(-1)
 	case "next_space":
+		a.panelFocus = panelNone
 		a.cycleSpace(1)
 	case "select_space":
+		a.panelFocus = panelNone
 		a.actionSelectSpace(argString(args, "machine"), argString(args, "space_id"))
 	case "delete_space":
 		a.deleteActiveSpace()
@@ -90,13 +124,16 @@ func (a *App) handleSpaceAction(action string, args map[string]any) {
 
 func (a *App) handleTabAction(action string, args map[string]any) {
 	switch action {
-	case "new_tab":
+	case actNewTab:
 		a.actionNewTab()
 	case "next_tab":
+		a.panelFocus = panelNone
 		a.cycleTab(1)
 	case "prev_tab":
+		a.panelFocus = panelNone
 		a.cycleTab(-1)
 	case "select_tab":
+		a.panelFocus = panelNone
 		a.actionSelectTabByArg(args)
 	case "close_tab":
 		a.closeActiveTab()
@@ -146,18 +183,23 @@ func (a *App) dispatchFocusAndPaneAction(action string, args map[string]any) (an
 func (a *App) handleFocusOrSwapAction(action string, args map[string]any) (bool, error) {
 	switch action {
 	case "focus_left":
+		a.panelFocus = panelNone
 		a.moveFocusDir(ship.NavLeft)
 	case "focus_down":
+		a.panelFocus = panelNone
 		a.moveFocusDir(ship.NavDown)
 	case "focus_up":
+		a.panelFocus = panelNone
 		a.moveFocusDir(ship.NavUp)
 	case "focus_right":
+		a.panelFocus = panelNone
 		a.moveFocusDir(ship.NavRight)
 	case "focus_terminal":
 		addr := argString(args, "terminal")
 		if addr == "" {
 			return false, &ship.Error{Kind: ship.ErrInvalid, Op: "tui.do", Message: "terminal arg is required"}
 		}
+		a.panelFocus = panelNone
 		a.focusOrMountTerminal(addr)
 	case "swap_left":
 		a.swapFocusedDir(ship.NavLeft)
@@ -198,9 +240,7 @@ func (a *App) isDrawerRendered() bool {
 
 func (a *App) actionToggleSidebar() {
 	a.cfg.SidebarVisible = !a.cfg.SidebarVisible
-	if !a.isSidebarRendered() {
-		a.sidebarFocus = false
-	}
+	a.reconcilePanelFocus()
 	a.syncPaneSizes()
 	a.markFrameDirty()
 }
@@ -211,6 +251,7 @@ func (a *App) actionToggleDrawer() {
 		a.drawer.loaded = false // always show a fresh listing on open
 		a.maybeRefreshDrawer()
 	}
+	a.reconcilePanelFocus()
 	a.syncPaneSizes()
 	a.markFrameDirty()
 }
@@ -393,6 +434,7 @@ func (a *App) actionJumpAttention() {
 		}
 		switch terms[i].TriageState() {
 		case triageBlocked, triageError, triageDone:
+			a.panelFocus = panelNone
 			a.focusOrMountTerminal(terms[i].Address)
 			return
 		}

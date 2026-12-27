@@ -34,19 +34,36 @@ func (a *App) drawSidebar(scr uv.Screen, area, gap uv.Rectangle, hits *HitMap) {
 		dragW = 2
 	}
 	dragRect := uv.Rect(area.Max.X-1, area.Min.Y, dragW, area.Dy())
-	hits.OnDrag(dragRect, func(startX, _ int) (func(int, int), func(int, int)) {
+	hits.OnDrag(dragRect, func(startX, startY int) (func(int, int), func(int, int)) {
 		origW := a.cfg.SidebarWidth
-		return func(x, _ int) {
+		moved := false
+		onMove := func(x, _ int) {
+			if x != startX {
+				moved = true
+			}
 			nextW := max(18, min(60, a.width-25, origW+(x-startX)))
 			if nextW != a.cfg.SidebarWidth {
 				a.cfg.SidebarWidth = nextW
-				if !a.isSidebarRendered() {
-					a.sidebarFocus = false
-				}
+				a.reconcilePanelFocus()
 				a.syncPaneSizes()
 				a.markFrameDirty()
 			}
-		}, nil
+		}
+		onEnd := func(_, _ int) {
+			if moved {
+				return
+			}
+			pos := uv.Pos(startX, startY)
+			switch {
+			case pos.In(spRect):
+				a.focusPanel(panelSpaces)
+				a.markFrameDirty()
+			case pos.In(herdRect):
+				a.focusPanel(panelHerd)
+				a.markFrameDirty()
+			}
+		}
+		return onMove, onEnd
 	})
 }
 
@@ -88,7 +105,11 @@ func (a *App) drawSpacesBox(scr uv.Screen, box uv.Rectangle, items []sidebarSpac
 	if box.Empty() || box.Dy() < 3 {
 		return
 	}
-	focused := a.sidebarFocus && a.sidebarSec == 0
+	hits.OnClick(box, func(_, _ int) {
+		a.focusPanel(panelSpaces)
+		a.markFrameDirty()
+	})
+	focused := a.panelFocus == panelSpaces
 	borderFg := a.theme.Hairline
 	if focused {
 		borderFg = a.pal.Focus
@@ -104,13 +125,14 @@ func (a *App) drawSpacesBox(scr uv.Screen, box uv.Rectangle, items []sidebarSpac
 	// Row 2 aligns horizontally with Tab Bar bottom border.
 	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
 	innerX, innerW := box.Min.X+1, box.Dx()-2
+	cur := a.clampPanelCursor(panelSpaces)
 	sel := slices.IndexFunc(items, func(it sidebarSpaceItem) bool { return it.machine == activeM && it.space.ID == activeS })
 	if focused {
-		sel = a.sidebarCursor
+		sel = cur
 	}
 	for i, y := listStart(len(items), box.Dy()-4, sel), box.Min.Y+3; i < len(items) && y < box.Max.Y-1; i, y = i+1, y+1 {
 		isActive := items[i].machine == activeM && items[i].space.ID == activeS
-		a.drawSpaceRow(scr, innerX, y, innerW, &items[i], isActive, focused && i == a.sidebarCursor, hits)
+		a.drawSpaceRow(scr, innerX, y, innerW, i, &items[i], isActive, focused && i == cur, hits)
 	}
 }
 
@@ -159,7 +181,7 @@ func activeSpaceName(items []sidebarSpaceItem, activeM, activeS string) string {
 	return ""
 }
 
-func (a *App) drawSpaceRow(scr uv.Screen, x, y, w int, it *sidebarSpaceItem, isActive, isCursor bool, hits *HitMap) {
+func (a *App) drawSpaceRow(scr uv.Screen, x, y, w, idx int, it *sidebarSpaceItem, isActive, isCursor bool, hits *HitMap) {
 	rowBg, rowFg, bold := a.theme.RailBg, a.pal.Subtext, false
 	marker := ""
 	var markerFg uvColor = a.pal.Accent
@@ -194,18 +216,29 @@ func (a *App) drawSpaceRow(scr uv.Screen, x, y, w int, it *sidebarSpaceItem, isA
 
 	mCopy, sCopy := it.machine, it.space.ID
 	hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) {
+		a.clickSidebarItem(panelSpaces, idx)
 		a.session.SelectSpace(mCopy, sCopy)
 		a.reconcileAttachments()
 		a.syncPaneSizes()
+		a.maybeRefreshDrawer()
 		a.markFrameDirty()
 	})
+}
+
+func (a *App) clickSidebarItem(p panelID, idx int) {
+	a.panelCursor[p] = idx
+	a.focusPanel(p)
 }
 
 func (a *App) drawHerdBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) {
 	if box.Empty() || box.Dy() < 3 {
 		return
 	}
-	focused := a.sidebarFocus && a.sidebarSec == 1
+	hits.OnClick(box, func(_, _ int) {
+		a.focusPanel(panelHerd)
+		a.markFrameDirty()
+	})
+	focused := a.panelFocus == panelHerd
 	borderFg := a.theme.Hairline
 	if focused {
 		borderFg = a.pal.Focus
@@ -221,13 +254,14 @@ func (a *App) drawHerdBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) {
 	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
 	innerX, innerW := box.Min.X+1, box.Dx()-2
 	activeAddr := a.activeTerminalAddr()
+	cur := a.syncHerdCursor(terms)
 	sel := slices.IndexFunc(terms, func(t ship.Terminal) bool { return t.Address == activeAddr })
 	if focused {
-		sel = a.sidebarCursor
+		sel = cur
 	}
 	for i, y := listStart(len(terms), box.Dy()-4, sel), box.Min.Y+3; i < len(terms) && y < box.Max.Y-1; i, y = i+1, y+1 {
 		t := &terms[i]
-		a.drawHerdRow(scr, innerX, y, innerW, t, t.Address == activeAddr, focused && i == a.sidebarCursor, hits)
+		a.drawHerdRow(scr, innerX, y, innerW, i, t, t.Address == activeAddr, focused && i == cur, hits)
 	}
 }
 
@@ -271,7 +305,7 @@ func (a *App) herdRowStyle(isActive, isCursor, isBlocked bool) (bg, markerFg uvC
 	}
 }
 
-func (a *App) drawHerdRow(scr uv.Screen, x, y, w int, t *ship.Terminal, isActive, isCursor bool, hits *HitMap) {
+func (a *App) drawHerdRow(scr uv.Screen, x, y, w, idx int, t *ship.Terminal, isActive, isCursor bool, hits *HitMap) {
 	ts := t.TriageState()
 	isBlocked := t.IsLive() && (ts == triageBlocked || ts == triageError)
 	rowBg, markerFg, hasMarker, bold := a.herdRowStyle(isActive, isCursor, isBlocked)
@@ -315,6 +349,8 @@ func (a *App) drawHerdRow(scr uv.Screen, x, y, w int, t *ship.Terminal, isActive
 	}
 	addr := t.Address
 	hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) {
+		a.herdCursorAddr = addr
+		a.clickSidebarItem(panelHerd, idx)
 		a.focusOrMountTerminal(addr)
 	})
 }

@@ -210,8 +210,8 @@ func TestOptionAR2V4V5StatusBarBindingsAndNarrowSidebar(t *testing.T) {
 	a.width = 42
 	a.height = 24
 	_, _ = a.dispatchAction("focus_sidebar", nil)
-	if a.sidebarFocus {
-		t.Fatal("V5: focus_sidebar at 42 cols must not set sidebarFocus")
+	if a.panelFocus != panelNone {
+		t.Fatal("V5: focus_sidebar at 42 cols must not set panelFocus")
 	}
 }
 

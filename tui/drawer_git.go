@@ -84,7 +84,14 @@ func appendDirEntries(root *os.Root, relDir string, depth int, expanded map[stri
 	}
 }
 
-func readDrawerGitStatus(ctx context.Context, cwd string) (branch string, changes []drawerChangeEntry, errMsg string) {
+type drawerGitSnapshot struct {
+	branch  string
+	prefix  string
+	changes []drawerChangeEntry
+	errMsg  string
+}
+
+func readDrawerGitStatus(ctx context.Context, cwd string) drawerGitSnapshot {
 	gitCtx, cancel := context.WithTimeout(ctx, gitStatusTimeout)
 	defer cancel()
 	// Never let a repository's own config start programs, never take index.lock, and use
@@ -96,13 +103,30 @@ func readDrawerGitStatus(ctx context.Context, cwd string) (branch string, change
 	err := cmd.Run()
 	switch {
 	case gitCtx.Err() != nil:
-		return "", nil, "(git status timed out)"
+		return drawerGitSnapshot{errMsg: "(git status timed out)"}
 	case errors.Is(err, exec.ErrNotFound):
-		return "", nil, "(git unavailable)"
+		return drawerGitSnapshot{errMsg: "(git unavailable)"}
 	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
-		return "", nil, "(not a git repository)"
+		return drawerGitSnapshot{errMsg: "(not a git repository)"}
 	}
-	return parseGitPorcelain(out.whole())
+	branch, changes, errMsg := parseGitPorcelain(out.whole())
+	return drawerGitSnapshot{
+		branch:  branch,
+		prefix:  readDrawerGitPrefix(gitCtx, cwd),
+		changes: changes,
+		errMsg:  errMsg,
+	}
+}
+
+func readDrawerGitPrefix(ctx context.Context, cwd string) string {
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", cwd, "rev-parse", "--show-prefix") //nolint:gosec // G204: fixed git binary with local workspace cwd
+	cmd.WaitDelay = 200 * time.Millisecond
+	out := &cappedBuffer{limit: 4096}
+	cmd.Stdout = out
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return ""
+	}
+	return strings.TrimRight(out.b.String(), "\r\n")
 }
 
 // cappedBuffer keeps the first limit bytes and discards the rest, so git never blocks on a full pipe.

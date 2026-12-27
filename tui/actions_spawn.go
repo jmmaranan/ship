@@ -34,6 +34,7 @@ type spawnTarget struct {
 }
 
 func (a *App) actionNewSpace() {
+	a.panelFocus = panelNone
 	machine, _, _, _ := a.session.ActiveCursor()
 	cwd := a.activeCwdOrDefault()
 	name := filepath.Base(cwd)
@@ -52,6 +53,7 @@ func (a *App) actionNewSpace() {
 }
 
 func (a *App) actionNewTab() {
+	a.panelFocus = panelNone
 	machine, spaceID, _, _ := a.session.ActiveCursor()
 	if spaceID == "" {
 		a.actionNewSpace()

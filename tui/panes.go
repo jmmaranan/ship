@@ -141,6 +141,9 @@ func (a *App) drawPaneCardFrame(
 	borderFg := a.theme.Hairline
 	if focused {
 		borderFg = a.pal.Focus
+		if a.panelFocus != panelNone {
+			borderFg = a.pal.Accent
+		}
 	}
 	borderSt := uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg}
 	fillSt := uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg}
@@ -157,7 +160,7 @@ func (a *App) drawPaneCardFrame(
 	if addrX > card.Min.X+4 {
 		addrSt := uv.Style{Fg: a.theme.CanvasMuted, Bg: a.theme.CanvasBg}
 		if focused {
-			addrSt = uv.Style{Fg: a.pal.Focus, Bg: a.theme.CanvasBg, Attrs: uv.AttrBold}
+			addrSt = uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg, Attrs: uv.AttrBold}
 		}
 		drawTextAt(scr, addrX-1, topY, 1, " ", borderSt)
 		drawTextAt(scr, addrX, topY, addrW, addrText, addrSt)
@@ -169,6 +172,7 @@ func (a *App) drawPaneCardFrame(
 	a.drawCardTopLeft(scr, card.Min.X+2, topY, rightLimit, &meta, borderSt, focused)
 
 	hits.OnClick(uv.Rect(card.Min.X, topY, card.Dx(), 1), func(_, _ int) {
+		a.panelFocus = panelNone
 		a.focusNodeByID(machine, nodeID)
 	})
 }
@@ -229,6 +233,7 @@ func (a *App) registerSeamDrags(
 		hits.OnDrag(r, func(startX, startY int) (func(int, int), func(int, int)) {
 			if startY == lowerY {
 				if nodeID := findTileAt(tilesCopy, startX, lowerY); nodeID != "" {
+					a.panelFocus = panelNone
 					a.focusNodeByID(machine, nodeID)
 				}
 			}
@@ -347,6 +352,7 @@ func (a *App) drawStackHeaders(scr uv.Screen, groups []stackGroup, machine strin
 			if w > 0 {
 				mCopy, idCopy := machine, memberID
 				hits.OnClick(uv.Rect(x, bar.Min.Y, w, 1), func(_, _ int) {
+					a.panelFocus = panelNone
 					a.focusNodeByID(mCopy, idCopy)
 				})
 			}

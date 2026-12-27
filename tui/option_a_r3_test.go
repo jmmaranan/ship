@@ -152,24 +152,24 @@ func TestOptionAR3R3Prefix120ColFitNoPartialHintsAndDynamicFocus(t *testing.T) {
 func TestOptionAR3R5SidebarFocusResetAndNearBlackMasterChiefAndTriageContrast(t *testing.T) {
 	cfg := ship.DefaultConfig()
 	a := newTestAppInternal(t, cfg)
-	a.sidebarFocus = true
+	a.panelFocus = panelSpaces
 
 	cfgHidden := cfg.Clone()
 	cfgHidden.SidebarVisible = false
 	pal := normalizePalette(&ship.Palette{Name: "master-chief", Bg: color.RGBA{R: 0x14, G: 0x14, B: 0x18, A: 0xff}, Muted: color.RGBA{R: 0x38, G: 0x38, B: 0x42, A: 0xff}, Red: color.RGBA{R: 0x77, G: 0x18, B: 0x18, A: 0xff}})
 	a.applyConfig(&cfgHidden, &pal)
-	if a.sidebarFocus {
-		t.Fatal("R5: applyConfig with SidebarVisible=false must clear sidebarFocus")
+	if a.panelFocus != panelNone {
+		t.Fatal("R5: applyConfig with SidebarVisible=false must clear panelFocus")
 	}
 
 	a.cfg.SidebarVisible = true
-	a.sidebarFocus = true
+	a.panelFocus = panelSpaces
 	a.width = 40
 	a.height = 20
 	a.scr.Resize(40, 20)
 	a.renderFrame()
-	if a.sidebarFocus {
-		t.Fatal("R5: renderFrame on narrow viewport must clear sidebarFocus")
+	if a.panelFocus != panelNone {
+		t.Fatal("R5: renderFrame on narrow viewport must clear panelFocus")
 	}
 
 	th := deriveTheme(&pal)

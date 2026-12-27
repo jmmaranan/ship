@@ -264,19 +264,18 @@ func TestBentoR2B6SidebarKeyboardFoldAndB7RightClickGuard(t *testing.T) {
 	a.session.CreateTabWithID("", "sp2", "tb3", "3", "t3")
 	a.session.SelectSpace("", "sp1")
 
-	// B6: SIDEBAR h folds, j/Enter while folded does not activate hidden row, Enter unfolds.
-	a.sidebarFocus = true
-	a.sidebarSec = 0
-	a.sidebarCursor = 1 // points at sp2 ("beta")
-	a.handleSidebarKey(uv.KeyPressEvent(uv.Key{Code: 'h'}))
+	// B6: SPACES h folds, k while folded does not move cursor, Enter unfolds without activating hidden row.
+	a.panelFocus = panelSpaces
+	a.panelCursor[panelSpaces] = 1 // points at sp2 ("beta")
+	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: 'h'}))
 	if !a.spacesFolded {
-		t.Fatal("h in SIDEBAR must fold SPACES")
+		t.Fatal("h in SPACES must fold SPACES")
 	}
-	a.handleSidebarKey(uv.KeyPressEvent(uv.Key{Code: 'j'}))
-	if a.sidebarCursor != 1 {
-		t.Fatalf("j while folded must be ignored, cursor=%d", a.sidebarCursor)
+	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: 'k'}))
+	if a.panelCursor[panelSpaces] != 1 {
+		t.Fatalf("k while folded must be ignored, cursor=%d", a.panelCursor[panelSpaces])
 	}
-	a.handleSidebarKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
+	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
 	if a.spacesFolded {
 		t.Fatal("Enter while folded must unfold SPACES")
 	}
@@ -284,12 +283,15 @@ func TestBentoR2B6SidebarKeyboardFoldAndB7RightClickGuard(t *testing.T) {
 		t.Fatalf("Enter while folded must NOT activate hidden space sp2, got %q", spID)
 	}
 	// Tab switches to HERD; Left folds HERD; l unfolds HERD.
-	a.handleSidebarKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyTab}))
-	a.handleSidebarKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))
+	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyTab}))
+	if a.panelFocus != panelHerd {
+		t.Fatalf("Tab from SPACES expected panelHerd, got %v", a.panelFocus)
+	}
+	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))
 	if !a.herdFolded {
 		t.Fatal("Left in HERD must fold HERD")
 	}
-	a.handleSidebarKey(uv.KeyPressEvent(uv.Key{Code: 'l'}))
+	a.handlePanelKey(uv.KeyPressEvent(uv.Key{Code: 'l'}))
 	if a.herdFolded {
 		t.Fatal("l in HERD must unfold HERD")
 	}
@@ -318,19 +320,19 @@ func TestBentoR2B6SidebarKeyboardFoldAndB7RightClickGuard(t *testing.T) {
 }
 
 func TestBentoR2B8B9ViewportClampDrawerWheelAndSidebarScroll(t *testing.T) {
-	// B8: 5-row window hides side & drawer and clears sidebarFocus.
+	// B8: 5-row window hides side & drawer and clears panelFocus.
 	a := newTestAppInternal(t, ship.DefaultConfig())
 	a.width = 100
 	a.height = 5
-	a.sidebarFocus = true
+	a.panelFocus = panelSpaces
 	a.drawerOpen = true
 	layout5 := a.currentBentoLayout()
 	if !layout5.side.Empty() || !layout5.drawer.Empty() {
 		t.Fatalf("5-row window must hide side & drawer: side=%v drawer=%v", layout5.side, layout5.drawer)
 	}
 	a.renderFrame()
-	if a.sidebarFocus {
-		t.Fatal("renderFrame on 5-row window must clear sidebarFocus when side is hidden")
+	if a.panelFocus != panelNone {
+		t.Fatal("renderFrame on 5-row window must clear panelFocus when side is hidden")
 	}
 
 	// B9: 80-col window with sidebar visible (22) still opens a clamped 20+-col drawer.

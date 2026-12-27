@@ -275,9 +275,7 @@ func (a *App) applyConfig(cfg *ship.Config, pal *ship.Palette) {
 			a.outerMouseAny = false
 		}
 	}
-	if !a.isSidebarRendered() {
-		a.sidebarFocus = false
-	}
+	a.reconcilePanelFocus()
 	a.syncPaneSizes()
 	a.syncTimers()
 }

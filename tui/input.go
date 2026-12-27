@@ -23,9 +23,7 @@ func (a *App) handleEvent(ev uv.Event) {
 			a.width = e.Width
 			a.height = e.Height
 			a.scr.Resize(e.Width, e.Height)
-			if !a.isSidebarRendered() {
-				a.sidebarFocus = false
-			}
+			a.reconcilePanelFocus()
 			a.justResized = true
 			a.uiDirty = true
 			a.gfx.clearPrevPlacements()
@@ -102,7 +100,7 @@ func (a *App) handleFocusChange(focused bool) {
 
 func (a *App) forwardKeyRelease(e uv.KeyReleaseEvent) {
 	// S6: never forward or cancel prefix chords on key release events.
-	if len(a.modals) > 0 || a.prefixArmed || a.resizeMode || a.scrollMode || a.sidebarFocus {
+	if len(a.modals) > 0 || a.prefixArmed || a.resizeMode || a.scrollMode || a.panelFocus != panelNone {
 		return
 	}
 	if rt := a.activeRuntime(); rt != nil {
@@ -175,7 +173,7 @@ func (a *App) tryCoalesceEvent(
 }
 
 func (a *App) canCoalesceToPane(ev uv.KeyPressEvent) bool {
-	if len(a.modals) > 0 || a.prefixArmed || a.resizeMode || a.scrollMode || a.sidebarFocus {
+	if len(a.modals) > 0 || a.prefixArmed || a.resizeMode || a.scrollMode || a.panelFocus != panelNone {
 		return false
 	}
 	if a.keymap.isPrefix(ev) {
@@ -218,14 +216,14 @@ func (a *App) handleKeyPress(ev uv.KeyPressEvent) {
 		a.handleScrollModeKey(ev)
 		return
 	}
-	if a.sidebarFocus {
-		a.uiDirty = true
-		a.handleSidebarKey(ev)
-		return
-	}
 	if a.keymap.isPrefix(ev) {
 		a.uiDirty = true
 		a.prefixArmed = true
+		return
+	}
+	if a.panelFocus != panelNone {
+		a.uiDirty = true
+		a.handlePanelKey(ev)
 		return
 	}
 	if kb, ok := a.keymap.matchDirect(ev); ok {
@@ -319,109 +317,6 @@ func (a *App) handleScrollModeKey(ev uv.KeyPressEvent) {
 		rt.vt.ScrollBy(-half)
 	case 'g':
 		rt.vt.ScrollBy(rt.vt.ScrollbackLen())
-	}
-}
-
-// handleSidebarFoldKey folds (h/←) or opens (l/→/Enter) the focused box and reports whether it used the key.
-func (a *App) handleSidebarFoldKey(code rune) bool {
-	folded := &a.spacesFolded
-	if a.sidebarSec == 1 {
-		folded = &a.herdFolded
-	}
-	switch code {
-	case 'h', uv.KeyLeft:
-		*folded = true
-		return true
-	case 'l', uv.KeyRight, uv.KeyEnter:
-		if *folded {
-			*folded = false
-			return true
-		}
-	}
-	// Nothing in a folded box is on screen to act on.
-	return *folded && code != uv.KeyEscape && code != uv.KeyTab && code != 'n'
-}
-
-func (a *App) handleSidebarKey(ev uv.KeyPressEvent) {
-	k := ev.Key()
-	if a.handleSidebarFoldKey(k.Code) {
-		return
-	}
-	// S5: match Kitty/legacy '*' before switch on k.Code.
-	if k.Text == "*" || k.ShiftedCode == '*' || k.Code == '*' {
-		a.sidebarPinSelected()
-		return
-	}
-	switch k.Code {
-	case uv.KeyEscape:
-		a.sidebarFocus = false
-	case uv.KeyTab:
-		a.sidebarSec = 1 - a.sidebarSec
-		a.sidebarCursor = 0
-	case 'j', uv.KeyDown:
-		a.sidebarCursor++
-		a.clampSidebarCursor()
-	case 'k', uv.KeyUp:
-		a.sidebarCursor = max(0, a.sidebarCursor-1)
-	case uv.KeyEnter:
-		a.activateSidebarCursor()
-	case 'n':
-		a.actionNewSpace()
-	case 'u':
-		a.sidebarMarkSeenSelected()
-	}
-}
-
-func (a *App) sidebarPinSelected() {
-	if a.sidebarSec != 1 {
-		return
-	}
-	terms := a.sortedHerdTerminals()
-	if a.sidebarCursor >= 0 && a.sidebarCursor < len(terms) {
-		a.togglePinTerminal(terms[a.sidebarCursor].Address)
-	}
-}
-
-func (a *App) sidebarMarkSeenSelected() {
-	if a.sidebarSec != 1 {
-		return
-	}
-	terms := a.sortedHerdTerminals()
-	if a.sidebarCursor >= 0 && a.sidebarCursor < len(terms) {
-		a.maybeAdvanceSeen(terms[a.sidebarCursor].Address)
-	}
-}
-
-func (a *App) clampSidebarCursor() {
-	n := len(a.sidebarSpacesList())
-	if a.sidebarSec == 1 {
-		n = len(a.sortedHerdTerminals())
-	}
-	if n == 0 {
-		a.sidebarCursor = 0
-		return
-	}
-	if a.sidebarCursor >= n {
-		a.sidebarCursor = n - 1
-	}
-}
-
-func (a *App) activateSidebarCursor() {
-	if a.sidebarSec == 0 {
-		items := a.sidebarSpacesList()
-		if a.sidebarCursor >= 0 && a.sidebarCursor < len(items) {
-			it := items[a.sidebarCursor]
-			a.session.SelectSpace(it.machine, it.space.ID)
-			a.sidebarFocus = false
-			a.reconcileAttachments()
-			a.syncPaneSizes()
-		}
-		return
-	}
-	terms := a.sortedHerdTerminals()
-	if a.sidebarCursor >= 0 && a.sidebarCursor < len(terms) {
-		a.sidebarFocus = false
-		a.focusOrMountTerminal(terms[a.sidebarCursor].Address)
 	}
 }
 
@@ -521,6 +416,10 @@ func (a *App) handleMouseClick(ev uv.MouseClickEvent) {
 	if paneAddr == "" {
 		a.uiDirty = true
 		return
+	}
+	if a.panelFocus != panelNone {
+		a.panelFocus = panelNone
+		a.uiDirty = true
 	}
 	prevAddr := a.activeTerminalAddr()
 	a.focusOrMountTerminal(paneAddr)

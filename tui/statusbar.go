@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -23,7 +24,6 @@ func (a *App) drawStatusBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
 	if area.Empty() {
 		return
 	}
-	_ = hits
 	fillRect(scr, area, uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg})
 
 	switch {
@@ -47,18 +47,40 @@ func (a *App) drawStatusBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
 			{"drag", "copy"},
 			{"Esc/q", "exit"},
 		})
-	case a.sidebarFocus:
-		a.drawModeStatusBar(scr, area, "SIDEBAR", a.pal.AccentFg, a.pal.Focus, []statusHint{
-			{"j/k", "move"},
-			{"Tab", "section"},
-			{"Enter", "focus"},
-			{"n", "new-space"},
-			{"*", "pin"},
-			{"Esc", "pane"},
-		})
+	case a.panelFocus != panelNone:
+		a.drawModeStatusBar(scr, area, panelName(a.panelFocus), a.pal.AccentFg, a.pal.Focus, panelModeHints(a.panelFocus))
 	default:
-		a.drawIdleStatusBar(scr, area)
+		a.drawIdleStatusBar(scr, area, hits)
 	}
+}
+
+func panelModeHints(p panelID) []statusHint {
+	navDesc, enterDesc := "move/fold", "open"
+	var extra []statusHint
+	switch p {
+	case panelSpaces:
+		extra = []statusHint{{"n", "new-space"}}
+	case panelHerd:
+		enterDesc = "focus"
+		extra = []statusHint{{"*", "pin"}, {"u", "seen"}}
+	case panelFiles:
+		navDesc, enterDesc = "tree", "toggle"
+		extra = []statusHint{{"r", "refresh"}}
+	case panelChanges:
+		enterDesc = "reveal"
+		extra = []statusHint{{"r", "refresh"}}
+	default:
+		return nil
+	}
+	hints := make([]statusHint, 0, 4+len(extra))
+	hints = append(hints,
+		statusHint{"hjkl/←↓↑→", navDesc},
+		statusHint{"Tab", "panel"},
+		statusHint{"Enter", enterDesc},
+	)
+	hints = append(hints, extra...)
+	hints = append(hints, statusHint{"Esc", "pane"})
+	return hints
 }
 
 func (a *App) prefixModeHints() []statusHint {
@@ -78,14 +100,14 @@ func (a *App) prefixModeHints() []statusHint {
 	case sd != "":
 		add(sd, "split")
 	}
-	add(a.boundKeyForAction("new_tab", true), hintLabelTab)
+	add(a.boundKeyForAction(actNewTab, true), hintLabelTab)
 	nt, pt := a.boundKeyForAction("next_tab", true), a.boundKeyForAction("prev_tab", true)
 	if nt != "" && pt != "" {
 		add(nt+"/"+pt, "tabs")
 	}
 	add(a.focusChordHint(), "focus")
 	add(a.boundKeyForAction("toggle_zoom", true), "zoom")
-	add(a.boundKeyForAction("toggle_sidebar", true), "sidebar")
+	add(a.firstBoundKeyForActions([]string{actToggleSpaces, actToggleSidebar}, true), "sidebar")
 	add(a.boundKeyForAction("resize_mode", true), "resize")
 	add(a.boundKeyForAction("scroll_mode", true), "scroll")
 	add(a.boundKeyForAction("close_pane", true), "close")
@@ -116,6 +138,15 @@ func (a *App) focusChordHint() string {
 		return strings.Join(keys, "")
 	}
 	return strings.Join(keys, "/")
+}
+
+func (a *App) firstBoundKeyForActions(actions []string, prefixedOnly bool) string {
+	for _, act := range actions {
+		if k := a.boundKeyForAction(act, prefixedOnly); k != "" {
+			return k
+		}
+	}
+	return ""
 }
 
 func (a *App) boundKeyForAction(action string, prefixedOnly bool) string {
@@ -185,31 +216,109 @@ func (a *App) drawModeStatusBar(scr uv.Screen, area uv.Rectangle, pillText strin
 	}
 }
 
-func (a *App) drawIdleStatusBar(scr uv.Screen, area uv.Rectangle) {
+func (a *App) drawIdleStatusBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
 	pfx := formatPrefixKey(a.cfg.PrefixKey)
 	rightHints := []statusHint{{pfx, "prefix"}}
-	addIdle := func(action, desc string) {
-		if k := a.boundKeyForAction(action, false); k != "" {
+	addIdle := func(actions []string, desc string) {
+		if k := a.firstBoundKeyForActions(actions, false); k != "" {
 			rightHints = append(rightHints, statusHint{key: k, desc: desc})
 		}
 	}
-	addIdle("new_tab", hintLabelTab)
-	addIdle("split_right", "split")
-	addIdle("toggle_sidebar", "sidebar")
-	addIdle("toggle_drawer", "files")
-	addIdle(hintLabelDetach, hintLabelDetach)
+	addIdle([]string{actNewTab}, hintLabelTab)
+	addIdle([]string{"split_right"}, "split")
+	addIdle([]string{actToggleSpaces, actToggleSidebar}, "sidebar")
+	addIdle([]string{"toggle_files", "toggle_drawer"}, "files")
+	addIdle([]string{hintLabelDetach}, hintLabelDetach)
 
-	rightText := buildIdleHintText(rightHints, max(0, area.Dx()/2+12))
+	triageReserved := a.drawStatusTriageBadges(scr, area, hits)
+	rightMaxX := area.Max.X - triageReserved
+	rightText := buildIdleHintText(rightHints, max(0, (rightMaxX-area.Min.X)/2+12))
 	rightW := ansi.StringWidth(rightText)
-	leftMax := area.Max.X - rightW - 2
+	leftMax := rightMaxX - rightW - 2
 	if leftMax < area.Min.X+8 {
-		leftMax = area.Max.X
+		leftMax = rightMaxX
 		rightW = 0
 	}
 	a.drawIdleStatusLeft(scr, area.Min.X+1, area.Min.Y, leftMax)
 	if rightW > 0 {
-		a.drawIdleStatusRight(scr, area.Max.X-rightW-1, area.Min.Y, area.Max.X, rightHints)
+		a.drawIdleStatusRight(scr, rightMaxX-rightW-1, area.Min.Y, rightMaxX, rightHints)
 	}
+}
+
+type statusBadgeSeg struct {
+	text    string
+	fg      uvColor
+	bg      uvColor
+	onClick func(int, int)
+}
+
+func (a *App) buildStatusTriageSegs() []statusBadgeSeg {
+	blocked, working, done := a.herdCounts()
+	var segs []statusBadgeSeg
+	if blocked > 0 {
+		segs = append(segs, statusBadgeSeg{
+			text:    fmt.Sprintf("! %d", blocked),
+			fg:      a.theme.RedOnSubtle,
+			bg:      a.theme.RedSubtle,
+			onClick: func(_, _ int) { a.actionJumpAttention() },
+		})
+	}
+	if working > 0 {
+		frame := spinnerFrames[0]
+		if a.cfg.AnimateSpinner {
+			frame = spinnerFrames[a.spinnerFrame%len(spinnerFrames)]
+		}
+		segs = append(segs, statusBadgeSeg{text: fmt.Sprintf("%s %d", frame, working), fg: a.theme.BlueOnSubtle, bg: a.theme.BlueSubtle})
+	}
+	if done > 0 {
+		segs = append(segs, statusBadgeSeg{text: fmt.Sprintf("● %d", done), fg: a.theme.GreenOnSubtle, bg: a.theme.GreenSubtle})
+	}
+	return segs
+}
+
+func (a *App) drawStatusTriageBadges(scr uv.Screen, area uv.Rectangle, hits *HitMap) int {
+	segs := a.buildStatusTriageSegs()
+	totalW := 0
+	for i, s := range segs {
+		totalW += pillWidth(s.text, a.cfg.PillStyle)
+		if i > 0 {
+			totalW++
+		}
+	}
+	if totalW == 0 || totalW+10 >= area.Dx() {
+		return 0
+	}
+	x := area.Max.X - totalW - 1
+	for i, s := range segs {
+		if i > 0 {
+			x++
+		}
+		startX := x
+		w := drawPill(scr, x, area.Min.Y, area.Max.X-x, s.text, s.fg, s.bg, a.theme.BarBg, true, a.cfg.PillStyle)
+		if w > 0 && s.onClick != nil {
+			hits.OnClick(uv.Rect(startX, area.Min.Y, w, 1), s.onClick)
+		}
+		x += w
+	}
+	return totalW + 2
+}
+
+func (a *App) herdCounts() (blocked, working, done int) {
+	terms := a.session.Terminals()
+	for i := range terms {
+		if !terms[i].IsLive() {
+			continue
+		}
+		switch terms[i].TriageState() {
+		case triageBlocked, triageError:
+			blocked++
+		case triageWorking:
+			working++
+		case triageDone:
+			done++
+		}
+	}
+	return blocked, working, done
 }
 
 func (a *App) statusMachineDot(machine string) uvColor {

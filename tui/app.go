@@ -151,20 +151,20 @@ type App struct {
 	gfx               *hostGraphics
 
 	// Input modes & Bento panel state
-	prefixArmed   bool
-	resizeMode    bool
-	scrollMode    bool
-	sidebarFocus  bool
-	sidebarSec    int // 0 = spaces, 1 = herd
-	sidebarCursor int
-	spacesFolded  bool
-	herdFolded    bool
-	drawerOpen    bool
-	drawerWidth   int
-	filesFolded   bool
-	changesFolded bool
-	drawer        drawerState
-	spinnerFrame  int
+	prefixArmed    bool
+	resizeMode     bool
+	scrollMode     bool
+	panelFocus     panelID
+	panelCursor    [panelCount]int
+	herdCursorAddr string
+	spacesFolded   bool
+	herdFolded     bool
+	drawerOpen     bool
+	drawerWidth    int
+	filesFolded    bool
+	changesFolded  bool
+	drawer         drawerState
+	spinnerFrame   int
 
 	// Sync & persistence tracking
 	evStream            ship.EventStream

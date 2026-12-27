@@ -417,3 +417,32 @@ func TestVisualConfigFieldsRejectInvalidEnums(t *testing.T) {
 		t.Fatalf("expected ErrInvalid for bad pill_style, got %v", err)
 	}
 }
+
+func TestDefaultKeybindsSectionExactPanelToggles(t *testing.T) {
+	want := map[string]string{
+		"prefix+w": "toggle_spaces",
+		"prefix+a": "toggle_herd",
+		"prefix+f": "toggle_files",
+		"prefix+d": "toggle_changes",
+		"prefix+e": "toggle_drawer",
+	}
+	got := make(map[string]string)
+	for _, kb := range toml.DefaultKeybinds() {
+		if _, ok := want[kb.Key]; ok {
+			got[kb.Key] = kb.Action
+		}
+	}
+	for k, act := range want {
+		if got[k] != act {
+			t.Fatalf("DefaultKeybinds[%q] = %q, want %q", k, got[k], act)
+		}
+		if !toml.ValidateAction(act) {
+			t.Fatalf("ValidateAction(%q) = false", act)
+		}
+	}
+	for _, compat := range []string{"toggle_sidebar", "focus_sidebar", "focus_drawer"} {
+		if !toml.ValidateAction(compat) {
+			t.Fatalf("backward-compat ValidateAction(%q) = false", compat)
+		}
+	}
+}

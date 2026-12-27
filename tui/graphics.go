@@ -453,9 +453,7 @@ func (a *App) renderFrame() {
 	fillRect(a.scr, full, uv.Style{Bg: a.theme.CanvasBg})
 
 	layout := a.currentBentoLayout()
-	if layout.side.Empty() {
-		a.sidebarFocus = false
-	}
+	a.reconcilePanelFocus()
 	if !layout.side.Empty() {
 		a.drawSidebar(a.scr, layout.side, layout.sideGap, &a.hitmap)
 	}

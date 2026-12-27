@@ -160,22 +160,28 @@ func TestOptionABoxedSegmentedTabsAndClickableBlockedBadge(t *testing.T) {
 		midLine := lineText(&buf, 1)
 		botLine := lineText(&buf, 2)
 		if !strings.Contains(topLine, "┬") || !strings.Contains(botLine, "┴") {
-			t.Fatalf("style %s: boxed tab bar missing ┬/┴ joints:\n%s\n%s", style, topLine, botLine)
+			t.Fatalf("style %s: boxed tab bar missing ┬/┴ toggle joints:\n%s\n%s", style, topLine, botLine)
 		}
-		if !strings.Contains(midLine, "claude") || !strings.Contains(midLine, "api") || !strings.Contains(midLine, "! 1") || !strings.Contains(midLine, "×") {
-			t.Fatalf("style %s: unexpected segmented tab bar %q", style, midLine)
+		if !strings.Contains(midLine, "claude") || !strings.Contains(midLine, "api") || !strings.Contains(midLine, "×") {
+			t.Fatalf("style %s: unexpected tab bar %q", style, midLine)
 		}
-		// Verify right-cluster triage pill caps respect PillStyle (active tab uses full-bleed half-blocks).
-		rightHalf := midLine[len(midLine)/2:]
-		assertPillCaps(t, style, rightHalf)
+		if strings.Contains(midLine, "! 1") {
+			t.Fatalf("style %s: TabBar must not pop up right-hand triage badge: %q", style, midLine)
+		}
 
-		// Clicking '! 1' jumps focus back to t1 from t2.
-		a.session.SelectTab("", "sp1", "tb2")
-		idx := strings.Index(midLine, "! 1")
-		if idx < 0 {
-			t.Fatal("missing '! 1' index")
+		// StatusBar shows the '! 1' triage badge respecting PillStyle, and clicking it jumps to t1.
+		sbBuf := uv.NewScreenBuffer(100, 1)
+		var sbHits HitMap
+		a.drawStatusBar(&sbBuf, uv.Rect(0, 0, 100, 1), &sbHits)
+		sbLine := lineText(&sbBuf, 0)
+		if !strings.Contains(sbLine, "! 1") {
+			t.Fatalf("style %s: status bar missing '! 1': %q", style, sbLine)
 		}
-		hits.dispatchClick(len([]rune(midLine[:idx])), 1)
+		assertPillCaps(t, style, sbLine)
+
+		a.session.SelectTab("", "sp1", "tb2")
+		idx := strings.Index(sbLine, "! 1")
+		sbHits.dispatchClick(len([]rune(sbLine[:idx])), 0)
 		if got := a.session.ActiveTerminalAddr(); got != "t1" {
 			t.Fatalf("style %s: clicking '! 1' focused %q, want t1", style, got)
 		}
@@ -236,7 +242,7 @@ func TestOptionAContextualStatusBarModesAndReloadConfig(t *testing.T) {
 	area := uv.Rect(0, 0, 100, 1)
 	check := func(setup func(), want string) {
 		t.Helper()
-		a.prefixArmed, a.resizeMode, a.scrollMode, a.sidebarFocus = false, false, false, false
+		a.prefixArmed, a.resizeMode, a.scrollMode, a.panelFocus = false, false, false, panelNone
 		setup()
 		buf := uv.NewScreenBuffer(100, 1)
 		var hits HitMap
@@ -251,7 +257,10 @@ func TestOptionAContextualStatusBarModesAndReloadConfig(t *testing.T) {
 	check(func() { a.prefixArmed = true }, "PREFIX")
 	check(func() { a.resizeMode = true }, "RESIZE")
 	check(func() { a.scrollMode = true }, "SCROLL")
-	check(func() { a.sidebarFocus = true }, "SIDEBAR")
+	check(func() { a.panelFocus = panelSpaces }, "SPACES")
+	check(func() { a.panelFocus = panelHerd }, "HERD")
+	check(func() { a.panelFocus = panelFiles }, "FILES")
+	check(func() { a.panelFocus = panelChanges }, "CHANGES")
 
 	// Live applyConfig updates IconStyle, PillStyle, StatusBar, and theme cleanly.
 	cfg2 := ship.DefaultConfig()

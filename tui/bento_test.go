@@ -22,6 +22,19 @@ func assertContainsAll(t *testing.T, label, haystack string, needles ...string) 
 	}
 }
 
+func assertTabBarNoBleedOrTabWalls(t *testing.T, row0, row1, row2 string) {
+	t.Helper()
+	if strings.ContainsAny(row0, "▄▗▖") || strings.ContainsAny(row2, "▀▝▘") {
+		t.Fatalf("active tab must only fill label background, not top/bottom box border:\n%s\n%s", row0, row2)
+	}
+	if strings.Contains(row1, "│ claude") || strings.Contains(row1, "claude  × │") {
+		t.Fatalf("tabs must not have │ dividers around them: %q", row1)
+	}
+	if strings.Contains(row1, "> FILES") || strings.Contains(row1, ">  FILES") {
+		t.Fatalf("FILES header must not have leading '>': %q", row1)
+	}
+}
+
 func TestBentoY0To2HeaderAlignmentAndAccordionFolding(t *testing.T) {
 	cfg := ship.DefaultConfig()
 	a := newTestAppInternal(t, cfg)
@@ -55,12 +68,9 @@ func TestBentoY0To2HeaderAlignmentAndAccordionFolding(t *testing.T) {
 	if strings.Count(row0, "╭") < 3 {
 		t.Fatalf("row 0 missing 3 aligned top card corners: %q", row0)
 	}
-	assertContainsAll(t, "row 0 active bleed", row0, "▄")
-	assertContainsAll(t, "row 1", row1, "SPACES", "<< │", "▐ claude", "│ >>", "FILES")
-	if strings.Contains(row1, "> FILES") || strings.Contains(row1, ">  FILES") {
-		t.Fatalf("FILES header must not have leading '>': %q", row1)
-	}
-	assertContainsAll(t, "row 2", row2, "├", "╰", "┴", "▀")
+	assertContainsAll(t, "row 1", row1, "SPACES", "<< │", " claude  × ", "│ >>", "FILES")
+	assertTabBarNoBleedOrTabWalls(t, row0, row1, row2)
+	assertContainsAll(t, "row 2", row2, "├", "╰", "┴")
 
 	// Active tab segment has Focus background fill; clicking '×' closes tb2.
 	claudeIdx := strings.Index(row1, "claude")
@@ -94,8 +104,16 @@ func TestBentoTabBarDoubleChevronSidebarToggles(t *testing.T) {
 	layout := a.currentBentoLayout()
 	buf := uv.NewScreenBuffer(120, 28)
 	var hits HitMap
+	a.panelFocus = panelHerd
+	a.prefixArmed = true
 	a.drawTabBar(&buf, layout.tabBar, &hits)
-	assertContainsAll(t, "open sidebars row 1", lineText(&buf, 1), "<< ▐", "│ >>")
+	openLine := lineText(&buf, 1)
+	assertContainsAll(t, "open sidebars row 1", openLine, "<< │", "│ >>")
+	for _, unwanted := range []string{"HERD", "PREFIX", "SPACES", "FILES", "CHANGES"} {
+		if strings.Contains(openLine, unwanted) {
+			t.Fatalf("TabBar must not pop up mode pill %q: %q", unwanted, openLine)
+		}
+	}
 
 	hits.dispatchClick(layout.tabBar.Min.X+2, 1)
 	if a.cfg.SidebarVisible {
@@ -110,7 +128,7 @@ func TestBentoTabBarDoubleChevronSidebarToggles(t *testing.T) {
 	bufClosed := uv.NewScreenBuffer(120, 28)
 	var hitsClosed HitMap
 	a.drawTabBar(&bufClosed, layoutClosed.tabBar, &hitsClosed)
-	assertContainsAll(t, "closed sidebars row 1", lineText(&bufClosed, 1), ">> ▐", "│ <<")
+	assertContainsAll(t, "closed sidebars row 1", lineText(&bufClosed, 1), ">> │", "│ <<")
 
 	hitsClosed.dispatchClick(layoutClosed.tabBar.Min.X+2, 1)
 	if !a.cfg.SidebarVisible {
@@ -136,15 +154,15 @@ func TestBentoDrawerOpenRootFilesAndGitChanges(t *testing.T) {
 		t.Fatalf("unexpected drawer files: %+v", files)
 	}
 
-	if _, _, nonGit := readDrawerGitStatus(context.Background(), dir); nonGit == "" {
+	if snap := readDrawerGitStatus(context.Background(), dir); snap.errMsg == "" {
 		t.Fatal("expected non-git fallback message for temp dir")
 	}
 	if _, err := exec.LookPath("git"); err == nil {
 		cmd := exec.CommandContext(context.Background(), "git", "-C", dir, "init", "-b", "main") //nolint:gosec // G204: test temp dir git init
 		if err := cmd.Run(); err == nil {
-			br, ch, gErr := readDrawerGitStatus(context.Background(), dir)
-			if gErr != "" || !strings.Contains(br, "main") || len(ch) == 0 {
-				t.Fatalf("readDrawerGitStatus on git repo = (%q, %+v, %q)", br, ch, gErr)
+			snap := readDrawerGitStatus(context.Background(), dir)
+			if snap.errMsg != "" || !strings.Contains(snap.branch, "main") || len(snap.changes) == 0 {
+				t.Fatalf("readDrawerGitStatus on git repo = %+v", snap)
 			}
 		}
 	}
