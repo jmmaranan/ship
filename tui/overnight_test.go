@@ -475,14 +475,14 @@ func TestOvernightR3R1ConsumeOldSentResizesAndR2ResizeBeforeFocus(t *testing.T) 
 func assertBoxContentPadding(t *testing.T, label string, buf *uv.ScreenBuffer, box uv.Rectangle, railBg color.Color) {
 	t.Helper()
 	for x := box.Min.X + 1; x < box.Max.X-1; x++ {
-		for _, padY := range []int{box.Min.Y + 3, box.Max.Y - 2} {
+		for _, padY := range []int{box.Min.Y + 2, box.Max.Y - 2} {
 			c := buf.CellAt(x, padY)
 			if c == nil || strings.TrimSpace(c.Content) != "" || !sameColor(c.Style.Bg, railBg) {
 				t.Fatalf("%s vertical pad (%d,%d) expected blank RailBg, got %+v", label, x, padY, c)
 			}
 		}
 	}
-	for y := box.Min.Y + 4; y < box.Max.Y-2; y++ {
+	for y := box.Min.Y + 3; y < box.Max.Y-2; y++ {
 		for _, padX := range []int{box.Min.X + 1, box.Max.X - 2} {
 			c := buf.CellAt(padX, y)
 			if c == nil || strings.TrimSpace(c.Content) != "" || !sameColor(c.Style.Bg, railBg) {
@@ -524,15 +524,18 @@ func TestOvernightSidebarDrawerPaddingIconAlignAndCollapsedActiveGroup(t *testin
 	if strings.Contains(dumpBuf(&buf), "▎") {
 		t.Fatalf("expected zero left '▎' border highlighters in sidebars/drawer:\n%s", dumpBuf(&buf))
 	}
-	spLead := buf.CellAt(spBox.Min.X+2, spBox.Min.Y+4)
-	herdLead := buf.CellAt(herdBox.Min.X+2, herdBox.Min.Y+5)
+	spLead := buf.CellAt(spBox.Min.X+2, spBox.Min.Y+3)
+	herdLead := buf.CellAt(herdBox.Min.X+2, herdBox.Min.Y+4)
 	if !sameColor(spLead.Style.Bg, a.theme.ActiveRowBg) || !sameColor(herdLead.Style.Bg, a.theme.ActiveRowBg) {
 		t.Fatalf("active workspace/pane must keep ActiveRowBg fill: sp=%+v herd=%+v", spLead, herdLead)
 	}
+	if strings.Contains(lineText(&buf, herdBox.Min.Y+3)[:herdBox.Max.X], "─") {
+		t.Fatalf("HERD section header must not draw horizontal leader rule: %q", lineText(&buf, herdBox.Min.Y+3)[:herdBox.Max.X])
+	}
 
 	// HERD item status icon aligns vertically with group category icon at box.Min.X+5 (x+3).
-	grpIcon := buf.CellAt(herdBox.Min.X+5, herdBox.Min.Y+4)
-	itemStatus := buf.CellAt(herdBox.Min.X+5, herdBox.Min.Y+5)
+	grpIcon := buf.CellAt(herdBox.Min.X+5, herdBox.Min.Y+3)
+	itemStatus := buf.CellAt(herdBox.Min.X+5, herdBox.Min.Y+4)
 	if grpIcon.Content != "★" || itemStatus.Content != "○" {
 		t.Fatalf("expected item status icon '○' aligned under group icon '★' at col %d: got grp=%q item=%q",
 			herdBox.Min.X+5, grpIcon.Content, itemStatus.Content)
@@ -544,7 +547,7 @@ func TestOvernightSidebarDrawerPaddingIconAlignAndCollapsedActiveGroup(t *testin
 	buf2 := uv.NewScreenBuffer(130, 34)
 	a.input.hitmap.Reset()
 	a.panels.drawSidebar(&buf2, layout.side, layout.sideGap, &a.input.hitmap)
-	pinnedHdr := buf2.CellAt(herdBox.Min.X+2, herdBox.Min.Y+4)
+	pinnedHdr := buf2.CellAt(herdBox.Min.X+2, herdBox.Min.Y+3)
 	if pinnedHdr.Content == "▎" || !sameColor(pinnedHdr.Style.Bg, a.theme.ActiveRowBg) {
 		t.Fatalf("collapsed section with active pane must use ActiveRowBg without '▎': %+v", pinnedHdr)
 	}

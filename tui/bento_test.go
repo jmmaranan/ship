@@ -68,9 +68,15 @@ func TestBentoY0To2HeaderAlignmentAndAccordionFolding(t *testing.T) {
 	if strings.Count(row0, "╭") < 3 {
 		t.Fatalf("row 0 missing 3 aligned top card corners: %q", row0)
 	}
-	assertContainsAll(t, "row 1", row1, "SPACES", "<< │", " claude  × ", "│ >>", "FILES")
+	assertContainsAll(t, "row 1", row1, "SPACES", " <<  ", " claude  × ", " >> ", "FILES")
+	if strings.Contains(row1, "<< │") || strings.Contains(row1, "│ >>") {
+		t.Fatalf("TabBar toggles must not have │ vertical borders: %q", row1)
+	}
 	assertTabBarNoBleedOrTabWalls(t, row0, row1, row2)
-	assertContainsAll(t, "row 2", row2, "├", "╰", "┴")
+	assertContainsAll(t, "row 2", row2, "╰")
+	if strings.ContainsAny(row2, "├┤┴") {
+		t.Fatalf("row 2 must omit sidebar header dividers and tab toggle joints: %q", row2)
+	}
 
 	// Active tab segment has Focus background fill; clicking '×' closes tb2.
 	claudeIdx := strings.Index(row1, "claude")
@@ -108,7 +114,10 @@ func TestBentoTabBarDoubleChevronSidebarToggles(t *testing.T) {
 	a.input.prefixArmed = true
 	a.comp.drawTabBar(&buf, layout.tabBar, &hits)
 	openLine := lineText(&buf, 1)
-	assertContainsAll(t, "open sidebars row 1", openLine, "<< │", "│ >>")
+	assertContainsAll(t, "open sidebars row 1", openLine, " <<  ", " >> ")
+	if strings.Contains(openLine, "<< │") || strings.Contains(openLine, "│ >>") {
+		t.Fatalf("open TabBar must not draw │ toggle separators: %q", openLine)
+	}
 	for _, unwanted := range []string{"HERD", "PREFIX", "SPACES", "FILES", "CHANGES"} {
 		if strings.Contains(openLine, unwanted) {
 			t.Fatalf("TabBar must not pop up mode pill %q: %q", unwanted, openLine)
@@ -128,7 +137,7 @@ func TestBentoTabBarDoubleChevronSidebarToggles(t *testing.T) {
 	bufClosed := uv.NewScreenBuffer(120, 28)
 	var hitsClosed HitMap
 	a.comp.drawTabBar(&bufClosed, layoutClosed.tabBar, &hitsClosed)
-	assertContainsAll(t, "closed sidebars row 1", lineText(&bufClosed, 1), ">> │", "│ <<")
+	assertContainsAll(t, "closed sidebars row 1", lineText(&bufClosed, 1), " >>  ", " << ")
 
 	hitsClosed.dispatchClick(layoutClosed.tabBar.Min.X+2, 1)
 	if !a.cfg.SidebarVisible {
@@ -262,7 +271,7 @@ func TestBentoDrawerInteractionsFoldingAndChangesColors(t *testing.T) {
 	a.panels.drawer.drawDrawer(&buf, layout.drawer, layout.drawerGap, &hits)
 	assertContainsAll(t, "drawer", dumpBuf(&buf), "FILES", "pkg", "main.go", "CHANGES", "feat/bento", "added.go", "old.go")
 
-	hits.dispatchClick(layout.drawer.Min.X+3, 4)
+	hits.dispatchClick(layout.drawer.Min.X+3, 3)
 	if !a.panels.drawer.expanded["pkg"] {
 		t.Fatal("clicking directory row did not expand pkg")
 	}

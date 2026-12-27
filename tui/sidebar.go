@@ -96,7 +96,7 @@ func allocateSidebarBoxes(area uv.Rectangle, spaceCount int, spacesFolded, herdF
 	default:
 		minBox, padChrome := 5, 4
 		if h >= 19 {
-			minBox, padChrome = 7, 6
+			minBox, padChrome = 6, 5
 		}
 		maxSp := max(minBox, h*2/5)
 		spH := max(minBox, min(maxSp, spaceCount+padChrome))
@@ -112,24 +112,24 @@ func allocateSidebarBoxes(area uv.Rectangle, spaceCount int, spacesFolded, herdF
 // panelContentRect returns the inner content origin (x, y), width w, and
 // available row count visible inside a rounded Bento panel box with 1-row
 // top/bottom padding (omitted in compact windows < 20 rows) and 1-column
-// left/right padding below the Y+2 header divider.
+// left/right padding directly below the Y+1 header row.
 func panelContentRect(box uv.Rectangle, compact bool) (x, y, w, visible int) {
 	x, w = box.Min.X+1, max(1, box.Dx()-2)
 	if box.Dx() >= 8 {
 		x, w = box.Min.X+2, box.Dx()-4
 	}
 	switch {
-	case !compact && box.Dy() >= 7:
-		y = box.Min.Y + 4
-		visible = (box.Max.Y - 2) - y
-	case !compact && box.Dy() == 6:
-		y = box.Min.Y + 4
-		visible = (box.Max.Y - 1) - y
-	case box.Dy() >= 5:
+	case !compact && box.Dy() >= 6:
 		y = box.Min.Y + 3
+		visible = (box.Max.Y - 2) - y
+	case !compact && box.Dy() == 5:
+		y = box.Min.Y + 3
+		visible = (box.Max.Y - 1) - y
+	case box.Dy() >= 4:
+		y = box.Min.Y + 2
 		visible = (box.Max.Y - 1) - y
 	default:
-		y = box.Min.Y + 3
+		y = box.Min.Y + 2
 		visible = 0
 	}
 	return x, y, w, visible
@@ -154,11 +154,9 @@ func (p *panelState) drawSpacesBox(scr uv.Screen, box uv.Rectangle, items []side
 
 	activeM, activeS, _, _ := a.session.ActiveCursor()
 	p.drawSpacesHeader(scr, box, items, activeSpaceName(items, activeM, activeS), focused, hits)
-	if p.spacesFolded || box.Dy() < 5 {
+	if p.spacesFolded || box.Dy() < 4 {
 		return
 	}
-	// Row 2 aligns horizontally with Tab Bar bottom border.
-	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
 	innerX, y, innerW, visible := panelContentRect(box, a.comp.height < 20)
 	if visible <= 0 {
 		return

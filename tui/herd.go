@@ -47,7 +47,7 @@ type herdRowDraw struct {
 }
 
 type herdBadgeDraw struct {
-	cx, maxX, y   int
+	maxX, y       int
 	rowBg         uvColor
 	isCursor      bool
 	isGroupActive bool
@@ -242,10 +242,9 @@ func (p *panelState) drawHerdBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) 
 
 	rows := p.buildHerdRows()
 	p.drawHerdHeader(scr, box, countLiveTerminals(p.sortedHerdTerminals()), focused, hits)
-	if p.herdFolded || box.Dy() < 5 {
+	if p.herdFolded || box.Dy() < 4 {
 		return
 	}
-	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
 	innerX, y, innerW, visible := panelContentRect(box, a.comp.height < 20)
 	if visible <= 0 {
 		return
@@ -385,9 +384,8 @@ func (p *panelState) drawHerdGroupRow(scr uv.Screen, d herdRowDraw, hits *HitMap
 	titleStyle := lipgloss.NewStyle().Foreground(titleFg).Background(rowBg).Bold(true)
 	alertStr, countStr, rightW := herdGroupRightStrings(r)
 	titleMax := max(1, d.x+d.w-cx-rightW)
-	cx += drawLipglossText(scr, cx, d.y, titleMax, truncateText(r.title, titleMax), &titleStyle)
+	drawLipglossText(scr, cx, d.y, titleMax, truncateText(r.title, titleMax), &titleStyle)
 	drawHerdGroupRightBadge(scr, &a.theme, &herdBadgeDraw{
-		cx:            cx,
 		maxX:          d.x + d.w,
 		y:             d.y,
 		rowBg:         rowBg,
@@ -416,12 +414,7 @@ func herdGroupRightStrings(r *herdRow) (alertStr, countStr string, rightW int) {
 }
 
 func drawHerdGroupRightBadge(scr uv.Screen, th *themeTokens, b *herdBadgeDraw) {
-	rightX := b.maxX - b.rightW
-	if ruleStart := b.cx + 1; ruleStart < rightX-1 {
-		ruleLen := rightX - 1 - ruleStart
-		drawTextAt(scr, ruleStart, b.y, ruleLen, repeatChar('─', ruleLen), uv.Style{Fg: th.Hairline, Bg: b.rowBg})
-	}
-	rx := rightX
+	rx := b.maxX - b.rightW
 	if b.alertStr != "" {
 		alertStyle := lipgloss.NewStyle().Foreground(th.RailRedFg).Background(b.rowBg).Bold(true)
 		rx += drawLipglossText(scr, rx, b.y, max(0, b.maxX-rx), b.alertStr, &alertStyle)

@@ -432,7 +432,7 @@ func TestPanelNavR2N3AsyncRefreshPathRetentionAndFolderCursorContrast(t *testing
 	var hits HitMap
 	a.panels.drawer.drawDrawer(&buf, layout.drawer, layout.drawerGap, &hits)
 	filesBox, _ := allocateDrawerBoxes(layout.drawer, false, false)
-	dirCell := buf.CellAt(filesBox.Min.X+5, filesBox.Min.Y+4)
+	dirCell := buf.CellAt(filesBox.Min.X+5, filesBox.Min.Y+3)
 	if dirCell == nil || !sameColor(dirCell.Style.Fg, a.pal.Text) {
 		t.Fatalf("FILES cursor folder row must use a.pal.Text fg, got %+v", dirCell)
 	}
@@ -497,7 +497,7 @@ func TestPanelNavR2S1S2S3FocusReleaseAndHerdSortTracking(t *testing.T) {
 	a.input.hitmap.Reset()
 	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &a.input.hitmap)
 	_, herdBox := allocateSidebarBoxes(layout.side, 1, false, false)
-	a.input.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: herdBox.Min.X + 3, Y: herdBox.Min.Y + 4, Button: uv.MouseLeft}))
+	a.input.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: herdBox.Min.X + 3, Y: herdBox.Min.Y + 3, Button: uv.MouseLeft}))
 	if a.panels.focus != panelHerd {
 		t.Fatalf("clicking HERD row must focus panelHerd, got %v", a.panels.focus)
 	}
@@ -546,7 +546,7 @@ func TestPanelNavClickAnywhereOnAllFourPanels(t *testing.T) {
 	// Empty interior + inner border clicks without drag on all 4 boxes.
 	click(spBox.Min.X+2, spBox.Max.Y-2)
 	assertFocus("SPACES interior", panelSpaces)
-	click(herdBox.Max.X-1, herdBox.Min.Y+4)
+	click(herdBox.Max.X-1, herdBox.Min.Y+3)
 	assertFocus("HERD right border no-drag", panelHerd)
 	click(filesBox.Min.X, filesBox.Max.Y-2)
 	assertFocus("FILES left border no-drag", panelFiles)
@@ -554,17 +554,17 @@ func TestPanelNavClickAnywhereOnAllFourPanels(t *testing.T) {
 	assertFocus("CHANGES interior", panelChanges)
 
 	// Row clicks on SPACES, HERD, FILES (non-dir file row!), and CHANGES focus & update cursor.
-	click(spBox.Min.X+3, spBox.Min.Y+5) // sp2
+	click(spBox.Min.X+3, spBox.Min.Y+4) // sp2
 	assertFocus("SPACES row", panelSpaces)
 	if a.panels.cursor[panelSpaces] != 1 {
 		t.Fatalf("SPACES row click cursor = %d, want 1", a.panels.cursor[panelSpaces])
 	}
-	click(filesBox.Min.X+3, filesBox.Min.Y+5) // README.md (non-dir)
+	click(filesBox.Min.X+3, filesBox.Min.Y+4) // README.md (non-dir)
 	assertFocus("FILES file row", panelFiles)
 	if a.panels.cursor[panelFiles] != 1 {
 		t.Fatalf("FILES file row click cursor = %d, want 1", a.panels.cursor[panelFiles])
 	}
-	click(changesBox.Min.X+3, changesBox.Min.Y+5) // new.go
+	click(changesBox.Min.X+3, changesBox.Min.Y+4) // new.go
 	assertFocus("CHANGES row", panelChanges)
 	if a.panels.cursor[panelChanges] != 1 {
 		t.Fatalf("CHANGES row click cursor = %d, want 1", a.panels.cursor[panelChanges])

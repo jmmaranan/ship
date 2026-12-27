@@ -126,16 +126,6 @@ func drawRoundedBox(scr uv.Screen, area uv.Rectangle, borderSt, fillSt uv.Style)
 	}
 }
 
-func drawBoxDivider(scr uv.Screen, area uv.Rectangle, y int, borderSt uv.Style) {
-	if area.Dx() < 2 || y <= area.Min.Y || y >= area.Max.Y-1 {
-		return
-	}
-	innerW := area.Dx() - 2
-	drawTextAt(scr, area.Min.X, y, 1, "├", borderSt)
-	drawTextAt(scr, area.Min.X+1, y, innerW, repeatChar('─', innerW), borderSt)
-	drawTextAt(scr, area.Max.X-1, y, 1, "┤", borderSt)
-}
-
 func toShipRect(r uv.Rectangle) ship.Rect {
 	if r.Empty() {
 		return ship.Rect{}

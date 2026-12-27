@@ -159,8 +159,8 @@ func TestOptionABoxedSegmentedTabsAndClickableBlockedBadge(t *testing.T) {
 		topLine := lineText(&buf, 0)
 		midLine := lineText(&buf, 1)
 		botLine := lineText(&buf, 2)
-		if !strings.Contains(topLine, "┬") || !strings.Contains(botLine, "┴") {
-			t.Fatalf("style %s: boxed tab bar missing ┬/┴ toggle joints:\n%s\n%s", style, topLine, botLine)
+		if strings.Contains(topLine, "┬") || strings.Contains(botLine, "┴") {
+			t.Fatalf("style %s: boxed tab bar must omit ┬/┴ toggle joints:\n%s\n%s", style, topLine, botLine)
 		}
 		if !strings.Contains(midLine, "claude") || !strings.Contains(midLine, "api") || !strings.Contains(midLine, "×") {
 			t.Fatalf("style %s: unexpected tab bar %q", style, midLine)

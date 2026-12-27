@@ -410,7 +410,7 @@ func allocateDrawerBoxes(area uv.Rectangle, filesFolded, changesFolded bool) (fi
 	default:
 		minBox := 5
 		if h >= 19 {
-			minBox = 7
+			minBox = 6
 		}
 		fh := max(minBox, h*3/5)
 		if h-fh < minBox {
@@ -440,11 +440,10 @@ func (d *drawerState) drawFilesBox(scr uv.Screen, box uv.Rectangle, hits *HitMap
 	chevX := innerX + innerW - 3
 	drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.filesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
 	hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) { p.filesFolded = !p.filesFolded; a.loop.markFrameDirty() })
-	if p.filesFolded || box.Dy() < 5 {
+	if p.filesFolded || box.Dy() < 4 {
 		return
 	}
 
-	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
 	cx, cy, cw, visible := panelContentRect(box, a.comp.height < 20)
 	if visible <= 0 {
 		return
@@ -534,11 +533,10 @@ func (d *drawerState) drawChangesBox(scr uv.Screen, box uv.Rectangle, hits *HitM
 	chevX := innerX + innerW - 3
 	drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.changesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
 	hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) { p.changesFolded = !p.changesFolded; a.loop.markFrameDirty() })
-	if p.changesFolded || box.Dy() < 5 {
+	if p.changesFolded || box.Dy() < 4 {
 		return
 	}
 
-	drawBoxDivider(scr, box, box.Min.Y+2, borderSt)
 	cx, cy, cw, visible := panelContentRect(box, a.comp.height < 20)
 	if visible <= 0 {
 		return

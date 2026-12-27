@@ -12,12 +12,9 @@ import (
 const sidebarToggleW = 4 // " << " or " >> "
 
 type tabBarFrame struct {
-	box      uv.Rectangle
-	minX     int
-	maxX     int
-	y        int
-	boxed    bool
-	borderSt uv.Style
+	minX int
+	maxX int
+	y    int
 }
 
 type tabRangeDraw struct {
@@ -60,12 +57,9 @@ func (c *outerCompositor) drawTabBar(scr uv.Screen, area uv.Rectangle, hits *Hit
 	}
 
 	frame := tabBarFrame{
-		box:      area,
-		minX:     area.Min.X,
-		maxX:     area.Max.X,
-		y:        area.Min.Y,
-		boxed:    boxed,
-		borderSt: borderSt,
+		minX: area.Min.X,
+		maxX: area.Max.X,
+		y:    area.Min.Y,
 	}
 	if boxed {
 		frame.y = area.Min.Y + 1
@@ -95,8 +89,7 @@ func (c *outerCompositor) drawTabBarLeftToggle(scr uv.Screen, f *tabBarFrame, hi
 		a.syncPaneSizes()
 		a.loop.markFrameDirty()
 	})
-	drawTabSeparator(scr, f.box, f.minX+sidebarToggleW, f.y, f.boxed, f.borderSt)
-	return f.minX + sidebarToggleW + 1
+	return f.minX + sidebarToggleW
 }
 
 func isAllDigits(s string) bool {
@@ -242,7 +235,7 @@ func (c *outerCompositor) drawSegmentedTabs(
 		return
 	}
 	if x < leftMax {
-		x++ // 1-col breathing gap after left " << │" toggle so tabs don't touch │
+		x++ // 1-col breathing gap after left " << " toggle so " <<  [agy]" has 2 spaces
 	}
 	items, activePos := c.measureTabs(machine, activeSpace.Tabs, activeTabID)
 	const plusW = 3 // " + "
@@ -357,21 +350,13 @@ func (c *outerCompositor) drawInactiveTabSegment(scr uv.Screen, seg *tabSegDraw,
 	})
 }
 
-func drawTabSeparator(scr uv.Screen, box uv.Rectangle, x, y int, boxed bool, borderSt uv.Style) {
-	drawTextAt(scr, x, y, 1, "│", borderSt)
-	if boxed {
-		drawTextAt(scr, x, box.Min.Y, 1, "┬", borderSt)
-		drawTextAt(scr, x, box.Max.Y-1, 1, "┴", borderSt)
-	}
-}
-
 func (c *outerCompositor) drawTabBarRight(scr uv.Screen, f *tabBarFrame, hits *HitMap) int {
 	avail := f.maxX - f.minX
 	if avail < sidebarToggleW+1 {
 		return 0
 	}
 	a := c.app
-	// Far-right drawer toggle (" << " when closed, " >> " when open) framed by │.
+	// Far-right drawer toggle (" << " when closed, " >> " when open) without vertical separator.
 	drawerShown := a.panels.isDrawerRendered()
 	chevX := f.maxX - sidebarToggleW
 	drawTextAt(scr, chevX, f.y, sidebarToggleW, sidebarToggleLabel(!drawerShown), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg})
@@ -389,10 +374,6 @@ func (c *outerCompositor) drawTabBarRight(scr uv.Screen, f *tabBarFrame, hits *H
 		a.syncPaneSizes()
 		a.loop.markFrameDirty()
 	})
-	if avail >= sidebarToggleW+5 {
-		drawTabSeparator(scr, f.box, chevX-1, f.y, f.boxed, f.borderSt)
-		return sidebarToggleW + 1
-	}
 	return sidebarToggleW
 }
 
