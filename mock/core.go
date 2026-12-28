@@ -335,6 +335,18 @@ func (c *CoreClient) Attach(ctx context.Context, req ship.AttachRequest) (ship.S
 		delete(c.streams, id)
 		c.mu.Unlock()
 	}
+	addr := t.Address
+	s.onResize = func(cols, rows uint16) {
+		data, _ := json.Marshal(map[string]uint16{"cols": cols, "rows": rows})
+		c.mu.Lock()
+		if cur, ok := c.terminals[addr]; ok {
+			cur.Cols = cols
+			cur.Rows = rows
+			c.terminals[addr] = cur
+		}
+		c.emitEventLocked(&ship.Event{Method: eventMethod, Type: "size", Terminal: addr, Data: data})
+		c.mu.Unlock()
+	}
 	c.streams[ch] = s
 	return s, nil
 }

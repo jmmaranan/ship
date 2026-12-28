@@ -76,6 +76,9 @@ func (s *Session) loadRemoteDoc(machine string, snap DocSnapshot) error {
 	md.Doc = doc
 	md.remoteTerminals = newTerms
 	md.Version = snap.Version
+	if snap.Version > md.knownRemoteVersion {
+		md.knownRemoteVersion = snap.Version
+	}
 	md.Loaded = true
 	md.Dirty = false
 	md.inFlightGen = 0
@@ -194,6 +197,9 @@ func (s *Session) MarkSaved(machine string, saveGen, newVersion uint64) *DocNoti
 	if newVersion > md.Version {
 		md.Version = newVersion
 	}
+	if newVersion > md.knownRemoteVersion {
+		md.knownRemoteVersion = newVersion
+	}
 	if md.inFlightGen == saveGen {
 		if md.inFlightTerminals != nil {
 			md.remoteTerminals = md.inFlightTerminals
@@ -207,7 +213,12 @@ func (s *Session) MarkSaved(machine string, saveGen, newVersion uint64) *DocNoti
 			md.remoteTerminals = collectDocLocalTerminals(&md.Doc)
 		}
 	}
-	return s.popDeferredNotice(md)
+	notice := s.popDeferredNotice(md)
+	if notice == nil && md.Version >= md.knownRemoteVersion {
+		// Orphans that arrived between our own "doc" event and this DocSet reply were deferred.
+		s.adoptOrphansForMachine(machine)
+	}
+	return notice
 }
 
 func (s *Session) popDeferredNotice(md *MachineDoc) *DocNotice {
@@ -295,6 +306,7 @@ func (s *Session) missedDocNotices() []DocNotice {
 	seen := make(map[string]bool)
 	seen[""] = true
 	for name, md := range s.docs {
+		md.knownRemoteVersion = md.Version
 		if md.Loaded {
 			seen[name] = true
 		}
@@ -476,7 +488,7 @@ func (s *Session) adoptTerminal(term *Terminal) {
 	}
 	machine, localID := SplitAddr(term.Address)
 	md, ok := s.docs[machine]
-	if !ok || !md.Loaded || localID == "" {
+	if !ok || !md.Loaded || localID == "" || md.knownRemoteVersion > md.Version {
 		return
 	}
 	if _, _, existing := md.Doc.FindTerminal(localID); existing != nil {

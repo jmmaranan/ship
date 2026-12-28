@@ -47,6 +47,7 @@ type Stream struct {
 	focused        []bool
 	facts          []ship.Display
 	onClose        func(uint32)
+	onResize       func(cols, rows uint16)
 
 	closeOnce sync.Once
 }
@@ -166,11 +167,16 @@ func (s *Stream) Resize(cols, rows uint16) error {
 		}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.ensureOpenLocked("mock.Stream.Resize"); err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	s.resizes = append(s.resizes, ResizeRecord{Cols: cols, Rows: rows})
+	onResize := s.onResize
+	s.mu.Unlock()
+	if onResize != nil {
+		onResize(cols, rows)
+	}
 	return nil
 }
 

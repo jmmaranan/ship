@@ -18,6 +18,7 @@ This specification builds directly on the data structures established in **[001-
 ├── session.go           (pure Session store, crypto/rand IDs, Machine rename/forget, hc ApplyEvent reducer)
 ├── session_sync.go      (CAS in-flight/AbortSave/ApplyRemoteDoc/ForceApplyRemoteDoc, orphan adoption, PendingLabelSyncs)
 ├── session_ops.go       (Session read views and workspace/tab/pane/resize reducer commands)
+├── session_split.go     (SplitSpec, targeted SplitTarget/StackTarget with anchor fallback & pre-adoption relocation)
 ├── session_focus.go     (ActiveCursor, SelectSpace/Tab, FocusNode/Terminal/Dir, CycleFocusedStack, zoom)
 ├── tree_test.go         (unit tests for split/wrap/stack/remove/resize/flatten/navigate/Active invariants)
 ├── solve_test.go        (120x40 exact cell-sum property tests, zoom, stacks, fixed-Px-first & tight viewports)
@@ -253,7 +254,8 @@ func NewSession(opts SessionOptions) *Session
    - `DirtyMachines() []string` — Sorted list of machines (`""` first) with `Loaded && Dirty`.
    - `SnapshotForSave(machine string) (doc LayoutDoc, version, saveGen uint64, ok bool)` — Returns `ok = false` while a save is already in flight (`md.inFlightGen != 0`); otherwise returns a deep `Doc.Clone()`, `Version`, and `saveGen`, marking `inFlightGen = md.gen` and capturing `inFlightTerminals`.
    - `AbortSave(machine string, saveGen uint64) *DocNotice` — Clears `inFlightGen` on non-conflict transport errors while keeping `Dirty == true`, returning a deferred `DocNotice` when clean and a newer remote version arrived.
-   - `MarkSaved(machine string, saveGen, newVersion uint64) *DocNotice` — Always advances `Version` when `newVersion > md.Version`, clears `inFlightGen` for `saveGen`, commits `inFlightTerminals` into `remoteTerminals`, clears `Dirty = false` only when `md.gen == saveGen`, and returns a deferred `DocNotice` when clean and a newer remote version arrived.
+   - `MarkSaved(machine string, saveGen, newVersion uint64) *DocNotice` — Always advances `Version` and `knownRemoteVersion` when `newVersion >` current, clears `inFlightGen` for `saveGen`, commits `inFlightTerminals` into `remoteTerminals`, clears `Dirty = false` only when `md.gen == saveGen`, and returns a deferred `DocNotice` when clean and a newer remote version arrived. When no deferred `DocNotice` exists and `md.Version >= md.knownRemoteVersion`, retries `adoptOrphansForMachine(machine)` so labelled terminals that arrived between our own `"doc"` event and the `DocSet` reply are not skipped.
+   - `knownRemoteVersion` adoption gate — `applyDocEvent` advances `md.knownRemoteVersion` on `"doc"` events matching `s.DocName()`. While `md.knownRemoteVersion > md.Version`, `adoptTerminal` defers adoption so passive viewers do not mount labelled terminals onto a stale layout before the authoritative doc loads.
    - `pendingRemotePrunes` — Remote `"removed"` queues `localID` without mutating `s.docs[machine]` until a fresh `ApplyMachines`/`UpsertMachine` with incoming `State == "connected"` confirms matching `Machine.ID` (`ApplyMachines` forgets absent machines first; any incoming non-empty `State != "connected"` clears queued prunes, and empty-`State` `UpsertMachine` never flushes and clears queued prunes when `0` terminals remain). **Ordering requirement:** `tui/` must issue a fresh `CoreClient.ListMachines` *after* observing a remote `"removed"` event (ignoring any `ListMachines` call started before that event) so `pendingRemotePrunes` flushes deterministically.
    - `inFlightTerminals` & `remoteTerminals` — `SnapshotForSave` captures `inFlightTerminals`; `MarkSaved` commits `inFlightTerminals` into `remoteTerminals` even if newer edits kept `Dirty == true`. Reloading a doc marks externally removed `remoteTerminals` as `dismissed` before orphan adoption.
    - `FlattenTabRoot(root *Node, tabID string) *Node` — Always returns a non-nil split container (converting `nil` or empty nested/stack roots to `&Node{ID: tabID, Type: NodeRow, Children: []*Node{}}`).
@@ -273,8 +275,10 @@ func NewSession(opts SessionOptions) *Session
      - `RenameTab(machine, tabID, name string) bool`
      - `CloseTab(machine, tabID string) (terminalAddrs []string, ok bool)`
      - `SelectTab(machine, spaceID, tabID string) bool`
-     - `SplitFocused(axis NodeType, newTerminalLocalID string) (nodeID string, err error)`
-     - `StackFocused(newTerminalLocalID string) (nodeID string, err error)`
+     - `SplitFocused(axis NodeType, newTerminalLocalID string) (nodeID string, err error)` (delegates to `SplitTarget`)
+     - `SplitTarget(spec *SplitSpec) (nodeID string, err error)` — Mounts `spec.NewTerminal` beside `spec.TargetNodeID` (falling back to `spec.AnchorTerminal` when remote reloads regenerate `Tab.ID`/`Node.ID`s) along `spec.Axis`, relocating any misplaced pre-adopted mount.
+     - `StackFocused(newTerminalLocalID string) (nodeID string, err error)` (delegates to `StackTarget`)
+     - `StackTarget(spec *SplitSpec) (nodeID string, err error)` — Stacks `spec.NewTerminal` onto `spec.TargetNodeID` (with `spec.AnchorTerminal` fallback), relocating any misplaced pre-adopted mount or wrapping the anchor in a 1-child `NodeStack` when `NewTerminal` is empty.
      - `UnstackFocused() bool`
      - `CloseNode(machine, nodeID string) (terminalAddr string, ok bool)`
      - `FocusNode(machine, spaceID, tabID, nodeID string) bool`

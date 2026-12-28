@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ func (s *coreSync) handleTerminalFinished(addr string) {
 	if len(nodeIDs) == 0 {
 		return
 	}
+	s.dropPendingSpawn(addr)
 	for _, nodeID := range nodeIDs {
 		_, _ = a.session.CloseNode(machine, nodeID)
 	}
@@ -36,6 +38,10 @@ func (s *coreSync) handleTerminalFinished(addr string) {
 		delete(a.runtimes, addr)
 	}
 	s.pruneEmptySpacesAndMaybeQuit()
+	s.reconcileAttachments()
+	syncLayoutAndModes(a)
+	a.syncTimers()
+	a.loop.markFrameDirty()
 	// R1(b): only remove records for mounted interactive shells.
 	if !isInteractiveShell(&term) {
 		return
@@ -44,6 +50,25 @@ func (s *coreSync) handleTerminalFinished(addr string) {
 	a.loop.spawnBG(func(ctx context.Context) {
 		_ = client.RemoveTerminal(ctx, addr)
 	})
+}
+
+// syncLayoutAndModes resizes surviving panes to their solved tile rects and
+// syncs outer mouse/keyboard modes to the focused pane. resizeIfNeeded guards
+// unfocused viewers that have yielded size ownership to another peer.
+func syncLayoutAndModes(a *App) {
+	a.syncPaneSizesMode(true)
+	a.comp.updateMouseMode()
+	a.comp.updateKeyboardMode()
+}
+
+func activeTileLayoutKey(a *App) string {
+	paneArea := a.currentBentoLayout().panes
+	tiles, _ := a.session.SolveActiveTabSeam(toShipRect(paneArea))
+	var sb strings.Builder
+	for _, tp := range tiles {
+		fmt.Fprintf(&sb, "%s@%d,%d,%d,%d;", tp.TerminalAddr, tp.Rect.X, tp.Rect.Y, tp.Rect.W, tp.Rect.H)
+	}
+	return sb.String()
 }
 
 func collectMatchingLeafIDs(n *ship.Node, localID, addr string, out *[]string) {

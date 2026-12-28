@@ -23,15 +23,25 @@ const (
 )
 
 type spawnTarget struct {
-	machine   string
-	spaceID   string
-	tabID     string
-	nodeID    string
-	cwd       string
-	spaceName string
-	tabName   string
-	kind      spawnKind
+	machine    string
+	spaceID    string
+	tabID      string
+	nodeID     string
+	anchorTerm string
+	cwd        string
+	spaceName  string
+	tabName    string
+	kind       spawnKind
 }
+
+type pendingSpawn struct {
+	addr        string
+	localID     string
+	target      spawnTarget
+	disposeAddr string
+}
+
+const defaultSpaceName = "space"
 
 func (s *coreSync) actionNewSpace() {
 	a := s.app
@@ -40,7 +50,7 @@ func (s *coreSync) actionNewSpace() {
 	cwd := s.activeCwdOrDefault()
 	name := filepath.Base(cwd)
 	if name == "" || name == "." || name == "/" {
-		name = "space"
+		name = defaultSpaceName
 	}
 	s.spawnTerminalForAction(&spawnTarget{
 		machine:   machine,
@@ -92,12 +102,13 @@ func (s *coreSync) actionSplit(axis ship.NodeType) {
 		kind = spawnSplitCol
 	}
 	s.spawnTerminalForAction(&spawnTarget{
-		machine: machine,
-		spaceID: spaceID,
-		tabID:   tabID,
-		nodeID:  nodeID,
-		cwd:     s.activeCwdOrDefault(),
-		kind:    kind,
+		machine:    machine,
+		spaceID:    spaceID,
+		tabID:      tabID,
+		nodeID:     nodeID,
+		anchorTerm: ship.LocalID(a.activeTerminalAddr(), machine),
+		cwd:        s.activeCwdOrDefault(),
+		kind:       kind,
 	})
 }
 
@@ -109,12 +120,13 @@ func (s *coreSync) actionStack() {
 		return
 	}
 	s.spawnTerminalForAction(&spawnTarget{
-		machine: machine,
-		spaceID: spaceID,
-		tabID:   tabID,
-		nodeID:  nodeID,
-		cwd:     s.activeCwdOrDefault(),
-		kind:    spawnStack,
+		machine:    machine,
+		spaceID:    spaceID,
+		tabID:      tabID,
+		nodeID:     nodeID,
+		anchorTerm: ship.LocalID(a.activeTerminalAddr(), machine),
+		cwd:        s.activeCwdOrDefault(),
+		kind:       spawnStack,
 	})
 }
 
@@ -125,12 +137,13 @@ func (s *coreSync) respawnFocusedPane() {
 		return
 	}
 	s.spawnTerminalForAction(&spawnTarget{
-		machine: machine,
-		spaceID: spaceID,
-		tabID:   tabID,
-		nodeID:  nodeID,
-		cwd:     s.activeCwdOrDefault(),
-		kind:    spawnRespawn,
+		machine:    machine,
+		spaceID:    spaceID,
+		tabID:      tabID,
+		nodeID:     nodeID,
+		anchorTerm: ship.LocalID(a.activeTerminalAddr(), machine),
+		cwd:        s.activeCwdOrDefault(),
+		kind:       spawnRespawn,
 	})
 }
 
@@ -157,23 +170,15 @@ func (s *coreSync) spawnTerminalForAction(target *spawnTarget) {
 	a := s.app
 	disp := envDisplay(&a.pal, 8, 16)
 	cols, rows := s.initialSpawnSize(target)
-	labels := map[string]string{}
-	if target.spaceID != "" {
-		labels[ship.LabelSpace] = target.spaceID
-	}
-	if target.tabID != "" {
-		labels[ship.LabelTab] = target.tabID
-	}
-	if where := spawnWhereLabel(target); where != "" {
-		labels[ship.LabelWhere] = where
-	}
 	req := ship.RunRequest{
 		Cwd:     target.cwd,
 		On:      target.machine,
 		Caller:  a.opts.Caller,
 		Size:    &ship.InitialSize{Cols: safeUint16(cols), Rows: safeUint16(rows)},
 		Display: &disp,
-		Labels:  labels,
+		// Omit placement labels at spawn time so passive viewers do not pre-adopt
+		// 'created' into a wrong pane/axis before our authoritative LayoutDoc saves;
+		// dispatchLabelSyncs pushes herdr.space/herdr.tab/where once DocSet commits.
 		// R2: keep Rm false so daemon restarts preserve saved layouts;
 		// mounted interactive shells are removed on "finished" in handleTerminalFinished.
 		Rm: false,
@@ -204,48 +209,232 @@ func (s *coreSync) spawnTerminalForAction(target *spawnTarget) {
 	})
 }
 
-func spawnWhereLabel(target *spawnTarget) string {
-	switch {
-	case target.spaceID != "" && target.tabID != "":
-		return target.spaceID + "/" + target.tabID
-	case target.spaceID != "":
-		return target.spaceID
-	default:
-		return ""
-	}
-}
-
 func (s *coreSync) mountSpawnedTerminal(target *spawnTarget, term *ship.Terminal) {
 	a := s.app
+	checkTerm := term
+	if latest, ok := a.session.Terminal(term.Address); ok {
+		checkTerm = &latest
+	}
+	if !checkTerm.IsLive() && shouldAutoCloseFinished(checkTerm) {
+		if isInteractiveShell(checkTerm) {
+			tAddr := term.Address
+			client := s.client
+			a.loop.spawnBG(func(ctx context.Context) {
+				_ = client.RemoveTerminal(ctx, tAddr)
+			})
+		}
+		s.pruneEmptySpacesAndMaybeQuit()
+		return
+	}
 	localID := ship.LocalID(term.Address, target.machine)
+	s.recordPendingSpawn(term.Address, localID, target)
+	s.applySpawnTarget(target, localID)
+	if s.totalSpacesCount() > 0 {
+		s.hadSpaces = true
+	}
+	s.reconcileAttachments()
+	a.syncPaneSizes()
+	s.flushDirtyDocs()
+	a.syncTimers()
+	a.loop.markFrameDirty()
+}
+
+func (s *coreSync) applySpawnTarget(target *spawnTarget, localID string) {
+	a := s.app
 	switch target.kind {
 	case spawnNewSpace:
 		a.session.CreateSpaceWithIDs(target.machine, target.spaceID, target.spaceName, target.cwd, target.tabID, target.tabName, localID)
 	case spawnNewTab:
 		a.session.CreateTabWithID(target.machine, target.spaceID, target.tabID, target.tabName, localID)
 	case spawnSplitRow:
-		_, _ = a.session.SplitFocused(ship.NodeRow, localID)
+		_, _ = a.session.SplitTarget(&ship.SplitSpec{
+			Machine:        target.machine,
+			SpaceID:        target.spaceID,
+			TabID:          target.tabID,
+			TargetNodeID:   target.nodeID,
+			AnchorTerminal: target.anchorTerm,
+			Axis:           ship.NodeRow,
+			NewTerminal:    localID,
+		})
 	case spawnSplitCol:
-		_, _ = a.session.SplitFocused(ship.NodeColumn, localID)
+		_, _ = a.session.SplitTarget(&ship.SplitSpec{
+			Machine:        target.machine,
+			SpaceID:        target.spaceID,
+			TabID:          target.tabID,
+			TargetNodeID:   target.nodeID,
+			AnchorTerminal: target.anchorTerm,
+			Axis:           ship.NodeColumn,
+			NewTerminal:    localID,
+		})
 	case spawnStack:
-		_, _ = a.session.StackFocused(localID)
+		_, _ = a.session.StackTarget(&ship.SplitSpec{
+			Machine:        target.machine,
+			SpaceID:        target.spaceID,
+			TabID:          target.tabID,
+			TargetNodeID:   target.nodeID,
+			AnchorTerminal: target.anchorTerm,
+			NewTerminal:    localID,
+		})
 	case spawnRespawn:
-		s.replaceLeafTerminal(target.machine, target.nodeID, localID)
+		s.replaceLeafTerminal(target, localID)
 	}
-	if s.totalSpacesCount() > 0 {
-		s.hadSpaces = true
+	if isTerminalMounted(a.session, target.machine, localID) {
+		return
 	}
-	s.reconcileAttachments()
-	a.syncPaneSizes()
-	a.syncTimers()
-	a.loop.markFrameDirty()
+	// The target tab or space vanished while RunTerminal was in flight:
+	// fall back to a fresh tab, or a fresh space, so the shell is never lost.
+	a.session.CreateTabWithID(target.machine, target.spaceID, target.tabID, fallbackTabName(a.session, target), localID)
+	if isTerminalMounted(a.session, target.machine, localID) {
+		return
+	}
+	a.session.CreateSpaceWithIDs(target.machine, target.spaceID, fallbackSpaceName(target), target.cwd, target.tabID, fallbackTabName(a.session, target), localID)
 }
 
-func (s *coreSync) replaceLeafTerminal(machine, nodeID, newLocalID string) {
-	oldAddr, ok := s.app.session.ReplaceNodeTerminal(machine, nodeID, newLocalID)
-	if ok && oldAddr != "" && oldAddr != ship.QualifyAddr(newLocalID, machine) {
-		s.disposeTerminals([]string{oldAddr})
+func isTerminalMounted(sess *ship.Session, machine, localID string) bool {
+	md, ok := sess.Doc(machine)
+	if !ok {
+		return false
 	}
+	_, _, n := md.Doc.FindTerminal(localID)
+	return n != nil
+}
+
+func fallbackSpaceName(target *spawnTarget) string {
+	if target.spaceName != "" {
+		return target.spaceName
+	}
+	name := filepath.Base(target.cwd)
+	if name == "" || name == "." || name == "/" {
+		return defaultSpaceName
+	}
+	return name
+}
+
+func fallbackTabName(sess *ship.Session, target *spawnTarget) string {
+	if target.tabName != "" {
+		return target.tabName
+	}
+	if md, ok := sess.Doc(target.machine); ok {
+		for i := range md.Doc.Spaces {
+			if md.Doc.Spaces[i].ID == target.spaceID {
+				return strconv.Itoa(len(md.Doc.Spaces[i].Tabs) + 1)
+			}
+		}
+	}
+	return "1"
+}
+
+func (s *coreSync) recordPendingSpawn(addr, localID string, target *spawnTarget) {
+	for i := range s.pendingSpawns {
+		if s.pendingSpawns[i].addr == addr {
+			s.pendingSpawns[i].localID = localID
+			s.pendingSpawns[i].target = *target
+			return
+		}
+	}
+	s.pendingSpawns = append(s.pendingSpawns, pendingSpawn{
+		addr:    addr,
+		localID: localID,
+		target:  *target,
+	})
+}
+
+func (s *coreSync) dropPendingSpawn(addr string) {
+	out := s.pendingSpawns[:0]
+	for i := range s.pendingSpawns {
+		if s.pendingSpawns[i].addr != addr {
+			out = append(out, s.pendingSpawns[i])
+		}
+	}
+	s.pendingSpawns = out
+}
+
+func (s *coreSync) clearCommittedPendingSpawns(machine string, savedDoc *ship.LayoutDoc) {
+	var toDispose []string
+	out := s.pendingSpawns[:0]
+	for i := range s.pendingSpawns {
+		ps := &s.pendingSpawns[i]
+		if ps.target.machine == machine {
+			if _, _, n := savedDoc.FindTerminal(ps.localID); n != nil {
+				if ps.disposeAddr != "" {
+					toDispose = append(toDispose, ps.disposeAddr)
+				}
+				continue
+			}
+		}
+		out = append(out, *ps)
+	}
+	s.pendingSpawns = out
+	if len(toDispose) > 0 {
+		s.disposeTerminals(toDispose)
+	}
+}
+
+func (s *coreSync) hasPendingSpawnsForMachine(machine string) bool {
+	for i := range s.pendingSpawns {
+		if s.pendingSpawns[i].target.machine == machine {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *coreSync) reapplyPendingSpawns(machine string) bool {
+	a := s.app
+	var toApply []int
+	out := s.pendingSpawns[:0]
+	for i := range s.pendingSpawns {
+		ps := s.pendingSpawns[i]
+		if ps.target.machine != machine {
+			out = append(out, ps)
+			continue
+		}
+		if term, ok := a.session.Terminal(ps.addr); ok && !term.IsLive() && shouldAutoCloseFinished(&term) {
+			continue
+		}
+		toApply = append(toApply, len(out))
+		out = append(out, ps)
+	}
+	s.pendingSpawns = out
+	for _, idx := range toApply {
+		ps := s.pendingSpawns[idx]
+		s.applySpawnTarget(&ps.target, ps.localID)
+	}
+	return len(toApply) > 0
+}
+
+func (s *coreSync) replaceLeafTerminal(target *spawnTarget, newLocalID string) {
+	oldAddr, ok := s.app.session.ReplaceNodeTerminal(target.machine, target.nodeID, newLocalID)
+	if !ok && target.anchorTerm != "" {
+		if md, exists := s.app.session.Doc(target.machine); exists {
+			if _, _, existing := md.Doc.FindTerminal(target.anchorTerm); existing != nil {
+				oldAddr, ok = s.app.session.ReplaceNodeTerminal(target.machine, existing.ID, newLocalID)
+			}
+		}
+	}
+	if !ok {
+		_, _ = s.app.session.SplitTarget(&ship.SplitSpec{
+			Machine:     target.machine,
+			SpaceID:     target.spaceID,
+			TabID:       target.tabID,
+			Axis:        ship.NodeRow,
+			NewTerminal: newLocalID,
+		})
+		return
+	}
+	newAddr := ship.QualifyAddr(newLocalID, target.machine)
+	if oldAddr == "" || oldAddr == newAddr {
+		return
+	}
+	// Defer disposing the replaced terminal until DocSet commits so a CAS
+	// conflict refetch cannot prune the anchor leaf before reapplyPendingSpawns.
+	for i := range s.pendingSpawns {
+		if s.pendingSpawns[i].addr == newAddr {
+			s.pendingSpawns[i].disposeAddr = oldAddr
+			return
+		}
+	}
+	s.disposeTerminals([]string{oldAddr})
 }
 
 func (s *coreSync) closeFocusedPane() {
@@ -361,6 +550,7 @@ func (s *coreSync) disposeTerminals(addrs []string) {
 	a := s.app
 	client := s.client
 	for _, addr := range addrs {
+		s.dropPendingSpawn(addr)
 		if rt, ok := a.runtimes[addr]; ok {
 			rt.close()
 			delete(a.runtimes, addr)

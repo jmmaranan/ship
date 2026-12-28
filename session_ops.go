@@ -382,49 +382,17 @@ const opSplitFocused = "session.SplitFocused"
 // (relocating a pre-adopted mount if it sits elsewhere), clearing tab zoom, and
 // focusing the new leaf.
 func (s *Session) SplitFocused(axis NodeType, newTerminalLocalID string) (nodeID string, err error) {
-	md, tb := s.activeLocation()
-	if tb == nil {
-		return "", &Error{Kind: ErrNotFound, Op: opSplitFocused, Message: "no active tab"}
+	if _, tb := s.activeLocation(); tb == nil {
+		return "", &Error{Kind: ErrNotFound, Op: opSplitFocused, Message: msgNoActiveTab}
 	}
-	if !isSplitNode(axis) {
-		return "", &Error{Kind: ErrInvalid, Op: opSplitFocused, Message: "axis must be row or column"}
-	}
-	if existingID, reused := s.relocateOrReuseExisting(md, newTerminalLocalID); reused {
-		return existingID, nil
-	}
-	_, tb = s.activeLocation()
-	if tb == nil {
-		return "", &Error{Kind: ErrNotFound, Op: opSplitFocused, Message: "no active tab"}
-	}
-	nodeID = s.nextID("nd", &md.Doc)
-	leaf := &Node{
-		ID:      nodeID,
-		Type:    NodeBlock,
-		Content: &NodeContent{Terminal: newTerminalLocalID},
-	}
-	if mountErr := s.mountSplitLeaf(md, tb, axis, leaf); mountErr != nil {
-		return "", mountErr
-	}
-	delete(s.zoomNodeByTab, zoomKey(s.activeMachine, tb.ID))
-	s.activeNodeID = nodeID
-	s.markDirty(md)
-	return nodeID, nil
-}
-
-func (s *Session) relocateOrReuseExisting(md *MachineDoc, localID string) (string, bool) {
-	if localID == "" {
-		return "", false
-	}
-	delete(s.dismissed, QualifyAddr(localID, s.activeMachine))
-	_, _, existing := md.Doc.FindTerminal(localID)
-	if existing == nil {
-		return "", false
-	}
-	if existing.ID == s.activeNodeID {
-		return existing.ID, true
-	}
-	s.removeNodeWithoutDismiss(s.activeMachine, md, existing.ID)
-	return "", false
+	return s.SplitTarget(&SplitSpec{
+		Machine:      s.activeMachine,
+		SpaceID:      s.activeSpaceID,
+		TabID:        s.activeTabID,
+		TargetNodeID: s.activeNodeID,
+		Axis:         axis,
+		NewTerminal:  newTerminalLocalID,
+	})
 }
 
 func (s *Session) removeNodeWithoutDismiss(machine string, md *MachineDoc, nodeID string) {
@@ -438,62 +406,20 @@ func (s *Session) removeNodeWithoutDismiss(machine string, md *MachineDoc, nodeI
 	}
 }
 
-func (s *Session) mountSplitLeaf(md *MachineDoc, tb *Tab, axis NodeType, leaf *Node) error {
-	if tb.Root == nil || len(tb.Root.Children) == 0 {
-		tb.Root = newTabRoot(tb.ID, leaf)
-		return nil
-	}
-	targetID := s.activeNodeID
-	if targetID == "" {
-		if activeLeaf := tb.Root.DescendFocus(); activeLeaf != nil {
-			targetID = activeLeaf.ID
-		}
-	}
-	newRoot, splitErr := InsertOrWrapSplit(tb.Root, targetID, axis, s.nextID("nd", &md.Doc), leaf)
-	if splitErr != nil {
-		return splitErr
-	}
-	tb.Root = newRoot
-	return nil
-}
-
 // StackFocused stacks newTerminalLocalID onto the active pane (relocating a pre-adopted
 // mount if it sits elsewhere, or converting the active pane into a 1-child NodeStack
 // when newTerminalLocalID is empty).
 func (s *Session) StackFocused(newTerminalLocalID string) (nodeID string, err error) {
-	md, tb := s.activeLocation()
-	if tb == nil || tb.Root == nil || s.activeNodeID == "" {
-		return "", &Error{Kind: ErrNotFound, Op: "session.StackFocused", Message: "no active pane"}
+	if _, tb := s.activeLocation(); tb == nil || tb.Root == nil || s.activeNodeID == "" {
+		return "", &Error{Kind: ErrNotFound, Op: "session.StackFocused", Message: msgNoActivePane}
 	}
-	var leaf *Node
-	if newTerminalLocalID != "" {
-		if existingID, reused := s.relocateOrReuseExisting(md, newTerminalLocalID); reused {
-			return existingID, nil
-		}
-		_, tb = s.activeLocation()
-		if tb == nil || tb.Root == nil || s.activeNodeID == "" {
-			return "", &Error{Kind: ErrNotFound, Op: "session.StackFocused", Message: "no active pane"}
-		}
-		nodeID = s.nextID("nd", &md.Doc)
-		leaf = &Node{
-			ID:      nodeID,
-			Type:    NodeBlock,
-			Content: &NodeContent{Terminal: newTerminalLocalID},
-		}
-	}
-	newRoot, stackErr := StackNode(tb.Root, s.activeNodeID, s.nextID("nd", &md.Doc), leaf)
-	if stackErr != nil {
-		return "", stackErr
-	}
-	tb.Root = newRoot
-	delete(s.zoomNodeByTab, zoomKey(s.activeMachine, tb.ID))
-	if leaf != nil {
-		s.activeNodeID = nodeID
-	} else {
-		nodeID = s.activeNodeID
-	}
-	s.markDirty(md)
-	return nodeID, nil
+	return s.StackTarget(&SplitSpec{
+		Machine:      s.activeMachine,
+		SpaceID:      s.activeSpaceID,
+		TabID:        s.activeTabID,
+		TargetNodeID: s.activeNodeID,
+		NewTerminal:  newTerminalLocalID,
+	})
 }
 
 // UnstackFocused converts the active pane's enclosing NodeStack back into tiled panes.

@@ -36,6 +36,7 @@ type coreSync struct {
 	labelSyncSent       map[string]string
 	seenSentTurn        map[string]uint64
 	inFlightSpaceSpawns map[string]int
+	pendingSpawns       []pendingSpawn
 	hadSpaces           bool
 	localDocLoaded      bool
 	autoSpawned         bool
@@ -191,6 +192,11 @@ func (s *coreSync) finishReconnect(newClient ship.CoreClient) {
 
 func (s *coreSync) applyCoreEvent(ev *ship.Event) {
 	a := s.app
+	checkLayout := ev.Method == "missed" || (ev.Method == "event" && (ev.Type == "removed" || ev.Type == "created" || ev.Type == "labels"))
+	var beforeLayout string
+	if checkLayout {
+		beforeLayout = activeTileLayoutKey(a)
+	}
 	notices, err := a.session.ApplyEvent(ev)
 	if err != nil {
 		a.showToastNow(fmt.Sprintf("Event error: %v", err), true)
@@ -210,6 +216,9 @@ func (s *coreSync) applyCoreEvent(ev *ship.Event) {
 		s.handleCoreTerminalEvent(ev)
 	}
 	s.reconcileAttachments()
+	if checkLayout && activeTileLayoutKey(a) != beforeLayout {
+		syncLayoutAndModes(a)
+	}
 	a.syncTimers()
 	a.loop.markFrameDirty()
 }
@@ -244,6 +253,7 @@ func (s *coreSync) handleCoreTerminalEvent(ev *ship.Event) {
 	case "finished":
 		s.handleTerminalFinished(ev.Terminal)
 	case "removed":
+		s.dropPendingSpawn(ev.Terminal)
 		if m, _ := ship.SplitAddr(ev.Terminal); m != "" {
 			s.fetchMachines()
 		}
@@ -373,9 +383,18 @@ func (s *coreSync) retryFailedDocGets() {
 
 func (s *coreSync) applyFetchedDoc(machine string, snap ship.DocSnapshot) {
 	a := s.app
-	if _, err := a.session.ApplyRemoteDoc(machine, snap); err != nil {
+	beforeLayout := activeTileLayoutKey(a)
+	focused := a.session.ActiveTerminalAddr()
+	applied, err := a.session.ApplyRemoteDoc(machine, snap)
+	if err != nil {
 		a.showToastNow(fmt.Sprintf("Doc apply error: %v", err), true)
 		return
+	}
+	if applied && s.reapplyPendingSpawns(machine) {
+		if focused != "" {
+			a.session.FocusTerminal(focused)
+		}
+		s.flushDirtyDocs()
 	}
 	if snap.Version < s.maxSeenDocVersion[machine] {
 		if s.docFollowupTries[machine] < maxDocFollowupTries {
@@ -393,6 +412,9 @@ func (s *coreSync) applyFetchedDoc(machine string, snap ship.DocSnapshot) {
 		s.hadSpaces = true
 	}
 	s.reconcileAttachments()
+	if applied && activeTileLayoutKey(a) != beforeLayout {
+		syncLayoutAndModes(a)
+	}
 	a.syncTimers()
 	a.loop.markFrameDirty()
 }
@@ -486,11 +508,47 @@ func (s *coreSync) waitInFlightDocSavesAndFlush() {
 		}
 		newVer, err := s.client.DocSet(ctx, a.session.DocName(), machine, doc, ver)
 		if err == nil {
+			s.clearCommittedPendingSpawns(machine, &doc)
 			a.session.MarkSaved(machine, saveGen, newVer)
 		} else {
 			a.session.AbortSave(machine, saveGen)
 		}
 	}
+	for i := range s.pendingSpawns {
+		labels := pendingSpawnFallbackLabels(a.session, &s.pendingSpawns[i])
+		_, _ = s.client.SetLabels(ctx, s.pendingSpawns[i].addr, labels)
+	}
+}
+
+func pendingSpawnFallbackLabels(sess *ship.Session, ps *pendingSpawn) map[string]string {
+	spID, tbID := ps.target.spaceID, ps.target.tabID
+	spName := fallbackSpaceName(&ps.target)
+	tbName := ps.target.tabName
+	if tbName == "" {
+		tbName = "1"
+	}
+	if md, ok := sess.Doc(ps.target.machine); ok {
+		spID, tbID, spName, tbName = resolveMountedLabels(&md.Doc, ps.localID, spID, tbID, spName, tbName)
+	}
+	return map[string]string{
+		ship.LabelSpace: spID,
+		ship.LabelTab:   tbID,
+		ship.LabelWhere: spName + " / " + tbName,
+	}
+}
+
+func resolveMountedLabels(doc *ship.LayoutDoc, localID, spID, tbID, spName, tbName string) (outSpID, outTbID, outSpName, outTbName string) {
+	sp, tb, n := doc.FindTerminal(localID)
+	if n == nil || sp == nil || tb == nil {
+		return spID, tbID, spName, tbName
+	}
+	if sp.Name != "" {
+		spName = sp.Name
+	}
+	if tb.Name != "" {
+		tbName = tb.Name
+	}
+	return sp.ID, tb.ID, spName, tbName
 }
 
 func (s *coreSync) saveDocAsync(machine string, doc ship.LayoutDoc, ver, saveGen uint64) {
@@ -502,25 +560,28 @@ func (s *coreSync) saveDocAsync(machine string, doc ship.LayoutDoc, ver, saveGen
 		newVer, err := client.DocSet(ctx, docName, machine, doc, ver)
 		a.loop.post(func() { //nolint:contextcheck // single-writer loop dispatches RPCs on App's bgCtx
 			s.docSaveInFlight--
-			if err == nil {
-				s.docConflictTries[machine] = 0
-				delete(s.docSaveBackoff, machine)
-				delete(s.docSaveRetryAt, machine)
-				delete(s.docSaveToasted, machine)
-				if notice := a.session.MarkSaved(machine, saveGen, newVer); notice != nil {
-					if notice.Version > s.maxSeenDocVersion[machine] {
-						s.maxSeenDocVersion[machine] = notice.Version
-					}
-					s.fetchDoc(machine)
+			if err != nil {
+				if ship.IsErrorKind(err, ship.ErrConflict) {
+					s.handleDocConflict(machine, saveGen)
+					return
 				}
-				a.syncTimers()
+				s.handleDocSaveFailure(machine, saveGen, err)
 				return
 			}
-			if ship.IsErrorKind(err, ship.ErrConflict) {
-				s.handleDocConflict(machine, saveGen)
-				return
+			s.docConflictTries[machine] = 0
+			delete(s.docSaveBackoff, machine)
+			delete(s.docSaveRetryAt, machine)
+			delete(s.docSaveToasted, machine)
+			s.clearCommittedPendingSpawns(machine, &doc)
+			if notice := a.session.MarkSaved(machine, saveGen, newVer); notice != nil {
+				if notice.Version > s.maxSeenDocVersion[machine] {
+					s.maxSeenDocVersion[machine] = notice.Version
+				}
+				s.fetchDoc(machine)
+			} else if s.hasPendingSpawnsForMachine(machine) {
+				s.flushDirtyDocs()
 			}
-			s.handleDocSaveFailure(machine, saveGen, err)
+			a.syncTimers()
 		})
 	})
 }
@@ -562,11 +623,22 @@ func (s *coreSync) handleDocConflict(machine string, saveGen uint64) {
 				a.showToastNow(fmt.Sprintf("Conflict refetch failed: %v", err), true)
 				return
 			}
+			beforeLayout := activeTileLayoutKey(a)
+			focused := a.session.ActiveTerminalAddr()
 			if err := a.session.ForceApplyRemoteDoc(machine, snap); err != nil {
 				a.showToastNow(fmt.Sprintf("ForceApplyRemoteDoc failed: %v", err), true)
 				return
 			}
+			if s.reapplyPendingSpawns(machine) {
+				if focused != "" {
+					a.session.FocusTerminal(focused)
+				}
+				s.flushDirtyDocs()
+			}
 			s.reconcileAttachments()
+			if activeTileLayoutKey(a) != beforeLayout {
+				syncLayoutAndModes(a)
+			}
 			a.syncTimers()
 			a.loop.markFrameDirty()
 		})
@@ -577,6 +649,10 @@ func (s *coreSync) dispatchLabelSyncs() {
 	a := s.app
 	client := s.client
 	for _, ls := range a.session.PendingLabelSyncs() {
+		machine, _ := ship.SplitAddr(ls.Terminal)
+		if md, ok := a.session.Doc(machine); ok && (md.Dirty || s.hasPendingSpawnsForMachine(machine)) {
+			continue
+		}
 		if s.labelSyncInFlight[ls.Terminal] {
 			continue
 		}

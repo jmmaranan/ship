@@ -19,11 +19,12 @@ type MachineDoc struct {
 	Loaded    bool
 	Dirty     bool
 
-	gen               uint64
-	inFlightGen       uint64
-	inFlightTerminals map[string]bool
-	deferredVersion   uint64
-	remoteTerminals   map[string]bool
+	gen                uint64
+	inFlightGen        uint64
+	inFlightTerminals  map[string]bool
+	deferredVersion    uint64
+	knownRemoteVersion uint64
+	remoteTerminals    map[string]bool
 }
 
 // LabelSync describes desired herdr.space / herdr.tab / where labels to push via SetLabels.
@@ -665,21 +666,33 @@ func (s *Session) applyDocEvent(ev *Event) (*DocNotice, error) {
 	if delta.Name != s.docName {
 		return nil, nil
 	}
-	md := s.docs[ev.Machine]
-	if md != nil && md.Loaded && delta.Version <= md.Version {
+	if !recordRemoteDocVersion(s.docs[ev.Machine], delta.Version) {
 		return nil, nil
-	}
-	if (md == nil || !md.Loaded) && delta.Version == 0 {
-		return nil, nil
-	}
-	if md != nil && md.Loaded && (md.Dirty || md.inFlightGen != 0) && delta.Version > md.deferredVersion {
-		md.deferredVersion = delta.Version
 	}
 	return &DocNotice{
 		Machine: ev.Machine,
 		Name:    delta.Name,
 		Version: delta.Version,
 	}, nil
+}
+
+func recordRemoteDocVersion(md *MachineDoc, version uint64) bool {
+	if md == nil {
+		return version != 0
+	}
+	if version > md.knownRemoteVersion {
+		md.knownRemoteVersion = version
+	}
+	if !md.Loaded {
+		return version != 0
+	}
+	if version <= md.Version {
+		return false
+	}
+	if (md.Dirty || md.inFlightGen != 0) && version > md.deferredVersion {
+		md.deferredVersion = version
+	}
+	return true
 }
 
 func cloneMachine(m *Machine) Machine {
