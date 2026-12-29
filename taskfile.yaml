@@ -38,11 +38,14 @@ tasks:
   #    and golang.org/x/sys/unix (checked on both host Linux and darwin/arm64).
   # 4. Subpackage ./toml imports only stdlib, github.com/jmmaranan/ship, and
   #    github.com/BurntSushi/toml.
-  # 5. Subpackage ./tui imports only stdlib, github.com/jmmaranan/ship, ./vt,
+# 5. Subpackage ./preview imports only stdlib, github.com/jmmaranan/ship,
+#    charm.land/glamour/v2(/...), golang.org/x/net/html,
+#    golang.org/x/image/webp, github.com/alecthomas/chroma/v2(/...), and github.com/charmbracelet/x/ansi(/...).
+  # 6. Subpackage ./tui imports only stdlib, github.com/jmmaranan/ship, ./vt, ./preview,
   #    ultraviolet(/...), x/ansi(/...), and lipgloss/v2(/...) (external tests may
   #    also import ./mock and ./hc for integration tests).
-  # 6. Composition root ./cmd/ship imports only stdlib, ship, ./hc, ./toml, and ./tui.
-  # 7. Every .go file stays at or below the MAX_LOC (800-line) ceiling.
+  # 7. Composition root ./cmd/ship imports only stdlib, ship, ./hc, ./toml, and ./tui.
+  # 8. Every .go file stays at or below the MAX_LOC (800-line) ceiling.
   layout:check:
     desc: Verify inward import DAG and <= 800 LOC file cap
     cmds:
@@ -146,9 +149,41 @@ tasks:
           fi
         fi
       - |
+        if [ -d ./preview ]; then
+          prev_allow='^({{.MODULE}}|charm\.land/glamour/v2(/.*)?|golang\.org/x/net/html|golang\.org/x/image/webp|github\.com/alecthomas/chroma/v2(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?)$'
+          prev_xallow='^({{.MODULE}}|{{.MODULE}}/preview|charm\.land/glamour/v2(/.*)?|golang\.org/x/net/html|golang\.org/x/image/webp|github\.com/alecthomas/chroma/v2(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?)$'
+          for target in "" "GOOS=darwin GOARCH=arm64"; do
+            if [ -n "$target" ]; then
+              prev_imp="$(env $target go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./preview)"
+            else
+              prev_imp="$(go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./preview)"
+            fi
+            bad_prev="$(printf '%s\n' "$prev_imp" | grep '\.' | grep -vxE "$prev_allow" || true)"
+            if [ -n "$bad_prev" ]; then
+              echo "Subpackage ./preview ($target) has disallowed imports:"
+              echo "$bad_prev"
+              exit 1
+            fi
+          done
+          prev_test="$(go list -f '{{ "{{range .TestImports}}{{.}}\n{{end}}" }}' ./preview)"
+          bad_prev_t="$(printf '%s\n' "$prev_test" | grep '\.' | grep -vxE "$prev_allow" || true)"
+          if [ -n "$bad_prev_t" ]; then
+            echo "Internal tests in ./preview have disallowed imports:"
+            echo "$bad_prev_t"
+            exit 1
+          fi
+          prev_xtest="$(go list -f '{{ "{{range .XTestImports}}{{.}}\n{{end}}" }}' ./preview)"
+          bad_prev_x="$(printf '%s\n' "$prev_xtest" | grep '\.' | grep -vxE "$prev_xallow" || true)"
+          if [ -n "$bad_prev_x" ]; then
+            echo "External tests in ./preview have disallowed imports:"
+            echo "$bad_prev_x"
+            exit 1
+          fi
+        fi
+      - |
         if [ -d ./tui ]; then
-          tui_allow='^({{.MODULE}}|{{.MODULE}}/vt|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|charm\.land/lipgloss/v2(/.*)?)$'
-          tui_xallow='^({{.MODULE}}|{{.MODULE}}/(vt|tui|mock|hc)|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|charm\.land/lipgloss/v2(/.*)?)$'
+          tui_allow='^({{.MODULE}}|{{.MODULE}}/vt|{{.MODULE}}/preview|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|charm\.land/lipgloss/v2(/.*)?)$'
+          tui_xallow='^({{.MODULE}}|{{.MODULE}}/(vt|preview|tui|mock|hc)|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|charm\.land/lipgloss/v2(/.*)?)$'
           for target in "" "GOOS=darwin GOARCH=arm64"; do
             if [ -n "$target" ]; then
               tui_imp="$(env $target go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./tui)"

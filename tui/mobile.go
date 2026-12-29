@@ -193,6 +193,9 @@ func (c *outerCompositor) cycleMobilePane(delta int) {
 func (c *outerCompositor) drawMobileView(scr uv.Screen, layout *bentoLayout, hits *HitMap) (visPanes []visiblePanePlacement, cur *uv.Cursor) {
 	a := c.app
 	p := &a.panels
+	if p.focus != panelFileViewer && p.drawer.viewer.imgHostID != 0 {
+		p.drawer.viewer.clearKittyImage()
+	}
 	switch p.focus {
 	case panelSpaces:
 		updateRuntimeVisibility(a.runtimes, nil)
@@ -212,6 +215,10 @@ func (c *outerCompositor) drawMobileView(scr uv.Screen, layout *bentoLayout, hit
 		updateRuntimeVisibility(a.runtimes, nil)
 		p.drawer.maybeRefresh()
 		p.drawer.drawChangesBox(scr, layout.mobilePanel, hits)
+		return nil, nil
+	case panelFileViewer:
+		updateRuntimeVisibility(a.runtimes, nil)
+		p.drawer.viewer.drawBox(scr, layout.mobilePanel, hits)
 		return nil, nil
 	default:
 		c.drawTabBar(scr, layout.tabBar, hits)

@@ -112,15 +112,18 @@ func TestPanelNavFilesTreeHJKLAndArrowNavigation(t *testing.T) {
 	// Right on already-expanded folder steps into first child ("pkg/sub").
 	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyRight}))
 	assertCursorRel("pkg/sub")
-	// j moves to "pkg/leaf.go"; Enter on file shows non-error toast with relPath.
+	// j moves to "pkg/leaf.go"; Enter on file opens in-app file viewer.
 	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'j'}))
 	assertCursorRel("pkg/leaf.go")
 	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
-	if a.toast.text != "pkg/leaf.go" || a.toast.isError {
-		t.Fatalf("Enter on file expected non-error toast pkg/leaf.go, got %+v", a.toast)
+	if !a.panels.drawer.viewer.open || a.panels.drawer.viewer.relPath != "pkg/leaf.go" || a.panels.focus != panelFileViewer {
+		t.Fatalf("Enter on file expected viewer open on pkg/leaf.go, got open=%v rel=%q focus=%v", a.panels.drawer.viewer.open, a.panels.drawer.viewer.relPath, a.panels.focus)
 	}
-
-	// h on nested child jumps to parent dir ("pkg"), then Left collapses "pkg", then h at root folds FILES.
+	// h in viewer returns focus to FILES; second h on nested child jumps to parent dir ("pkg").
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'h'}))
+	if a.panels.focus != panelFiles {
+		t.Fatalf("h in viewer expected panelFiles focus, got %v", a.panels.focus)
+	}
 	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'h'}))
 	assertCursorRel("pkg")
 	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyLeft}))

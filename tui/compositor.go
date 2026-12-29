@@ -257,15 +257,7 @@ func (c *outerCompositor) renderFrame() {
 	if layout.mobile {
 		visPanes, cur = c.drawMobileView(c.scr, &layout, &a.input.hitmap)
 	} else {
-		if !layout.side.Empty() {
-			a.panels.drawSidebar(c.scr, layout.side, layout.sideGap, &a.input.hitmap)
-		}
-		c.drawTabBar(c.scr, layout.tabBar, &a.input.hitmap)
-		visPanes, cur = c.drawPaneLayer(c.scr, layout.panes, &a.input.hitmap)
-		if !layout.drawer.Empty() {
-			a.panels.drawer.maybeRefresh()
-			a.panels.drawer.drawDrawer(c.scr, layout.drawer, layout.drawerGap, &a.input.hitmap)
-		}
+		visPanes, cur = c.drawDesktopBody(&layout, &a.input.hitmap)
 	}
 	if !layout.bottom.Empty() {
 		c.drawStatusBar(c.scr, layout.bottom, &a.input.hitmap)
@@ -292,6 +284,25 @@ func (c *outerCompositor) renderFrame() {
 	c.lastRenderAt = time.Now()
 }
 
+func (c *outerCompositor) drawDesktopBody(layout *bentoLayout, hits *HitMap) (visPanes []visiblePanePlacement, cur *uv.Cursor) {
+	a := c.app
+	if !layout.side.Empty() {
+		a.panels.drawSidebar(c.scr, layout.side, layout.sideGap, hits)
+	}
+	c.drawTabBar(c.scr, layout.tabBar, hits)
+	visPanes, cur = c.drawPaneLayer(c.scr, layout.panes, hits)
+	if !layout.drawer.Empty() {
+		a.panels.drawer.maybeRefresh()
+		a.panels.drawer.drawDrawer(c.scr, layout.drawer, layout.drawerGap, hits)
+	}
+	if !layout.viewer.Empty() {
+		a.panels.drawer.viewer.drawBox(c.scr, layout.viewer, hits)
+	} else if a.panels.drawer.viewer.imgHostID != 0 {
+		a.panels.drawer.viewer.clearKittyImage()
+	}
+	return visPanes, cur
+}
+
 func (c *outerCompositor) prepareFrameGraphics(rehydrateNow bool, visPanes []visiblePanePlacement, occluders []uv.Rectangle) (preGfx, postGfx, delGfx []byte) {
 	if !c.gfx.isConfirmed() {
 		return nil, nil, nil
@@ -306,6 +317,7 @@ func (c *outerCompositor) prepareFrameGraphics(rehydrateNow bool, visPanes []vis
 		for _, rt := range c.app.runtimes {
 			rt.vt.RehydrateHostGraphics()
 		}
+		c.app.panels.drawer.viewer.rehydrateKittyImage()
 		preGfx = c.gfx.endRehydrate()
 		_, postGfx = c.gfx.computePlacementDiff(visPanes, occluders, pxW, pxH)
 		return preGfx, postGfx, delGfx

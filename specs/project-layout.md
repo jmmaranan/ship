@@ -15,6 +15,7 @@ For the visual runtime & dependency schematic, see **[000-system-architecture/di
 2. **Subpackages wrap external dependencies and depend inward on `package ship`:**
    - `hc/` — `herdr-core` 9-byte framed wire protocol and OpenRPC 1.3.2 JSON-RPC client (`hc-schema.json`).
    - `vt/` — Virtual terminal pane engine wrapping `charm.land/cvt` and `github.com/charmbracelet/ultraviolet` cell buffers / Kitty graphics state.
+   - `preview/` — Pure, UI-free workspace file/dir reader (`os.OpenRoot` + `O_NOFOLLOW`), Markdown (`charm.land/glamour/v2` with truecolor ANSI-to-`Span` parsing and light/dark styles), HTML reader (`x/net/html`), syntax highlighter (`chroma/v2`), safe image decoder/scaler/half-block renderer (`x/image/webp`), grapheme-aware soft wrapper, and safe editor/OS-opener command builders.
    - `tui/` — Multiplexer event loop and visual surfaces over `ultraviolet` (`uv.TerminalScreen`, `uv.Buffer`, `uv.Window`), `charm.land/lipgloss/v2`, and headless `charm.land/bubbles/v2`.
    - `toml/` — TOML configuration parser, `image/color` theme palettes, and live Omarchy theme loader.
    - `control/` — Per-session single-instance file lock (`flock`) and Unix domain JSON control socket (`ship` CLI ↔ running TUI).
@@ -46,6 +47,7 @@ ship/                         (package ship — stdlib only: domain types, i3 tr
 ├── service.go                (CoreClient, Stream, EventStream, Controller interfaces & request types)
 ├── hc/                       (implements ship.CoreClient, ship.Stream, ship.EventStream)
 ├── vt/                       (PaneVT over charm.land/cvt + ultraviolet; uses ship.Display/Rect/Config)
+├── preview/                  (confined file reader, markdown/html/chroma/image preview, safe opener builders)
 ├── toml/                     (parses config.toml + Omarchy colors.toml -> ship.Config & ship.Palette)
 ├── control/                  (Unix socket Server/Client wrapping ship.Controller + session flock)
 ├── tui/                      (uv.TerminalScreen loop, HitMap, Surfaces/Modals; implements ship.Controller)
@@ -57,8 +59,8 @@ ship/                         (package ship — stdlib only: domain types, i3 tr
 ```
 
 **Allowed import edges:**
-- Every subpackage (`hc/`, `vt/`, `toml/`, `control/`, `tui/`, `cli/`, `mock/`) imports root `package ship`.
-- `tui/` additionally imports `vt/` as its leaf virtual-terminal cell buffer and input encoder.
+- Every subpackage (`hc/`, `vt/`, `preview/`, `toml/`, `control/`, `tui/`, `cli/`, `mock/`) imports root `package ship`.
+- `tui/` additionally imports `vt/` as its leaf virtual-terminal cell buffer and input encoder, and `preview/` for confined file viewing and safe opener builders.
 - No other subpackage-to-subpackage imports are permitted (`tui/` never imports `hc/`, `toml/`, or `control/`; `cli/` never imports `tui/` or `hc/` directly).
 - `cmd/ship` imports root `package ship` and all concrete subpackages to wire them together.
 

@@ -73,8 +73,19 @@ func panelModeHints(p panelID) []statusHint {
 		enterDesc = "focus"
 		extra = []statusHint{{"*", "pin"}, {"u", "seen"}}
 	case panelFiles:
-		navDesc, enterDesc = "tree", "toggle"
-		extra = []statusHint{{"r", "refresh"}}
+		navDesc, enterDesc = "tree", "open"
+		extra = []statusHint{{"@", "ref"}, {"e", "edit"}, {"O", "sys"}, {"r", "refresh"}}
+	case panelFileViewer:
+		return []statusHint{
+			{"j/k", "line"},
+			{"V", "select"},
+			{"@", "ref"},
+			{"w", "wrap"},
+			{"v", "mode"},
+			{"e", "edit"},
+			{"O", "sys"},
+			{"Esc", "close"},
+		}
 	case panelChanges:
 		enterDesc = "reveal"
 		extra = []statusHint{{"r", "refresh"}}

@@ -99,6 +99,12 @@ type hostGraphics struct {
 	stripIDs       map[stripKey]uint32
 	nextStripID    uint32
 	nextSynthSlot  uint32
+	viewerPlace    *viewerImagePlacement
+}
+
+type viewerImagePlacement struct {
+	dp    vt.DirectPlacement
+	inner uv.Rectangle
 }
 
 func newHostGraphics(enabled bool, onDirty func()) *hostGraphics {
@@ -596,6 +602,11 @@ func (hg *hostGraphics) computePlacementDiff(
 			strips := clipAndSubtractPlacement(&dps[i], vp.inner, scroll, occluders, cellPxW, cellPxH)
 			postPuts = hg.emitPlacementStrips(strips, next, placedHosts, activeStrips, postPuts)
 		}
+	}
+
+	if hg.viewerPlace != nil && uploadedSnap[hg.viewerPlace.dp.HostID] {
+		strips := clipAndSubtractPlacement(&hg.viewerPlace.dp, hg.viewerPlace.inner, 0, occluders, cellPxW, cellPxH)
+		postPuts = hg.emitPlacementStrips(strips, next, placedHosts, activeStrips, postPuts)
 	}
 
 	for k := range hg.stripIDs {

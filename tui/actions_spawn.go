@@ -32,6 +32,7 @@ type spawnTarget struct {
 	spaceName  string
 	tabName    string
 	kind       spawnKind
+	argv       []string
 }
 
 type pendingSpawn struct {
@@ -183,6 +184,9 @@ func (s *coreSync) spawnTerminalForAction(target *spawnTarget) {
 		// R2: keep Rm false so daemon restarts preserve saved layouts;
 		// mounted interactive shells are removed on "finished" in handleTerminalFinished.
 		Rm: false,
+	}
+	if len(target.argv) > 0 {
+		req.Argv = append([]string(nil), target.argv...)
 	}
 	if target.spaceID != "" {
 		s.inFlightSpaceSpawns[target.spaceID]++

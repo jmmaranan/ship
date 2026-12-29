@@ -53,7 +53,82 @@ type bentoLayout struct {
 	panes       uv.Rectangle // Below tabBar in main column
 	drawerGap   uv.Rectangle // 1-col breathing & drag-resize gutter between main and drawer
 	drawer      uv.Rectangle // Right FILES + CHANGES column (Y = 0..bodyMaxY), empty when closed/narrow
+	viewer      uv.Rectangle // Right-hand file viewer column (or full mobile detail view)
 	bottom      uv.Rectangle // Full-width 1-row status bar (or mobile menu bar) at full.Max.Y-1
+}
+
+const (
+	desktopViewerMinCols = 110
+	desktopRailViewerMin = 140
+)
+
+func computeLayoutWithViewer(
+	full uv.Rectangle,
+	cfg *ship.Config,
+	drawerOpen bool,
+	drawerWidth int,
+	viewerOpen bool,
+) bentoLayout {
+	if full.Empty() {
+		return bentoLayout{}
+	}
+	if isMobileViewport(full.Dx(), full.Dy(), cfg.LayoutMode) {
+		out := computeResponsiveLayout(full, cfg, drawerOpen, drawerWidth)
+		if viewerOpen {
+			out.viewer = out.mobilePanel
+		}
+		return out
+	}
+	if !viewerOpen || !drawerOpen {
+		return computeBentoLayout(full, cfg.SidebarVisible, cfg.SidebarWidth, drawerOpen, drawerWidth, cfg.StatusBar)
+	}
+	return computeViewerDesktopOrTablet(full, cfg, drawerWidth)
+}
+
+func computeViewerDesktopOrTablet(full uv.Rectangle, cfg *ship.Config, drawerWidth int) bentoLayout {
+	var out bentoLayout
+	bodyMaxY := full.Max.Y
+	if cfg.StatusBar && full.Dy() >= 12 {
+		bodyMaxY = full.Max.Y - 1
+		out.bottom = uv.Rect(full.Min.X, bodyMaxY, full.Dx(), 1)
+	}
+	bodyH := max(0, bodyMaxY-full.Min.Y)
+	if bodyH < minColumnRows {
+		return computeBentoLayout(full, cfg.SidebarVisible, cfg.SidebarWidth, true, drawerWidth, cfg.StatusBar)
+	}
+	// Tablet (80..109 cols): [FILES list (24-26)] | [FILE VIEWER (remaining)].
+	if full.Dx() < desktopViewerMinCols {
+		listW := min(max(24, drawerWidth), 26, max(20, full.Dx()-1-32))
+		out.drawer = uv.Rect(full.Min.X, full.Min.Y, listW, bodyH)
+		out.drawerGap = uv.Rect(listW, full.Min.Y, 1, bodyH)
+		out.viewer = uv.Rect(listW+1, full.Min.Y, max(0, full.Dx()-listW-1), bodyH)
+		return out
+	}
+	// Desktop (>= 110 cols): keep left rail at >= 140; auto-tuck at 110..139.
+	x, availW := full.Min.X, full.Dx()
+	if availW >= desktopRailViewerMin && cfg.SidebarVisible && cfg.SidebarWidth > 0 && availW >= cfg.SidebarWidth+1+90 {
+		out.side = uv.Rect(x, full.Min.Y, cfg.SidebarWidth, bodyH)
+		out.sideGap = uv.Rect(x+cfg.SidebarWidth, full.Min.Y, 1, bodyH)
+		x += cfg.SidebarWidth + 1
+		availW -= cfg.SidebarWidth + 1
+	}
+	listW := max(24, min(28, drawerWidth))
+	maxViewer := max(24, availW-listW-2-28)
+	viewerW := max(32, min(maxViewer, availW*44/100))
+	if availW-listW-viewerW-2 < 28 {
+		viewerW = max(24, availW-listW-2-28)
+	}
+	mainW := max(24, availW-listW-viewerW-2)
+	tabH := 1
+	if bodyH >= 7 {
+		tabH = 3
+	}
+	out.tabBar = uv.Rect(x, full.Min.Y, mainW, min(tabH, bodyH))
+	out.panes = uv.Rect(x, full.Min.Y+out.tabBar.Dy(), mainW, max(0, bodyH-out.tabBar.Dy()))
+	out.drawerGap = uv.Rect(x+mainW, full.Min.Y, 1, bodyH)
+	out.drawer = uv.Rect(x+mainW+1, full.Min.Y, listW, bodyH)
+	out.viewer = uv.Rect(out.drawer.Max.X+1, full.Min.Y, max(0, x+availW-(out.drawer.Max.X+1)), bodyH)
+	return out
 }
 
 func computeResponsiveLayout(
@@ -137,7 +212,8 @@ func computeBentoLayout(
 
 func (a *App) currentBentoLayout() bentoLayout {
 	full := uv.Rect(0, 0, a.comp.width, a.comp.height)
-	return computeResponsiveLayout(full, &a.cfg, a.panels.drawerOpen, a.panels.drawerWidth)
+	viewerOpen := a.panels.drawer.viewer.open
+	return computeLayoutWithViewer(full, &a.cfg, a.panels.drawerOpen, a.panels.drawerWidth, viewerOpen)
 }
 
 func drawRoundedBox(scr uv.Screen, area uv.Rectangle, borderSt, fillSt uv.Style) {

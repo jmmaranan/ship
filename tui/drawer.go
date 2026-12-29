@@ -36,6 +36,7 @@ type drawerState struct {
 	changes       []drawerChangeEntry
 	changesScroll listScroll
 	gitErr        string
+	viewer        fileViewerState
 }
 
 type drawerFullSnapshot struct {
@@ -58,7 +59,11 @@ type drawerFilesSnapshot struct {
 }
 
 func newDrawerState(app *App) drawerState {
-	return drawerState{app: app, expanded: make(map[string]bool)}
+	return drawerState{
+		app:      app,
+		expanded: make(map[string]bool),
+		viewer:   fileViewerState{app: app},
+	}
 }
 
 func (d *drawerState) activeContext() (machine, cwd string) {
@@ -90,6 +95,9 @@ func (d *drawerState) maybeRefresh() {
 	}
 	machine, cwd := d.activeContext()
 	if machine != "" {
+		if d.viewer.open {
+			d.viewer.close()
+		}
 		d.remote = true
 		d.cwd, d.branch, d.gitPrefix, d.fileErr, d.gitErr = "", "", "", "", ""
 		d.files, d.changes = nil, nil
@@ -107,6 +115,9 @@ func (d *drawerState) maybeRefresh() {
 		return
 	}
 	if cwd != d.cwd {
+		if d.viewer.open {
+			d.viewer.close()
+		}
 		d.expanded = make(map[string]bool)
 		d.gitPrefix = ""
 		d.filesScroll, d.changesScroll = listScroll{}, listScroll{}
@@ -502,6 +513,9 @@ func (d *drawerState) drawFilesList(scr uv.Screen, box, content uv.Rectangle, fo
 			if isDir {
 				d.expanded[rel] = !d.expanded[rel]
 				d.refreshFilesOnly(rel)
+				d.viewer.previewIfOpen(d.cwd, rel)
+			} else if d.cwd != "" {
+				d.viewer.openPath(d.cwd, rel, a.isMobile())
 			}
 			a.loop.markFrameDirty()
 		})
@@ -611,4 +625,31 @@ func (d *drawerState) drawChangesList(scr uv.Screen, box, content uv.Rectangle, 
 		d.changesScroll.wheel(delta, len(d.changes), visible, false)
 		a.loop.markFrameDirty()
 	})
+}
+
+func (d *drawerState) sendSelectedFileRef() {
+	if len(d.files) == 0 {
+		return
+	}
+	ent := d.files[d.app.panels.clampCursor(panelFiles)]
+	d.viewer.sendFileRefFromList(ent.relPath)
+}
+
+func (d *drawerState) openSelectedFileInEditor() {
+	if len(d.files) == 0 {
+		return
+	}
+	ent := d.files[d.app.panels.clampCursor(panelFiles)]
+	if ent.isDir {
+		return
+	}
+	d.viewer.openFileInEditor(d.cwd, ent.relPath, 0)
+}
+
+func (d *drawerState) openSelectedFileExternal() {
+	if len(d.files) == 0 {
+		return
+	}
+	ent := d.files[d.app.panels.clampCursor(panelFiles)]
+	d.viewer.openExternal(d.cwd, ent.relPath, ent.isDir)
 }
