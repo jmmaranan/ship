@@ -205,8 +205,9 @@ func TestOptionAR2V4V5StatusBarBindingsAndNarrowSidebar(t *testing.T) {
 		t.Fatalf("V4: RESIZE bar missing '(2, Shift 6)'")
 	}
 
-	// V5: narrow 42-col viewport must not allow focus_sidebar.
+	// V5: narrow 42-col desktop viewport must not allow focus_sidebar.
 	a.input.resizeMode = false
+	a.cfg.LayoutMode = "desktop"
 	a.comp.width = 42
 	a.comp.height = 24
 	_, _ = a.dispatchAction("focus_sidebar", nil)

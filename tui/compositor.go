@@ -116,6 +116,9 @@ func (c *outerCompositor) handleWindowResize(w, h int) {
 	}
 	c.width = w
 	c.height = h
+	if c.app.isMobile() {
+		c.app.input.resizeMode = false
+	}
 	c.scr.Resize(w, h)
 	_, _ = c.scr.WriteString("\x1b[16t")
 	c.app.panels.reconcileFocus()
@@ -249,14 +252,20 @@ func (c *outerCompositor) renderFrame() {
 
 	layout := a.currentBentoLayout()
 	a.panels.reconcileFocus()
-	if !layout.side.Empty() {
-		a.panels.drawSidebar(c.scr, layout.side, layout.sideGap, &a.input.hitmap)
-	}
-	c.drawTabBar(c.scr, layout.tabBar, &a.input.hitmap)
-	visPanes, cur := c.drawPaneLayer(c.scr, layout.panes, &a.input.hitmap)
-	if !layout.drawer.Empty() {
-		a.panels.drawer.maybeRefresh()
-		a.panels.drawer.drawDrawer(c.scr, layout.drawer, layout.drawerGap, &a.input.hitmap)
+	var visPanes []visiblePanePlacement
+	var cur *uv.Cursor
+	if layout.mobile {
+		visPanes, cur = c.drawMobileView(c.scr, &layout, &a.input.hitmap)
+	} else {
+		if !layout.side.Empty() {
+			a.panels.drawSidebar(c.scr, layout.side, layout.sideGap, &a.input.hitmap)
+		}
+		c.drawTabBar(c.scr, layout.tabBar, &a.input.hitmap)
+		visPanes, cur = c.drawPaneLayer(c.scr, layout.panes, &a.input.hitmap)
+		if !layout.drawer.Empty() {
+			a.panels.drawer.maybeRefresh()
+			a.panels.drawer.drawDrawer(c.scr, layout.drawer, layout.drawerGap, &a.input.hitmap)
+		}
 	}
 	if !layout.bottom.Empty() {
 		c.drawStatusBar(c.scr, layout.bottom, &a.input.hitmap)
@@ -267,7 +276,7 @@ func (c *outerCompositor) renderFrame() {
 		cur = nil
 		occluders = c.drawModals(c.scr, full, &a.input.hitmap)
 	}
-	if toastRect := c.drawToast(c.scr, full, layout.bottom); !toastRect.Empty() {
+	if toastRect := c.drawToast(c.scr, full, layout.bottom, &a.input.hitmap); !toastRect.Empty() {
 		occluders = append(occluders, toastRect)
 	}
 

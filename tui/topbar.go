@@ -76,7 +76,7 @@ func (c *outerCompositor) drawTabBar(scr uv.Screen, area uv.Rectangle, hits *Hit
 }
 
 func (c *outerCompositor) drawTabBarLeftToggle(scr uv.Screen, f *tabBarFrame, hits *HitMap) int {
-	if f.maxX-f.minX < 14 {
+	if c.app.isMobile() || f.maxX-f.minX < 14 {
 		return f.minX
 	}
 	a := c.app
@@ -351,6 +351,9 @@ func (c *outerCompositor) drawInactiveTabSegment(scr uv.Screen, seg *tabSegDraw,
 }
 
 func (c *outerCompositor) drawTabBarRight(scr uv.Screen, f *tabBarFrame, hits *HitMap) int {
+	if c.app.isMobile() {
+		return 0
+	}
 	avail := f.maxX - f.minX
 	if avail < sidebarToggleW+1 {
 		return 0

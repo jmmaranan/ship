@@ -79,6 +79,9 @@ func (a *App) ReloadConfig(cfg ship.Config, pal ship.Palette) {
 func (a *App) applyConfig(cfg *ship.Config, pal *ship.Palette) {
 	prevMouse := a.cfg.Mouse
 	a.cfg = *cfg
+	if a.isMobile() {
+		a.input.resizeMode = false
+	}
 	a.pal = *pal
 	a.theme = deriveTheme(&a.pal)
 	a.input.keymap = compileKeymap(cfg.PrefixKey, cfg.Keybinds)

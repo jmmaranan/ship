@@ -629,7 +629,8 @@ func TestPanelNavPrefixWAFDFocusFirstToggles(t *testing.T) {
 	_, _ = a.dispatchAction("toggle_changes", nil)
 	assertState("toggle_changes close", true, false, panelNone)
 
-	// 7. Narrow 42-col viewport never traps keyboard focus.
+	// 7. Narrow 42-col desktop viewport never traps keyboard focus.
+	a.cfg.LayoutMode = "desktop"
 	a.comp.width = 42
 	_, _ = a.dispatchAction("toggle_spaces", nil)
 	if a.panels.focus != panelNone {

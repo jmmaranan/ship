@@ -104,6 +104,7 @@ func TestR2PixelModeChromeClickAndToastRow(t *testing.T) {
 	cfg := ship.DefaultConfig()
 	cfg.Mouse = true
 	cfg.SidebarVisible = false
+	cfg.LayoutMode = "desktop"
 
 	hb := newHeadlessBackend(60, 20)
 	app := startApp(t, tui.Options{Client: core, Config: cfg, Backend: hb, NoAutoSpawn: true})
@@ -266,6 +267,7 @@ func TestR2PixelModeBorderDragAndResize(t *testing.T) {
 	cfg := ship.DefaultConfig()
 	cfg.Mouse = true
 	cfg.SidebarVisible = false
+	cfg.LayoutMode = "desktop"
 
 	hb := newHeadlessBackend(80, 24)
 	_ = startApp(t, tui.Options{Client: core, Config: cfg, Backend: hb, NoAutoSpawn: true})

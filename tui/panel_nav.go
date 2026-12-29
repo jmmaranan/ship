@@ -35,6 +35,7 @@ type panelState struct {
 	drawerWidth        int
 	filesFolded        bool
 	changesFolded      bool
+	lastMobile         bool
 	spinnerFrame       int
 	drawer             drawerState
 }
@@ -90,6 +91,9 @@ func (p *panelState) isDrawerRendered() bool {
 
 func (p *panelState) visiblePanels() []panelID {
 	layout := p.app.currentBentoLayout()
+	if layout.mobile {
+		return []panelID{panelSpaces, panelHerd, panelFiles, panelChanges}
+	}
 	vis := make([]panelID, 0, 4)
 	if !layout.side.Empty() {
 		vis = append(vis, panelSpaces, panelHerd)
@@ -101,14 +105,20 @@ func (p *panelState) visiblePanels() []panelID {
 }
 
 func (p *panelState) reconcileFocus() {
+	layout := p.app.currentBentoLayout()
+	wasMobile := p.lastMobile
+	p.lastMobile = layout.mobile
 	if p.focus == panelNone {
 		return
 	}
-	layout := p.app.currentBentoLayout()
+	if layout.mobile {
+		p.clampCursor(p.focus)
+		return
+	}
 	switch p.focus {
 	case panelSpaces, panelHerd:
 		if layout.side.Empty() {
-			if !layout.drawer.Empty() {
+			if !wasMobile && !layout.drawer.Empty() {
 				p.focus = panelFiles
 			} else {
 				p.focus = panelNone
@@ -116,7 +126,7 @@ func (p *panelState) reconcileFocus() {
 		}
 	case panelFiles, panelChanges:
 		if layout.drawer.Empty() {
-			if !layout.side.Empty() {
+			if !wasMobile && !layout.side.Empty() {
 				p.focus = panelSpaces
 			} else {
 				p.focus = panelNone
@@ -163,6 +173,10 @@ func (p *panelState) cycleFocus(delta int) {
 }
 
 func (p *panelState) actionTogglePanel(target panelID) {
+	if p.app.isMobile() {
+		p.toggleMobilePanel(target)
+		return
+	}
 	switch target {
 	case panelSpaces, panelHerd:
 		p.toggleLeftSidebarPanel(target)
@@ -227,6 +241,14 @@ func (p *panelState) actionFocusSidebar(args map[string]any) {
 		p.focusExplicitPanel(target)
 		return
 	}
+	if p.app.isMobile() {
+		if p.focus == panelSpaces {
+			p.focusMobilePanel(panelHerd)
+			return
+		}
+		p.focusMobilePanel(panelSpaces)
+		return
+	}
 	if !p.app.cfg.SidebarVisible {
 		p.app.cfg.SidebarVisible = true
 		p.app.syncPaneSizes()
@@ -249,6 +271,14 @@ func (p *panelState) actionFocusDrawer(args map[string]any) {
 		p.focusExplicitPanel(target)
 		return
 	}
+	if p.app.isMobile() {
+		if p.focus == panelFiles {
+			p.focusMobilePanel(panelChanges)
+			return
+		}
+		p.focusMobilePanel(panelFiles)
+		return
+	}
 	if !p.drawerOpen {
 		p.drawerOpen = true
 		p.drawer.loaded = false
@@ -267,6 +297,10 @@ func (p *panelState) actionFocusDrawer(args map[string]any) {
 }
 
 func (p *panelState) focusExplicitPanel(target panelID) {
+	if p.app.isMobile() {
+		p.focusMobilePanel(target)
+		return
+	}
 	switch target {
 	case panelNone:
 		p.focus = panelNone
@@ -463,6 +497,9 @@ func (p *panelState) handleKey(ev uv.KeyPressEvent) {
 }
 
 func (p *panelState) handleFoldedKey(k uv.Key) bool {
+	if p.app.isMobile() {
+		return false
+	}
 	folded := p.foldedPtr(p.focus)
 	if folded == nil || !*folded {
 		return false
@@ -509,7 +546,9 @@ func (p *panelState) handleMotionKey(k uv.Key) bool {
 func (p *panelState) handleSpacesKey(k uv.Key) {
 	switch k.Code {
 	case 'h', uv.KeyLeft:
-		p.spacesFolded = true
+		if !p.app.isMobile() {
+			p.spacesFolded = true
+		}
 	case 'l', uv.KeyRight:
 		p.selectHighlightedSpace(false)
 	case uv.KeyEnter:
@@ -537,7 +576,7 @@ func (p *panelState) selectHighlightedSpace(exitPanel bool) {
 func (p *panelState) handleHerdKey(k uv.Key) {
 	rows := p.buildHerdRows()
 	if len(rows) == 0 {
-		if k.Code == 'h' || k.Code == uv.KeyLeft {
+		if !p.app.isMobile() && (k.Code == 'h' || k.Code == uv.KeyLeft) {
 			p.herdFolded = true
 		}
 		return
@@ -598,7 +637,9 @@ func (p *panelState) handleHerdGroupKey(k uv.Key, rows []herdRow, cur int) {
 			p.herdGroupCollapsed[row.groupKey] = true
 			return
 		}
-		p.herdFolded = true
+		if !p.app.isMobile() {
+			p.herdFolded = true
+		}
 	}
 }
 
@@ -634,7 +675,9 @@ func (p *panelState) filesStepRight() {
 
 func (p *panelState) filesStepLeft() {
 	if len(p.drawer.files) == 0 {
-		p.filesFolded = true
+		if !p.app.isMobile() {
+			p.filesFolded = true
+		}
 		return
 	}
 	cur := p.clampCursor(panelFiles)
@@ -652,7 +695,9 @@ func (p *panelState) filesStepLeft() {
 			}
 		}
 	}
-	p.filesFolded = true
+	if !p.app.isMobile() {
+		p.filesFolded = true
+	}
 }
 
 func (p *panelState) filesToggleOrToast() {
@@ -671,7 +716,9 @@ func (p *panelState) filesToggleOrToast() {
 func (p *panelState) handleChangesKey(k uv.Key) {
 	switch k.Code {
 	case 'h', uv.KeyLeft:
-		p.changesFolded = true
+		if !p.app.isMobile() {
+			p.changesFolded = true
+		}
 	case 'l', uv.KeyRight, uv.KeyEnter:
 		p.revealHighlightedChangeInFiles()
 	case 'r':

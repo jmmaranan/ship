@@ -45,13 +45,48 @@ type toastState struct {
 const minColumnRows = 6
 
 type bentoLayout struct {
-	side      uv.Rectangle // Left SPACES + HERD column (Y = 0..bodyMaxY), empty when hidden/narrow
-	sideGap   uv.Rectangle // 1-col breathing & drag-resize gutter between side and main
-	tabBar    uv.Rectangle // Top of main column (3 rows when bodyH >= 7, 1 row fallback when < 7)
-	panes     uv.Rectangle // Below tabBar in main column
-	drawerGap uv.Rectangle // 1-col breathing & drag-resize gutter between main and drawer
-	drawer    uv.Rectangle // Right FILES + CHANGES column (Y = 0..bodyMaxY), empty when closed/narrow
-	bottom    uv.Rectangle // Full-width 1-row status bar at full.Max.Y-1
+	mobile      bool         // True on narrow viewports (< 80 cols in auto mode) or forced mobile
+	mobilePanel uv.Rectangle // Full body area above bottom mobile menu bar
+	side        uv.Rectangle // Left SPACES + HERD column (Y = 0..bodyMaxY), empty when hidden/narrow
+	sideGap     uv.Rectangle // 1-col breathing & drag-resize gutter between side and main
+	tabBar      uv.Rectangle // Top of main column (3 rows when bodyH >= 7, 1 row fallback when < 7)
+	panes       uv.Rectangle // Below tabBar in main column
+	drawerGap   uv.Rectangle // 1-col breathing & drag-resize gutter between main and drawer
+	drawer      uv.Rectangle // Right FILES + CHANGES column (Y = 0..bodyMaxY), empty when closed/narrow
+	bottom      uv.Rectangle // Full-width 1-row status bar (or mobile menu bar) at full.Max.Y-1
+}
+
+func computeResponsiveLayout(
+	full uv.Rectangle,
+	cfg *ship.Config,
+	drawerOpen bool,
+	drawerWidth int,
+) bentoLayout {
+	if full.Empty() {
+		return bentoLayout{}
+	}
+	if !isMobileViewport(full.Dx(), full.Dy(), cfg.LayoutMode) {
+		return computeBentoLayout(full, cfg.SidebarVisible, cfg.SidebarWidth, drawerOpen, drawerWidth, cfg.StatusBar)
+	}
+	var out bentoLayout
+	out.mobile = true
+	bodyMaxY := full.Max.Y
+	if full.Dy() >= minMobileMenuRows {
+		bodyMaxY = full.Max.Y - 1
+		out.bottom = uv.Rect(full.Min.X, bodyMaxY, full.Dx(), 1)
+	}
+	bodyH := max(0, bodyMaxY-full.Min.Y)
+	if bodyH == 0 {
+		return out
+	}
+	out.mobilePanel = uv.Rect(full.Min.X, full.Min.Y, full.Dx(), bodyH)
+	tabH := 1
+	if bodyH >= 7 {
+		tabH = 3
+	}
+	out.tabBar = uv.Rect(full.Min.X, full.Min.Y, full.Dx(), min(tabH, bodyH))
+	out.panes = uv.Rect(full.Min.X, full.Min.Y+out.tabBar.Dy(), full.Dx(), max(0, bodyH-out.tabBar.Dy()))
+	return out
 }
 
 func computeBentoLayout(
@@ -102,7 +137,7 @@ func computeBentoLayout(
 
 func (a *App) currentBentoLayout() bentoLayout {
 	full := uv.Rect(0, 0, a.comp.width, a.comp.height)
-	return computeBentoLayout(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth, a.panels.drawerOpen, a.panels.drawerWidth, a.cfg.StatusBar)
+	return computeResponsiveLayout(full, &a.cfg, a.panels.drawerOpen, a.panels.drawerWidth)
 }
 
 func drawRoundedBox(scr uv.Screen, area uv.Rectangle, borderSt, fillSt uv.Style) {
@@ -235,7 +270,7 @@ func (c *outerCompositor) drawModals(scr uv.Screen, full uv.Rectangle, hits *Hit
 	return rects
 }
 
-func (c *outerCompositor) drawToast(scr uv.Screen, full, bottom uv.Rectangle) uv.Rectangle {
+func (c *outerCompositor) drawToast(scr uv.Screen, full, bottom uv.Rectangle, hits *HitMap) uv.Rectangle {
 	a := c.app
 	if !a.toast.visible || a.toast.text == "" || full.Dx() < 10 || full.Dy() < 3 {
 		return uv.Rectangle{}
@@ -265,5 +300,8 @@ func (c *outerCompositor) drawToast(scr uv.Screen, full, bottom uv.Rectangle) uv
 	fillRect(scr, rect, st)
 	drawTextAt(scr, x, y, 1, "▎", uv.Style{Fg: barFg, Bg: bg})
 	drawTextAt(scr, x+1, y, w-1, msg, st)
+	if hits != nil {
+		hits.OnClick(rect, func(_, _ int) {})
+	}
 	return rect
 }

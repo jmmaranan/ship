@@ -3,6 +3,7 @@ package toml_test
 import (
 	"context"
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -440,9 +441,116 @@ func TestDefaultKeybindsSectionExactPanelToggles(t *testing.T) {
 			t.Fatalf("ValidateAction(%q) = false", act)
 		}
 	}
-	for _, compat := range []string{"toggle_sidebar", "focus_sidebar", "focus_drawer"} {
+	for _, compat := range []string{"toggle_sidebar", "focus_sidebar", "focus_drawer", "set_layout_mode"} {
 		if !toml.ValidateAction(compat) {
-			t.Fatalf("backward-compat ValidateAction(%q) = false", compat)
+			t.Fatalf("ValidateAction(%q) = false", compat)
+		}
+	}
+}
+
+func TestLayoutModeConfigValidationAndRoundTrip(t *testing.T) {
+	cfg, err := toml.Decode([]byte(""))
+	if err != nil {
+		t.Fatalf("Decode empty: %v", err)
+	}
+	if cfg.LayoutMode != "auto" {
+		t.Fatalf("default LayoutMode = %q, want auto", cfg.LayoutMode)
+	}
+
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{`layout_mode = "auto"`, "auto"},
+		{`layout_mode = "  MOBILE "`, "mobile"},
+		{`layout_mode = "Desktop"`, "desktop"},
+		{`layout_mode = ""`, "auto"},
+	} {
+		dec, err := toml.Decode([]byte(tc.in))
+		if err != nil {
+			t.Fatalf("Decode(%s): %v", tc.in, err)
+		}
+		if dec.LayoutMode != tc.want {
+			t.Fatalf("Decode(%s) LayoutMode = %q, want %q", tc.in, dec.LayoutMode, tc.want)
+		}
+		enc, err := toml.Encode(dec)
+		if err != nil {
+			t.Fatalf("Encode(%s): %v", tc.want, err)
+		}
+		dec2, err := toml.Decode(enc)
+		if err != nil {
+			t.Fatalf("Decode round-trip(%s): %v", tc.want, err)
+		}
+		if dec2.LayoutMode != tc.want {
+			t.Fatalf("round-trip LayoutMode = %q, want %q", dec2.LayoutMode, tc.want)
+		}
+	}
+
+	if _, err := toml.Decode([]byte(`layout_mode = "tablet"`)); !ship.IsErrorKind(err, ship.ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for invalid layout_mode, got %v", err)
+	}
+	bad := ship.DefaultConfig()
+	bad.LayoutMode = "tablet"
+	if _, err := toml.Encode(bad); !ship.IsErrorKind(err, ship.ErrInvalid) {
+		t.Fatalf("expected ErrInvalid from Encode for invalid layout_mode, got %v", err)
+	}
+}
+
+func srgbLin(v uint32) float64 {
+	x := float64(min(v, 255)) / 255.0
+	if x <= 0.04045 {
+		return x / 12.92
+	}
+	return math.Pow((x+0.055)/1.055, 2.4)
+}
+
+func testLum(c interface {
+	RGBA() (uint32, uint32, uint32, uint32)
+}) float64 {
+	r, g, b, _ := c.RGBA()
+	return 0.2126*srgbLin(r>>8) + 0.7152*srgbLin(g>>8) + 0.0722*srgbLin(b>>8)
+}
+
+func testContrastRatio(fg, bg interface {
+	RGBA() (uint32, uint32, uint32, uint32)
+}) float64 {
+	l1, l2 := testLum(fg), testLum(bg)
+	if l1 < l2 {
+		l1, l2 = l2, l1
+	}
+	return (l1 + 0.05) / (l2 + 0.05)
+}
+
+func testContrastInk(bg interface {
+	RGBA() (uint32, uint32, uint32, uint32)
+}) color.Color {
+	dark := color.RGBA{R: 0x11, G: 0x11, B: 0x1b, A: 0xff}
+	light := color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	if testContrastRatio(dark, bg) >= testContrastRatio(light, bg) {
+		return dark
+	}
+	return light
+}
+
+func TestBuiltinThemesMobileMenuContrast(t *testing.T) {
+	themes := toml.BuiltinThemes()
+	if len(themes) == 0 {
+		t.Fatal("expected built-in themes")
+	}
+	for _, name := range themes {
+		pal, err := toml.ResolvePalette(name)
+		if err != nil {
+			t.Fatalf("ResolvePalette(%q): %v", name, err)
+		}
+		if pal.Bg == nil || pal.Focus == nil || pal.Subtext == nil || pal.Text == nil {
+			t.Fatalf("theme %q has nil palette color: %+v", name, pal)
+		}
+		ink := testContrastInk(pal.Focus)
+		if r := testContrastRatio(ink, pal.Focus); r < 4.5 {
+			t.Fatalf("theme %q Focus/contrastInk contrast %.2f < 4.5", name, r)
+		}
+		if r := testContrastRatio(pal.Text, pal.Bg); r < 4.5 {
+			t.Fatalf("theme %q Text/Bg contrast %.2f < 4.5", name, r)
 		}
 	}
 }

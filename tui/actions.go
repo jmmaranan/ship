@@ -13,9 +13,13 @@ const (
 	actNewTab          = "new_tab"
 	respSidebarVisible = "sidebar_visible"
 	respDrawerOpen     = "drawer_open"
+	opTuiDo            = "tui.do"
 )
 
 func (a *App) dispatchAction(action string, args map[string]any) (any, error) {
+	if action == "set_layout_mode" {
+		return a.actionSetLayoutMode(args)
+	}
 	if res, ok := a.dispatchPanelAction(action, args); ok {
 		return res, nil
 	}
@@ -136,6 +140,11 @@ func (a *App) handleTabAction(action string, args map[string]any) {
 		a.panels.focus = panelNone
 		a.actionSelectTabByArg(args)
 	case "close_tab":
+		if a.isMobile() && a.panels.focus != panelNone {
+			a.panels.focus = panelNone
+			a.syncPaneSizes()
+			return
+		}
 		a.sync.closeActiveTab()
 	}
 }
@@ -156,11 +165,13 @@ func (a *App) dispatchFocusAndPaneAction(action string, args map[string]any) (an
 		a.session.EqualizeActiveTab()
 		a.syncPaneSizes()
 	case "resize_mode":
-		a.input.resizeMode = !a.input.resizeMode
+		if !a.isMobile() {
+			a.input.resizeMode = !a.input.resizeMode
+		}
 	case "scroll_mode":
 		a.input.scrollMode = !a.input.scrollMode
 	case "close_pane":
-		a.sync.closeFocusedPane()
+		handleClosePaneAction(a)
 	case "toggle_pin":
 		if addr := a.activeTerminalAddr(); addr != "" {
 			a.sync.togglePinTerminal(addr)
@@ -172,7 +183,7 @@ func (a *App) dispatchFocusAndPaneAction(action string, args map[string]any) (an
 	default:
 		return nil, &ship.Error{
 			Kind:    ship.ErrInvalid,
-			Op:      "tui.do",
+			Op:      opTuiDo,
 			Message: fmt.Sprintf("unknown action %q", action),
 		}
 	}
@@ -180,24 +191,49 @@ func (a *App) dispatchFocusAndPaneAction(action string, args map[string]any) (an
 	return map[string]any{"ok": true}, nil
 }
 
+func handleClosePaneAction(a *App) {
+	if a.isMobile() && a.panels.focus != panelNone {
+		a.panels.focus = panelNone
+		a.syncPaneSizes()
+		return
+	}
+	a.sync.closeFocusedPane()
+}
+
 func (a *App) handleFocusOrSwapAction(action string, args map[string]any) (bool, error) {
 	switch action {
 	case "focus_left":
 		a.panels.focus = panelNone
-		a.moveFocusDir(ship.NavLeft)
+		if a.isMobile() {
+			a.comp.cycleMobilePane(-1)
+		} else {
+			a.moveFocusDir(ship.NavLeft)
+		}
 	case "focus_down":
 		a.panels.focus = panelNone
-		a.moveFocusDir(ship.NavDown)
+		if a.isMobile() {
+			a.comp.cycleMobilePane(1)
+		} else {
+			a.moveFocusDir(ship.NavDown)
+		}
 	case "focus_up":
 		a.panels.focus = panelNone
-		a.moveFocusDir(ship.NavUp)
+		if a.isMobile() {
+			a.comp.cycleMobilePane(-1)
+		} else {
+			a.moveFocusDir(ship.NavUp)
+		}
 	case "focus_right":
 		a.panels.focus = panelNone
-		a.moveFocusDir(ship.NavRight)
+		if a.isMobile() {
+			a.comp.cycleMobilePane(1)
+		} else {
+			a.moveFocusDir(ship.NavRight)
+		}
 	case "focus_terminal":
 		addr := argString(args, "terminal")
 		if addr == "" {
-			return false, &ship.Error{Kind: ship.ErrInvalid, Op: "tui.do", Message: "terminal arg is required"}
+			return false, &ship.Error{Kind: ship.ErrInvalid, Op: opTuiDo, Message: "terminal arg is required"}
 		}
 		a.panels.focus = panelNone
 		a.focusOrMountTerminal(addr)
@@ -231,6 +267,10 @@ func (a *App) actionReloadConfig() (any, error) {
 }
 
 func (a *App) actionToggleSidebar() {
+	if a.isMobile() {
+		a.panels.toggleMobilePanel(panelSpaces)
+		return
+	}
 	a.cfg.SidebarVisible = !a.cfg.SidebarVisible
 	a.panels.reconcileFocus()
 	a.syncPaneSizes()
@@ -238,6 +278,10 @@ func (a *App) actionToggleSidebar() {
 }
 
 func (a *App) actionToggleDrawer() {
+	if a.isMobile() {
+		a.panels.toggleMobilePanel(panelFiles)
+		return
+	}
 	a.panels.drawerOpen = !a.panels.drawerOpen
 	if a.panels.drawerOpen {
 		a.panels.drawer.loaded = false // always show a fresh listing on open
@@ -251,7 +295,7 @@ func (a *App) actionToggleDrawer() {
 func (a *App) moveFocusDir(dir ship.NavDir) {
 	if _, addr, ok := a.session.FocusDir(dir); ok && addr != "" {
 		a.sync.maybeAdvanceSeen(addr)
-		if a.session.IsZoomed() {
+		if a.session.IsZoomed() || a.isMobile() {
 			a.syncPaneSizes()
 		}
 	}

@@ -44,6 +44,7 @@ type Config struct {
 	ScrollbackLines  int
 	IconStyle        string
 	PillStyle        string
+	LayoutMode       string
 	StatusBar        bool
 	Keybinds         []Keybind
 }
@@ -62,6 +63,7 @@ func DefaultConfig() Config {
 		ScrollbackLines:  10000,
 		IconStyle:        "unicode",
 		PillStyle:        "tonal",
+		LayoutMode:       "auto",
 		StatusBar:        true,
 	}
 }

@@ -102,6 +102,7 @@ func TestBentoY0To2HeaderAlignmentAndAccordionFolding(t *testing.T) {
 
 func TestBentoTabBarDoubleChevronSidebarToggles(t *testing.T) {
 	a := newTestAppInternal(t, ship.DefaultConfig())
+	a.cfg.LayoutMode = "desktop"
 	a.comp.width, a.comp.height = 120, 28
 	a.panels.drawerOpen = true
 	a.session.ApplyInitial(0, []ship.Terminal{{Address: "t1", State: "live", Cwd: "/tmp", Argv: []string{"-bash"}}})
@@ -177,6 +178,7 @@ func TestBentoDrawerOpenRootFilesAndGitChanges(t *testing.T) {
 	}
 
 	a := newTestAppInternal(t, ship.DefaultConfig())
+	a.cfg.LayoutMode = "desktop"
 	a.panels.drawerOpen = true
 	a.panels.drawer.remote = true
 	buf := uv.NewScreenBuffer(30, 20)
@@ -187,6 +189,7 @@ func TestBentoDrawerOpenRootFilesAndGitChanges(t *testing.T) {
 
 func TestBentoPTYSizeParityAcrossViewportAndSplits(t *testing.T) {
 	cfg := ship.DefaultConfig()
+	cfg.LayoutMode = "desktop"
 	a := newTestAppInternal(t, cfg)
 	a.session.ApplyInitial(0, []ship.Terminal{
 		{Address: "t1", State: "live", Cwd: "/tmp", Argv: []string{"claude"}},
@@ -237,6 +240,7 @@ func TestBentoPTYSizeParityAcrossViewportAndSplits(t *testing.T) {
 
 func TestBentoDrawerInteractionsFoldingAndChangesColors(t *testing.T) {
 	a := newTestAppInternal(t, ship.DefaultConfig())
+	a.cfg.LayoutMode = "desktop"
 	a.comp.width, a.comp.height = 120, 28
 	dir := t.TempDir()
 	_ = os.Mkdir(filepath.Join(dir, "pkg"), 0o700)

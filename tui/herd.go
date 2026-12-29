@@ -242,7 +242,7 @@ func (p *panelState) drawHerdBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) 
 
 	rows := p.buildHerdRows()
 	p.drawHerdHeader(scr, box, countLiveTerminals(p.sortedHerdTerminals()), focused, hits)
-	if p.herdFolded || box.Dy() < 4 {
+	if (!a.isMobile() && p.herdFolded) || box.Dy() < 4 {
 		return
 	}
 	innerX, y, innerW, visible := panelContentRect(box, a.comp.height < 20)
@@ -308,12 +308,14 @@ func (p *panelState) drawHerdHeader(scr uv.Screen, box uv.Rectangle, liveCount i
 	cx := innerX + 1
 	cx += drawTextAt(scr, cx, hdrY, max(1, innerW-6), "HERD", uv.Style{Fg: hdrFg, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
 	drawTextAt(scr, cx, hdrY, max(0, innerX+innerW-3-cx), " "+strconv.Itoa(liveCount), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
-	chevX := innerX + innerW - 3
-	drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.herdFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
-	hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) {
-		p.herdFolded = !p.herdFolded
-		a.loop.markFrameDirty()
-	})
+	if !a.isMobile() {
+		chevX := innerX + innerW - 3
+		drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.herdFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
+		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) {
+			p.herdFolded = !p.herdFolded
+			a.loop.markFrameDirty()
+		})
+	}
 }
 
 func herdGroupCategoryIcon(iconStyle, groupKey string, rowBg uvColor, th *themeTokens, pal *ship.Palette) (glyph string, fg uvColor) {
@@ -477,7 +479,13 @@ func (p *panelState) drawHerdTermRow(scr uv.Screen, d herdRowDraw, hits *HitMap)
 	hits.OnClick(uv.Rect(d.x, d.y, d.w, 1), func(_, _ int) {
 		p.herdCursorKey = addr
 		p.clickSidebarItem(panelHerd, idx)
+		if a.isMobile() {
+			p.focus = panelNone
+		}
 		a.focusOrMountTerminal(addr)
+		if a.isMobile() {
+			a.syncPaneSizes()
+		}
 	})
 }
 

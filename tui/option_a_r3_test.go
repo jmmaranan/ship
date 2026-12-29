@@ -162,6 +162,7 @@ func TestOptionAR3R5SidebarFocusResetAndNearBlackMasterChiefAndTriageContrast(t 
 		t.Fatal("R5: applyConfig with SidebarVisible=false must clear panelFocus")
 	}
 
+	a.cfg.LayoutMode = "desktop"
 	a.cfg.SidebarVisible = true
 	a.panels.focus = panelSpaces
 	a.comp.width = 40

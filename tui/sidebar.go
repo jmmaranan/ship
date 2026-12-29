@@ -154,7 +154,7 @@ func (p *panelState) drawSpacesBox(scr uv.Screen, box uv.Rectangle, items []side
 
 	activeM, activeS, _, _ := a.session.ActiveCursor()
 	p.drawSpacesHeader(scr, box, items, activeSpaceName(items, activeM, activeS), focused, hits)
-	if p.spacesFolded || box.Dy() < 4 {
+	if (!a.isMobile() && p.spacesFolded) || box.Dy() < 4 {
 		return
 	}
 	innerX, y, innerW, visible := panelContentRect(box, a.comp.height < 20)
@@ -281,7 +281,11 @@ func (p *panelState) drawSpacesHeader(
 		hdrFg = a.pal.Focus
 		countFg = a.pal.Subtext
 	}
-	rightLimit := innerX + innerW - 3
+	mobile := a.isMobile()
+	rightLimit := innerX + innerW
+	if !mobile {
+		rightLimit = innerX + innerW - 3
+	}
 	cx := innerX + 1
 	cx += drawTextAt(scr, cx, hdrY, max(1, rightLimit-cx), "SPACES", uv.Style{Fg: hdrFg, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
 	if cx < rightLimit {
@@ -294,16 +298,18 @@ func (p *panelState) drawSpacesHeader(
 		}
 		cx += pw
 	}
-	if p.spacesFolded && cx+1 < rightLimit && activeName != "" {
+	if !mobile && p.spacesFolded && cx+1 < rightLimit && activeName != "" {
 		rem := max(0, rightLimit-cx-1)
 		drawTextAt(scr, cx, hdrY, rem, truncateText(activeName, rem), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 	}
-	chevX := rightLimit
-	drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.spacesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
-	hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) {
-		p.spacesFolded = !p.spacesFolded
-		a.loop.markFrameDirty()
-	})
+	if !mobile {
+		chevX := rightLimit
+		drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.spacesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
+		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) {
+			p.spacesFolded = !p.spacesFolded
+			a.loop.markFrameDirty()
+		})
+	}
 }
 
 func activeSpaceName(items []sidebarSpaceItem, activeM, activeS string) string {
@@ -346,6 +352,9 @@ func (p *panelState) drawSpaceRow(scr uv.Screen, row spaceRowDraw, hits *HitMap)
 	hits.OnClick(uv.Rect(row.x, row.y, row.w, 1), func(_, _ int) {
 		p.clickSidebarItem(panelSpaces, idx)
 		a.session.SelectSpace(mCopy, sCopy)
+		if a.isMobile() {
+			p.focus = panelNone
+		}
 		a.sync.reconcileAttachments()
 		a.syncPaneSizes()
 		p.drawer.maybeRefresh()

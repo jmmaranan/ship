@@ -684,6 +684,18 @@ func (a *App) syncPaneSizes() {
 
 func (a *App) syncPaneSizesMode(sendRemoteNow bool) {
 	paneArea := a.currentBentoLayout().panes
+	if a.isMobile() {
+		tiles, _, _ := a.activeMobileTiles(paneArea)
+		for _, tp := range tiles {
+			rt := a.runtimes[tp.TerminalAddr]
+			if rt == nil || rt.isRefused() {
+				continue
+			}
+			_, inner := paneCardInner(toUVRect(tp.Rect), false)
+			rt.resizeIfNeeded(inner.Dx(), inner.Dy(), sendRemoteNow)
+		}
+		return
+	}
 	tiles, _ := a.session.SolveActiveTabSeam(toShipRect(paneArea))
 	_, stackHeaders := buildStackGroups(tiles)
 	for _, tp := range tiles {
@@ -705,6 +717,16 @@ func (a *App) reclaimOwnedSizes() {
 
 func (a *App) desiredPaneSize(addr string) (cols, rows int) {
 	paneArea := a.currentBentoLayout().panes
+	if a.isMobile() {
+		tiles, _, _ := a.activeMobileTiles(paneArea)
+		for _, tp := range tiles {
+			if tp.TerminalAddr == addr {
+				_, inner := paneCardInner(toUVRect(tp.Rect), false)
+				return max(1, inner.Dx()), max(1, inner.Dy())
+			}
+		}
+		return max(1, paneArea.Dx()-2), max(1, paneArea.Dy()-2)
+	}
 	tiles, _ := a.session.SolveActiveTabSeam(toShipRect(paneArea))
 	_, stackHeaders := buildStackGroups(tiles)
 	for _, tp := range tiles {

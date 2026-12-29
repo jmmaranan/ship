@@ -84,7 +84,8 @@ func (d *drawerState) activeContext() (machine, cwd string) {
 
 func (d *drawerState) maybeRefresh() {
 	a := d.app
-	if !a.panels.drawerOpen {
+	mobileDrawerVisible := a.isMobile() && (a.panels.focus == panelFiles || a.panels.focus == panelChanges)
+	if !a.panels.drawerOpen && !mobileDrawerVisible {
 		return
 	}
 	machine, cwd := d.activeContext()
@@ -264,7 +265,9 @@ func (d *drawerState) applyFilesOnlySnapshot(snap *drawerFilesSnapshot) {
 			a.loop.markFrameDirty()
 			return
 		}
-		a.panels.filesFolded = false
+		if !a.isMobile() {
+			a.panels.filesFolded = false
+		}
 		a.panels.focus = panelFiles
 		a.panels.cursor[panelFiles] = idx
 		d.filesScroll.syncNext = true
@@ -437,10 +440,15 @@ func (d *drawerState) drawFilesBox(scr uv.Screen, box uv.Rectangle, hits *HitMap
 	innerX, innerW, hdrY := box.Min.X+1, box.Dx()-2, box.Min.Y+1
 
 	drawTextAt(scr, innerX+1, hdrY, max(1, innerW-5), "FILES", uv.Style{Fg: hdrFg, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
-	chevX := innerX + innerW - 3
-	drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.filesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
-	hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) { p.filesFolded = !p.filesFolded; a.loop.markFrameDirty() })
-	if p.filesFolded || box.Dy() < 4 {
+	if !a.isMobile() {
+		chevX := innerX + innerW - 3
+		drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.filesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
+		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) { p.filesFolded = !p.filesFolded; a.loop.markFrameDirty() })
+		if p.filesFolded {
+			return
+		}
+	}
+	if box.Dy() < 4 {
 		return
 	}
 
@@ -530,10 +538,15 @@ func (d *drawerState) drawChangesBox(scr uv.Screen, box uv.Rectangle, hits *HitM
 		rem := max(0, innerX+innerW-3-cx-1)
 		drawTextAt(scr, cx+1, hdrY, rem, truncateText(d.branch, rem), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 	}
-	chevX := innerX + innerW - 3
-	drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.changesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
-	hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) { p.changesFolded = !p.changesFolded; a.loop.markFrameDirty() })
-	if p.changesFolded || box.Dy() < 4 {
+	if !a.isMobile() {
+		chevX := innerX + innerW - 3
+		drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.changesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
+		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) { p.changesFolded = !p.changesFolded; a.loop.markFrameDirty() })
+		if p.changesFolded {
+			return
+		}
+	}
+	if box.Dy() < 4 {
 		return
 	}
 

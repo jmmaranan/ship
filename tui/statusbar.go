@@ -50,11 +50,17 @@ func (c *outerCompositor) drawStatusBar(scr uv.Screen, area uv.Rectangle, hits *
 			{"drag", "copy"},
 			{"Esc/q", "exit"},
 		})
+	case a.isMobileModeBar():
+		c.drawMobileMenuBar(scr, area, hits)
 	case a.panels.focus != panelNone:
 		c.drawModeStatusBar(scr, area, panelName(a.panels.focus), a.pal.AccentFg, a.pal.Focus, panelModeHints(a.panels.focus))
 	default:
 		c.drawIdleStatusBar(scr, area, hits)
 	}
+}
+
+func (a *App) isMobileModeBar() bool {
+	return a.isMobile()
 }
 
 func panelModeHints(p panelID) []statusHint {

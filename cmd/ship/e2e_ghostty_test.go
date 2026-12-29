@@ -60,8 +60,22 @@ func TestE2EGhosttyBentoChromeAndKittyImageSurvivesResize(t *testing.T) {
 	}
 }
 
+func pinDesktopLayout(t *testing.T, h *e2eHarness) {
+	t.Helper()
+	rawCfg, err := os.ReadFile(h.shipCfgPath)
+	if err != nil {
+		t.Fatalf("read ship.toml: %v", err)
+	}
+	if err := os.WriteFile(h.shipCfgPath, append(rawCfg, []byte("layout_mode = \"desktop\"\n")...), 0o600); err != nil { //nolint:gosec // G703: isolated test temp dir ship.toml
+		t.Fatalf("write ship.toml: %v", err)
+	}
+}
+
 func TestE2EGhosttyUnfocusedTilingResizeAndTwoViewers(t *testing.T) {
 	h := newE2EHarness(t)
+	// Pin desktop mode so halving the 1440px output (~78 cols) exercises desktop
+	// 2-pane unfocused tiling resize rather than auto-switching to mobile single-pane mode.
+	pinDesktopLayout(t, h)
 	v1Proc := h.launchGhosttyShip("ghostty-v1")
 	h.waitForWindows(1)
 

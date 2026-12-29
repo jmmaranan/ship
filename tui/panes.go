@@ -27,11 +27,24 @@ type paneCardMeta struct {
 }
 
 type paneCardDraw struct {
-	card    uv.Rectangle
-	addr    string
-	focused bool
-	machine string
-	nodeID  string
+	card        uv.Rectangle
+	addr        string
+	focused     bool
+	machine     string
+	nodeID      string
+	mobileBadge string
+}
+
+func (a *App) solvePaneLayer(area uv.Rectangle) (tiles []ship.TilePlacement, dividers []ship.SplitDivider, mobileBadge string) {
+	if !a.isMobile() {
+		tiles, dividers = a.session.SolveActiveTabSeam(toShipRect(area))
+		return tiles, dividers, ""
+	}
+	tiles, totalPanes, activeIdx := a.activeMobileTiles(area)
+	if totalPanes > 1 {
+		mobileBadge = strconv.Itoa(activeIdx+1) + "/" + strconv.Itoa(totalPanes)
+	}
+	return tiles, nil, mobileBadge
 }
 
 func (c *outerCompositor) drawPaneLayer(scr uv.Screen, area uv.Rectangle, hits *HitMap) ([]visiblePanePlacement, *uv.Cursor) {
@@ -39,7 +52,8 @@ func (c *outerCompositor) drawPaneLayer(scr uv.Screen, area uv.Rectangle, hits *
 		return nil, nil
 	}
 	a := c.app
-	tiles, dividers := a.session.SolveActiveTabSeam(toShipRect(area))
+	mobile := a.isMobile()
+	tiles, dividers, mobileBadge := a.solvePaneLayer(area)
 	if len(tiles) == 0 {
 		msg := "No active pane. Press prefix+c to open a tab or prefix+shift+n for a space."
 		drawTextAt(scr, area.Min.X+2, area.Min.Y+max(0, area.Dy()/2), max(1, area.Dx()-4), msg, uv.Style{Fg: a.pal.Muted, Bg: a.theme.CanvasBg})
@@ -48,21 +62,20 @@ func (c *outerCompositor) drawPaneLayer(scr uv.Screen, area uv.Rectangle, hits *
 
 	machine, _, tabID, activeNodeID := a.session.ActiveCursor()
 	updateRuntimeVisibility(a.runtimes, tiles)
-	stackGroups, stackHeaderRow := buildStackGroups(tiles)
+	var stackGroups []stackGroup
+	var stackHeaderRow map[string]bool
+	if !mobile {
+		stackGroups, stackHeaderRow = buildStackGroups(tiles)
+	}
 
 	var visPanes []visiblePanePlacement
 	var activeCur *uv.Cursor
 	for _, tp := range tiles {
 		isFocused := tp.NodeID == activeNodeID
-		tileRect := toUVRect(tp.Rect)
-		hasStackHeader := stackHeaderRow[tp.NodeID]
-		cardRect, innerRect := paneCardInner(tileRect, hasStackHeader)
+		cardRect, innerRect := paneCardInner(toUVRect(tp.Rect), stackHeaderRow[tp.NodeID])
 		c.drawPaneCardFrame(scr, &paneCardDraw{
-			card:    cardRect,
-			addr:    tp.TerminalAddr,
-			focused: isFocused,
-			machine: machine,
-			nodeID:  tp.NodeID,
+			card: cardRect, addr: tp.TerminalAddr, focused: isFocused,
+			machine: machine, nodeID: tp.NodeID, mobileBadge: mobileBadge,
 		}, hits)
 		if innerRect.Empty() {
 			continue
@@ -76,9 +89,10 @@ func (c *outerCompositor) drawPaneLayer(scr uv.Screen, area uv.Rectangle, hits *
 		}
 		c.drawPaneRecoveryBanner(scr, innerRect, tp.TerminalAddr, isFocused)
 	}
-	c.registerSeamDrags(dividers, tiles, machine, tabID, hits)
-	// Last, so a stack's tabs win over the seam they sit on.
-	c.drawStackHeaders(scr, stackGroups, machine, hits)
+	if !mobile {
+		c.registerSeamDrags(dividers, tiles, machine, tabID, hits)
+		c.drawStackHeaders(scr, stackGroups, machine, hits)
+	}
 	return visPanes, activeCur
 }
 
@@ -179,6 +193,17 @@ func (c *outerCompositor) drawPaneCardFrame(scr uv.Screen, d *paneCardDraw, hits
 		rightLimit = addrX - 2
 	}
 
+	// Mobile pane-count indicator (" 1/2 ") sits to the left of <addr> inside top border.
+	badgeX := 0
+	badgeW := 0
+	if d.mobileBadge != "" {
+		badgeW = ansi.StringWidth(d.mobileBadge)
+		if cand := rightLimit - badgeW - 1; cand > card.Min.X+3 {
+			badgeX = cand
+			rightLimit = badgeX - 1
+		}
+	}
+
 	// Top-left inset: "╭─ <icon> ─ <name> "
 	c.drawCardTopLeft(scr, uv.Rect(card.Min.X+2, topY, max(0, rightLimit-(card.Min.X+2)), 1), &meta, borderSt, d.focused)
 
@@ -187,6 +212,15 @@ func (c *outerCompositor) drawPaneCardFrame(scr uv.Screen, d *paneCardDraw, hits
 		a.panels.focus = panelNone
 		a.focusNodeByID(machine, nodeID)
 	})
+
+	// Register badge HitMap target AFTER top-bar target so clicks cycle panes.
+	if badgeX > 0 {
+		badgeSt := uv.Style{Fg: contrastInk(a.pal.Focus), Bg: a.pal.Focus, Attrs: uv.AttrBold}
+		drawTextAt(scr, badgeX, topY, badgeW, d.mobileBadge, badgeSt)
+		hits.OnClick(uv.Rect(badgeX, topY, badgeW, 1), func(_, _ int) {
+			c.cycleMobilePane(1)
+		})
+	}
 }
 
 func (c *outerCompositor) drawCardTopLeft(scr uv.Screen, span uv.Rectangle, meta *paneCardMeta, borderSt uv.Style, focused bool) {

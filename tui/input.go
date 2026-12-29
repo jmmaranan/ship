@@ -427,6 +427,10 @@ func (in *inputState) handlePaste(ev uv.PasteEvent) {
 		_ = in.modals[len(in.modals)-1].modal.HandlePaste(ev)
 		return
 	}
+	if a.panels.focus != panelNone {
+		// Never forward pasted bytes/newlines into an unfocused or hidden pane.
+		return
+	}
 	rt := a.activeRuntime()
 	if rt == nil {
 		return

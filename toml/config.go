@@ -44,6 +44,7 @@ type rawConfig struct {
 	ScrollbackLines  *int         `toml:"scrollback_lines,omitempty"`
 	IconStyle        *string      `toml:"icon_style,omitempty"`
 	PillStyle        *string      `toml:"pill_style,omitempty"`
+	LayoutMode       *string      `toml:"layout_mode,omitempty"`
 	StatusBar        *bool        `toml:"status_bar,omitempty"`
 	Keybinds         []rawKeybind `toml:"keybinds,omitempty"`
 }
@@ -60,6 +61,7 @@ type encodeConfig struct {
 	ScrollbackLines  int          `toml:"scrollback_lines"`
 	IconStyle        string       `toml:"icon_style"`
 	PillStyle        string       `toml:"pill_style"`
+	LayoutMode       string       `toml:"layout_mode"`
 	StatusBar        bool         `toml:"status_bar"`
 	Keybinds         []rawKeybind `toml:"keybinds,omitempty"`
 }
@@ -166,6 +168,7 @@ func Encode(cfg ship.Config) ([]byte, error) {
 		ScrollbackLines:  cfg.ScrollbackLines,
 		IconStyle:        cfg.IconStyle,
 		PillStyle:        cfg.PillStyle,
+		LayoutMode:       cfg.LayoutMode,
 		StatusBar:        cfg.StatusBar,
 		Keybinds:         make([]rawKeybind, 0, len(cfg.Keybinds)),
 	}
@@ -306,6 +309,9 @@ func applyRawScalars(cfg *ship.Config, raw *rawConfig) {
 	if raw.PillStyle != nil {
 		cfg.PillStyle = *raw.PillStyle
 	}
+	if raw.LayoutMode != nil {
+		cfg.LayoutMode = *raw.LayoutMode
+	}
 	if raw.StatusBar != nil {
 		cfg.StatusBar = *raw.StatusBar
 	}
@@ -378,6 +384,22 @@ func validateVisualFields(cfg *ship.Config) error {
 			Op:      opDecode,
 			Message: fmt.Sprintf("invalid pill_style %q", cfg.PillStyle),
 			Hint:    `use "tonal", "nerd", or "plain"`,
+		}
+	}
+
+	layoutMode := strings.ToLower(strings.TrimSpace(cfg.LayoutMode))
+	if layoutMode == "" {
+		layoutMode = "auto"
+	}
+	switch layoutMode {
+	case "auto", "desktop", "mobile":
+		cfg.LayoutMode = layoutMode
+	default:
+		return &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opDecode,
+			Message: fmt.Sprintf("invalid layout_mode %q", cfg.LayoutMode),
+			Hint:    `use "auto", "desktop", or "mobile"`,
 		}
 	}
 	return nil

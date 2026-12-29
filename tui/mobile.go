@@ -1,0 +1,336 @@
+package tui
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/jmmaranan/ship"
+)
+
+const (
+	layoutModeAuto    = "auto"
+	layoutModeDesktop = "desktop"
+	layoutModeMobile  = "mobile"
+
+	mobileBreakpointCols = 80
+	minMobileMenuRows    = 5
+	minInactiveContrast  = 3.0
+)
+
+type mobileMenuItem struct {
+	id         panelID
+	fullLabel  string
+	shortLabel string
+}
+
+var mobileMenuItems = [...]mobileMenuItem{
+	{id: panelSpaces, fullLabel: "SPACES", shortLabel: "SPC"},
+	{id: panelHerd, fullLabel: "HERD", shortLabel: "HRD"},
+	{id: panelNone, fullLabel: "SHIP", shortLabel: "SHP"},
+	{id: panelFiles, fullLabel: "FILES", shortLabel: "FIL"},
+	{id: panelChanges, fullLabel: "CHANGES", shortLabel: "CHG"},
+}
+
+func isMobileViewport(w, _ int, mode string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case layoutModeMobile:
+		return true
+	case layoutModeDesktop:
+		return false
+	default:
+		return w > 0 && w < mobileBreakpointCols
+	}
+}
+
+func (a *App) isMobile() bool {
+	return isMobileViewport(a.comp.width, a.comp.height, a.cfg.LayoutMode)
+}
+
+func (a *App) actionSetLayoutMode(args map[string]any) (any, error) {
+	raw := strings.ToLower(strings.TrimSpace(argString(args, "mode")))
+	var next string
+	if raw == "" {
+		switch strings.ToLower(strings.TrimSpace(a.cfg.LayoutMode)) {
+		case layoutModeMobile:
+			next = layoutModeDesktop
+		case layoutModeDesktop:
+			next = layoutModeAuto
+		default:
+			next = layoutModeMobile
+		}
+	} else {
+		switch raw {
+		case layoutModeAuto, layoutModeDesktop, layoutModeMobile:
+			next = raw
+		default:
+			return nil, &ship.Error{
+				Kind:    ship.ErrInvalid,
+				Op:      opTuiDo,
+				Message: fmt.Sprintf("invalid layout_mode %q", raw),
+				Hint:    `use "auto", "desktop", or "mobile"`,
+			}
+		}
+	}
+	a.cfg.LayoutMode = next
+	if a.isMobile() {
+		a.input.resizeMode = false
+	}
+	a.panels.reconcileFocus()
+	a.syncPaneSizes()
+	a.loop.markFrameDirty()
+	return map[string]any{"layout_mode": a.cfg.LayoutMode}, nil
+}
+
+func (p *panelState) toggleMobilePanel(target panelID) {
+	a := p.app
+	if p.focus == target {
+		p.focus = panelNone
+		a.syncPaneSizes()
+		a.loop.markFrameDirty()
+		return
+	}
+	p.focusMobilePanel(target)
+}
+
+func (p *panelState) focusMobilePanel(target panelID) {
+	a := p.app
+	if target == panelNone {
+		p.focus = panelNone
+		a.syncPaneSizes()
+		a.loop.markFrameDirty()
+		return
+	}
+	p.focus = target
+	switch target {
+	case panelSpaces, panelHerd:
+		p.initCursorToActive(target)
+	case panelFiles, panelChanges:
+		p.drawer.loaded = false
+		p.drawer.maybeRefresh()
+	}
+	p.clampCursor(target)
+	a.loop.markFrameDirty()
+}
+
+func (a *App) activeTabLeaves() (leaves []ship.TilePlacement, activeIdx int) {
+	machine, spaceID, tabID, activeNodeID := a.session.ActiveCursor()
+	md, ok := a.session.Doc(machine)
+	if !ok {
+		return nil, 0
+	}
+	sp := findSpaceByID(md.Doc.Spaces, spaceID)
+	if sp == nil {
+		return nil, 0
+	}
+	var root *ship.Node
+	for i := range sp.Tabs {
+		if sp.Tabs[i].ID == tabID {
+			root = sp.Tabs[i].Root
+			break
+		}
+	}
+	if root == nil {
+		return nil, 0
+	}
+	collectLeafTiles(root, machine, &leaves)
+	if len(leaves) == 0 {
+		return nil, 0
+	}
+	for i := range leaves {
+		if leaves[i].NodeID == activeNodeID {
+			return leaves, i
+		}
+	}
+	return leaves, 0
+}
+
+func collectLeafTiles(n *ship.Node, machine string, out *[]ship.TilePlacement) {
+	if n == nil {
+		return
+	}
+	if n.Type == ship.NodeBlock {
+		if n.Content != nil && n.Content.Terminal != "" {
+			*out = append(*out, ship.TilePlacement{
+				NodeID:       n.ID,
+				TerminalAddr: ship.QualifyAddr(n.Content.Terminal, machine),
+			})
+		}
+		return
+	}
+	for _, ch := range n.Children {
+		collectLeafTiles(ch, machine, out)
+	}
+}
+
+func (a *App) activeMobileTiles(area uv.Rectangle) (tiles []ship.TilePlacement, totalPanes, activeIdx int) {
+	leaves, idx := a.activeTabLeaves()
+	if len(leaves) == 0 {
+		return nil, 0, 0
+	}
+	active := leaves[idx]
+	active.Rect = toShipRect(area)
+	return []ship.TilePlacement{active}, len(leaves), idx
+}
+
+func (c *outerCompositor) cycleMobilePane(delta int) {
+	a := c.app
+	leaves, idx := a.activeTabLeaves()
+	if len(leaves) <= 1 {
+		return
+	}
+	machine, _, _, _ := a.session.ActiveCursor()
+	next := leaves[(idx+delta+len(leaves))%len(leaves)]
+	a.panels.focus = panelNone
+	a.focusNodeByID(machine, next.NodeID)
+	a.syncPaneSizes()
+	a.loop.markFrameDirty()
+}
+
+func (c *outerCompositor) drawMobileView(scr uv.Screen, layout *bentoLayout, hits *HitMap) (visPanes []visiblePanePlacement, cur *uv.Cursor) {
+	a := c.app
+	p := &a.panels
+	switch p.focus {
+	case panelSpaces:
+		updateRuntimeVisibility(a.runtimes, nil)
+		items := p.sidebarSpacesList()
+		p.drawSpacesBox(scr, layout.mobilePanel, items, hits)
+		return nil, nil
+	case panelHerd:
+		updateRuntimeVisibility(a.runtimes, nil)
+		p.drawHerdBox(scr, layout.mobilePanel, hits)
+		return nil, nil
+	case panelFiles:
+		updateRuntimeVisibility(a.runtimes, nil)
+		p.drawer.maybeRefresh()
+		p.drawer.drawFilesBox(scr, layout.mobilePanel, hits)
+		return nil, nil
+	case panelChanges:
+		updateRuntimeVisibility(a.runtimes, nil)
+		p.drawer.maybeRefresh()
+		p.drawer.drawChangesBox(scr, layout.mobilePanel, hits)
+		return nil, nil
+	default:
+		c.drawTabBar(scr, layout.tabBar, hits)
+		return c.drawPaneLayer(scr, layout.panes, hits)
+	}
+}
+
+func (p *panelState) countBlockedHerd() int {
+	return countBlockedTerminals(p.sortedHerdTerminals())
+}
+
+type mobileBtnRender struct {
+	id      panelID
+	label   string
+	width   int
+	active  bool
+	alerted bool
+}
+
+func mobileButtonLabel(item mobileMenuItem, availW int, focus panelID, blocked int, pad, allowAlert bool) string {
+	lbl := item.fullLabel
+	if !pad && availW < 32 {
+		lbl = item.shortLabel
+	}
+	if allowAlert && blocked > 0 && item.id == panelHerd && focus != panelHerd {
+		lbl += " !" + strconv.Itoa(blocked)
+	}
+	if pad {
+		return " " + lbl + " "
+	}
+	return lbl
+}
+
+func buildMobileButtons(availW int, focus panelID, blocked int) (btns []mobileBtnRender, gap int) {
+	btns = make([]mobileBtnRender, len(mobileMenuItems))
+	gap = 1
+	pad := availW >= 42
+	allowAlert := availW >= 46 && blocked > 0
+	total := fillMobileButtons(btns, availW, focus, blocked, pad, allowAlert)
+	if allowAlert && total > availW {
+		total = fillMobileButtons(btns, availW, focus, blocked, pad, false)
+	}
+	if !pad && total > availW {
+		gap = 0
+	}
+	for i := range btns {
+		btns[i].active = mobileMenuItems[i].id == focus
+		btns[i].alerted = blocked > 0 && mobileMenuItems[i].id == panelHerd && !btns[i].active
+	}
+	return btns, gap
+}
+
+func fillMobileButtons(btns []mobileBtnRender, availW int, focus panelID, blocked int, pad, allowAlert bool) int {
+	total := 0
+	for i, item := range mobileMenuItems {
+		lbl := mobileButtonLabel(item, availW, focus, blocked, pad, allowAlert)
+		w := ansi.StringWidth(lbl)
+		btns[i] = mobileBtnRender{id: item.id, label: lbl, width: w}
+		total += w
+		if i > 0 {
+			total++
+		}
+	}
+	return total
+}
+
+func (c *outerCompositor) drawMobileMenuBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
+	if area.Empty() || area.Dx() < 5 {
+		return
+	}
+	a := c.app
+	fillRect(scr, area, uv.Style{Bg: a.theme.BarBg})
+
+	blocked := a.panels.countBlockedHerd()
+	btns, gap := buildMobileButtons(area.Dx(), a.panels.focus, blocked)
+	totalW := 0
+	for i := range btns {
+		totalW += btns[i].width
+		if i > 0 {
+			totalW += gap
+		}
+	}
+	x := area.Min.X
+	if totalW < area.Dx() {
+		x += (area.Dx() - totalW) / 2
+	}
+	y := area.Min.Y
+
+	activeBg := a.pal.Focus
+	activeFg := contrastInk(activeBg)
+	inactiveBg := a.theme.ChipBg
+	inactiveFg := ensureContrast(a.pal.Subtext, inactiveBg, a.pal.Text, contrastInk(inactiveBg), minInactiveContrast)
+
+	for i := range btns {
+		b := &btns[i]
+		rem := area.Max.X - x
+		if rem <= 0 {
+			break
+		}
+		w := min(b.width, rem)
+		fg, bg, bold := inactiveFg, inactiveBg, false
+		switch {
+		case b.active:
+			fg, bg, bold = activeFg, activeBg, true
+		case b.alerted:
+			fg, bg, bold = a.theme.RedOnSubtle, a.theme.RedSubtle, true
+		}
+		st := uv.Style{Fg: fg, Bg: bg}
+		if bold {
+			st.Attrs |= uv.AttrBold
+		}
+		btnRect := uv.Rect(x, y, w, 1)
+		fillRect(scr, btnRect, st)
+		drawTextAt(scr, x, y, w, truncateText(b.label, w), st)
+
+		target := b.id
+		hits.OnClick(btnRect, func(_, _ int) {
+			a.panels.focusMobilePanel(target)
+		})
+		x += w + gap
+	}
+}
