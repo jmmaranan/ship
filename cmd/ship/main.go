@@ -184,7 +184,7 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 }
 
 func runAppWithWatch(runFn func(context.Context) error, app *tui.App, f *cliFlags, cfgPath string, stderr io.Writer) int {
-	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
 	watchCtx, watchCancel := context.WithCancel(sigCtx)

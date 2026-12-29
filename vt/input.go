@@ -531,37 +531,68 @@ func kittyKeyCode(code rune) (num int, trailer byte) {
 // EncodeMouse encodes a mouse event at 0-based pane-local cell coordinates (paneCol, paneRow)
 // honoring DEC tracking (9/1000/1002/1003), encodings (1005/1006/1015/1016/X10), and ?1007h.
 func (p *PaneVT) EncodeMouse(ev uv.MouseEvent, paneCol, paneRow int) []byte {
+	b, isRelease, ok := p.encodeMouseButton(ev)
+	if !ok {
+		return p.encodeAltScrollIfIdle(ev)
+	}
+	return p.formatMouseSeq(b, paneCol, paneRow, isRelease)
+}
+
+// EncodeMousePixel encodes a mouse event using exact 0-based pane-local pixel
+// coordinates (panePxX, panePxY) when ?1016h SGR-Pixel encoding is active, or
+// converts to cell coordinates for all other encodings.
+func (p *PaneVT) EncodeMousePixel(ev uv.MouseEvent, panePxX, panePxY int) []byte {
+	b, isRelease, ok := p.encodeMouseButton(ev)
+	if !ok {
+		return p.encodeAltScrollIfIdle(ev)
+	}
+	if p.modes.mouseEnc.Load() == mouseEncSGRPixel {
+		return []byte(ansi.MouseSgr(b, max(panePxX, 0), max(panePxY, 0), isRelease))
+	}
+	pxW := max(int(p.cellPxW.Load()), 1)
+	pxH := max(int(p.cellPxH.Load()), 1)
+	return p.formatMouseSeq(b, max(panePxX, 0)/pxW, max(panePxY, 0)/pxH, isRelease)
+}
+
+func (p *PaneVT) encodeAltScrollIfIdle(ev uv.MouseEvent) []byte {
+	if ev != nil && p.modes.mouseTrack.Load() == mouseTrackNone {
+		return p.encodeAltScrollMouse(ev)
+	}
+	return nil
+}
+
+func (p *PaneVT) encodeMouseButton(ev uv.MouseEvent) (btn byte, isRelease, ok bool) {
 	if ev == nil {
-		return nil
+		return 0, false, false
 	}
 	mode := p.modes.mouseTrack.Load()
 	if mode == mouseTrackNone {
-		return p.encodeAltScrollMouse(ev)
+		return 0, false, false
 	}
 	mouse := ev.Mouse()
 	_, isMotion := ev.(uv.MouseMotionEvent)
-	_, isRelease := ev.(uv.MouseReleaseEvent)
+	_, isRelease = ev.(uv.MouseReleaseEvent)
 	isWheel := mouse.Button >= uv.MouseWheelUp && mouse.Button <= uv.MouseWheelRight
 	if shouldDropMouse(mode, mouse.Button, isMotion, isRelease, isWheel) {
-		return nil
+		return 0, false, false
 	}
-	btn := mouse.Button
+	mb := mouse.Button
 	enc := p.modes.mouseEnc.Load()
 	if isRelease && enc != mouseEncSGR && enc != mouseEncSGRPixel {
-		btn = uv.MouseNone
+		mb = uv.MouseNone
 	}
 	withMods := mode != mouseTrackX10
-	b := ansi.EncodeMouseButton(
-		btn,
+	btn = ansi.EncodeMouseButton(
+		mb,
 		isMotion,
 		withMods && mouse.Mod.Contains(uv.ModShift),
 		withMods && mouse.Mod.Contains(uv.ModAlt),
 		withMods && mouse.Mod.Contains(uv.ModCtrl),
 	)
-	if b == 0xff {
-		return nil
+	if btn == 0xff {
+		return 0, false, false
 	}
-	return p.formatMouseSeq(b, paneCol, paneRow, isRelease)
+	return btn, isRelease, true
 }
 
 func (p *PaneVT) encodeAltScrollMouse(ev uv.MouseEvent) []byte {

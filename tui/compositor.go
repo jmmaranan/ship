@@ -7,6 +7,8 @@ import (
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/jmmaranan/ship/vt"
 )
 
 // outerCompositor owns the outer host terminal screen, Kitty graphics protocol
@@ -18,8 +20,11 @@ type outerCompositor struct {
 	gfx               *hostGraphics
 	width             int
 	height            int
+	cellPxW           uint32
+	cellPxH           uint32
 	outerFocused      bool
 	outerMouseAny     bool
+	outerMousePixel   bool
 	outerKittyFlags   int
 	lastCursor        cursorSnapshot
 	cursorSaved       bool
@@ -27,6 +32,17 @@ type outerCompositor struct {
 	gfxNeedsRehydrate bool
 	uiDirty           bool
 	lastRenderAt      time.Time
+}
+
+func (c *outerCompositor) cellPixels() (w, h uint32) {
+	w, h = c.cellPxW, c.cellPxH
+	if w == 0 {
+		w = vt.DefaultCellPxW
+	}
+	if h == 0 {
+		h = vt.DefaultCellPxH
+	}
+	return w, h
 }
 
 func (c *outerCompositor) configureTerminal() {
@@ -55,6 +71,7 @@ func (c *outerCompositor) initSize() {
 	if err == nil && ws != nil && ws.Col > 0 && ws.Row > 0 {
 		c.width = int(ws.Col)
 		c.height = int(ws.Row)
+		c.initCellPixels(ws)
 	} else {
 		c.width = max(1, c.scr.Width())
 		c.height = max(1, c.scr.Height())
@@ -64,9 +81,23 @@ func (c *outerCompositor) initSize() {
 	c.gfx.clearPrevPlacements()
 }
 
+func (c *outerCompositor) initCellPixels(ws *uv.Winsize) {
+	if ws.Xpixel == 0 || ws.Ypixel == 0 || ws.Col == 0 || ws.Row == 0 {
+		return
+	}
+	if pxW := uint32(ws.Xpixel) / uint32(ws.Col); pxW > 0 {
+		c.cellPxW = pxW
+	}
+	if pxH := uint32(ws.Ypixel) / uint32(ws.Row); pxH > 0 {
+		c.cellPxH = pxH
+	}
+}
+
 func (c *outerCompositor) teardown() {
 	if c.gfx != nil {
 		c.gfx.cleanupShmProbe()
+		c.gfx.discardPendingHostShm()
+		c.gfx.flushShmGraceQueue()
 		if c.gfx.isConfirmed() {
 			_, _ = c.scr.WriteString("\x1b_Ga=d,d=A,q=2\x1b\\")
 		}
@@ -76,6 +107,7 @@ func (c *outerCompositor) teardown() {
 	c.scr.Reset()
 	_ = c.scr.Flush()
 	_ = c.backend.Stop()
+	vt.CleanupOwnHostShm()
 }
 
 func (c *outerCompositor) handleWindowResize(w, h int) {
@@ -85,6 +117,7 @@ func (c *outerCompositor) handleWindowResize(w, h int) {
 	c.width = w
 	c.height = h
 	c.scr.Resize(w, h)
+	_, _ = c.scr.WriteString("\x1b[16t")
 	c.app.panels.reconcileFocus()
 	if c.outerFocused {
 		c.app.reclaimOwnedSizes()
@@ -95,6 +128,28 @@ func (c *outerCompositor) handleWindowResize(w, h int) {
 	c.uiDirty = true
 	c.gfx.clearPrevPlacements()
 	c.app.timers.armResize()
+}
+
+func (c *outerCompositor) handleCellPixelSize(pxW, pxH uint32) {
+	if pxW == 0 || pxH == 0 {
+		return
+	}
+	oldW, oldH := c.cellPixels()
+	if pxW == oldW && pxH == oldH {
+		return
+	}
+	c.cellPxW = pxW
+	c.cellPxH = pxH
+	a := c.app
+	disp := envDisplay(&a.pal, pxW, pxH)
+	for _, rt := range a.runtimes {
+		rt.vt.SetCellPixels(pxW, pxH)
+		if s := rt.getStream(); s != nil {
+			_ = s.SendFacts(disp)
+		}
+	}
+	c.gfx.clearPrevPlacements()
+	c.uiDirty = true
 }
 
 func (c *outerCompositor) handleKittyProbeReply(e *uv.KittyGraphicsEvent) {
@@ -132,18 +187,26 @@ func (c *outerCompositor) updateMouseMode() {
 	if !c.app.cfg.Mouse {
 		return
 	}
-	wantAny := false
+	wantAny, wantPixel := false, false
 	if rt := c.app.activeRuntime(); rt != nil {
 		wantAny = rt.vt.MouseAnyMotionEnabled()
+		wantPixel = rt.vt.MousePixelEnabled()
 	}
-	if wantAny == c.outerMouseAny {
-		return
+	if wantAny != c.outerMouseAny {
+		c.outerMouseAny = wantAny
+		if wantAny {
+			c.scr.SetMouseMode(uv.MouseModeMotion)
+		} else {
+			c.scr.SetMouseMode(uv.MouseModeDrag)
+		}
 	}
-	c.outerMouseAny = wantAny
-	if wantAny {
-		c.scr.SetMouseMode(uv.MouseModeMotion)
-	} else {
-		c.scr.SetMouseMode(uv.MouseModeDrag)
+	if wantPixel != c.outerMousePixel {
+		c.outerMousePixel = wantPixel
+		if wantPixel {
+			c.scr.SetMouseEncoding(uv.MouseEncodingSGRPixel)
+		} else {
+			c.scr.SetMouseEncoding(uv.MouseEncodingSGR)
+		}
 	}
 }
 
@@ -211,41 +274,58 @@ func (c *outerCompositor) renderFrame() {
 	justResized := c.justResized
 	c.justResized = false
 	rehydrateNow := (c.gfxNeedsRehydrate || justResized) && !a.timers.resizeArmed
-	preGfx, postGfx := c.prepareFrameGraphics(rehydrateNow, visPanes, occluders)
+	preGfx, postGfx, delGfx := c.prepareFrameGraphics(rehydrateNow, visPanes, occluders)
 
 	c.updateMouseMode()
 	c.updateKeyboardMode()
 
-	c.flushScreenAndGraphics(justResized, rehydrateNow, preGfx, postGfx, cur)
+	c.flushScreenAndGraphics(justResized, rehydrateNow, preGfx, postGfx, delGfx, cur)
 	c.lastRenderAt = time.Now()
 }
 
-func (c *outerCompositor) prepareFrameGraphics(rehydrateNow bool, visPanes []visiblePanePlacement, occluders []uv.Rectangle) (preGfx, postGfx []byte) {
+func (c *outerCompositor) prepareFrameGraphics(rehydrateNow bool, visPanes []visiblePanePlacement, occluders []uv.Rectangle) (preGfx, postGfx, delGfx []byte) {
 	if !c.gfx.isConfirmed() {
-		return nil, nil
+		return nil, nil, nil
 	}
-	preGfx = c.gfx.takePreBytes()
+	pxW, pxH := c.cellPixels()
+	// Take image-free deletes BEFORE diffing so a concurrent d=I cannot race ahead of a put.
+	delGfx = c.gfx.takeDelBytes()
 	switch {
 	case rehydrateNow:
 		c.gfx.clearPrevPlacements()
-		_, postGfx = c.gfx.computePlacementDiff(visPanes, occluders)
+		c.gfx.beginRehydrate()
+		for _, rt := range c.app.runtimes {
+			rt.vt.RehydrateHostGraphics()
+		}
+		preGfx = c.gfx.endRehydrate()
+		_, postGfx = c.gfx.computePlacementDiff(visPanes, occluders, pxW, pxH)
+		return preGfx, postGfx, delGfx
 	case !c.gfxNeedsRehydrate || !c.app.timers.resizeArmed:
-		delBytes, putBytes := c.gfx.computePlacementDiff(visPanes, occluders)
-		if len(delBytes) > 0 {
-			preGfx = append(preGfx, delBytes...)
+		preDeletes, putBytes := c.gfx.computePlacementDiff(visPanes, occluders, pxW, pxH)
+		if len(preDeletes) > 0 {
+			preGfx = append(preGfx, preDeletes...)
 		}
 		postGfx = putBytes
 	}
-	return preGfx, postGfx
+	// Take uploads AFTER computePlacementDiff so every emitted a=p is preceded by its upload.
+	if uploads := c.gfx.takePreBytes(); len(uploads) > 0 {
+		preGfx = append(uploads, preGfx...)
+	}
+	return preGfx, postGfx, delGfx
 }
 
-func (c *outerCompositor) flushScreenAndGraphics(justResized, rehydrateNow bool, preGfx, postGfx []byte, cur *uv.Cursor) {
+func (c *outerCompositor) flushScreenAndGraphics(justResized, rehydrateNow bool, preGfx, postGfx, delGfx []byte, cur *uv.Cursor) {
 	c.renderOuterScreen(justResized, rehydrateNow, preGfx)
-	// Save s.rend's post-Render cursor + SGR once before postGfx and explicit cursor bytes.
+	// Save s.rend's post-Render cursor + SGR once before postGfx, delGfx, and explicit cursor bytes.
+	// Emit uploads (preGfx) before scr.Render, new placements (postGfx) after Render,
+	// and deletes (delGfx) AFTER postGfx — all inside the same outer ?2026h..l flush.
 	_, _ = c.scr.WriteString("\x1b7")
 	c.cursorSaved = true
 	if len(postGfx) > 0 {
 		_, _ = c.scr.Write(postGfx)
+	}
+	if len(delGfx) > 0 {
+		_, _ = c.scr.Write(delGfx)
 	}
 	c.writeOuterCursor(cur)
 	_ = c.scr.Flush()
@@ -259,7 +339,9 @@ func (c *outerCompositor) renderOuterScreen(justResized, rehydrateNow bool, preG
 		c.scr.Render()
 		if rehydrateNow {
 			c.gfxNeedsRehydrate = false
-			c.writePostResizeGraphics(preGfx)
+			if len(preGfx) > 0 {
+				_, _ = c.scr.Write(preGfx)
+			}
 		}
 		return
 	}
@@ -273,7 +355,9 @@ func (c *outerCompositor) renderOuterScreen(justResized, rehydrateNow bool, preG
 	c.scr.Render()
 	if rehydrateNow {
 		c.gfxNeedsRehydrate = false
-		c.writePostResizeGraphics(preGfx)
+		if len(preGfx) > 0 {
+			_, _ = c.scr.Write(preGfx)
+		}
 	}
 }
 
@@ -310,21 +394,5 @@ func (c *outerCompositor) writeOuterCursor(cur *uv.Cursor) {
 		shape:   cur.Shape,
 		blink:   cur.Blink,
 		color:   cur.Color,
-	}
-}
-
-func (c *outerCompositor) writePostResizeGraphics(preGfx []byte) {
-	if !c.gfx.isConfirmed() {
-		return
-	}
-	for _, rt := range c.app.runtimes {
-		rt.vt.RehydrateHostGraphics()
-	}
-	rehydrated := c.gfx.takePreBytes()
-	if len(preGfx) > 0 {
-		_, _ = c.scr.Write(preGfx)
-	}
-	if len(rehydrated) > 0 {
-		_, _ = c.scr.Write(rehydrated)
 	}
 }

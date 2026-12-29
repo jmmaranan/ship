@@ -136,7 +136,7 @@ func (p *PaneVT) applyRetroactiveJoinCellLocked(joined []byte, newW int) {
 		p.emu.SetCell(p.lastPrint.col, p.lastPrint.row, &empty)
 		_, _ = p.emu.WriteString("\x1b[" + itoa(p.lastPrint.row+1) + ";" + itoa(p.lastPrint.col+1) + "H")
 		_, _ = p.emu.Write(joined)
-		pos := p.emu.CursorPosition()
+		pos := p.liveCursorLocked()
 		if pos.X >= newW {
 			p.lastPrint.col = pos.X - newW
 			p.lastPrint.row = pos.Y
@@ -185,7 +185,7 @@ func lastGraphemeCluster(data []byte) (cluster []byte, width int) {
 }
 
 func (p *PaneVT) findTrailingCellColLocked(want string, w int, hitEdge bool) (col, row int) {
-	pos := p.emu.CursorPosition()
+	pos := p.liveCursorLocked()
 	cols := p.emu.Width()
 	if hitEdge && pos.X == cols-w && pos.X >= 0 && pos.X < cols {
 		if cell := p.emu.CellAt(pos.X, pos.Y); cell != nil && cell.Content == want {
@@ -333,7 +333,7 @@ func (p *PaneVT) writeChunkedLocked(data []byte, isLastSeg bool) bool {
 			mutated = true
 		}
 		if len(rawChunk) > 0 {
-			preX := p.emu.CursorPosition().X
+			preX := p.liveCursorLocked().X
 			p.advanceEscState(rawChunk)
 			chunk := p.rep.filter(rawChunk)
 			p.writeSingleChunkLocked(chunk, startEsc)
@@ -647,7 +647,7 @@ func (p *PaneVT) countAltAutowrapScrollsLocked(chunk []byte, startEsc escScanSta
 	if len(chunk) == 0 || right <= left || bot <= 0 {
 		return 0
 	}
-	pos := p.emu.CursorPosition()
+	pos := p.liveCursorLocked()
 	x, y, wraps := pos.X, pos.Y, 0
 	phantom := p.altPhantom && pos.X == right-1
 	st := startEsc

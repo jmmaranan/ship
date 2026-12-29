@@ -78,7 +78,7 @@ func (p *PaneVT) onPostResizeED0Locked() {
 	if p.emu.IsAltScreen() || p.freeze.inPaintState || p.freeze.sawPaintWrite || !p.sbGuardActiveLocked() {
 		return
 	}
-	pos := p.emu.CursorPosition()
+	pos := p.liveCursorLocked()
 	if !p.cellsAboveAndLeftEmptyLocked(pos.X, pos.Y) {
 		return
 	}

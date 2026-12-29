@@ -338,6 +338,11 @@ func (p *PaneVT) MouseAnyMotionEnabled() bool {
 	return p.modes.mouseTrack.Load() == mouseTrackAny
 }
 
+// MousePixelEnabled reports whether DEC mode ?1016h (SGR-Pixel mouse encoding) is active.
+func (p *PaneVT) MousePixelEnabled() bool {
+	return p.modes.mouseTrack.Load() != mouseTrackNone && p.modes.mouseEnc.Load() == mouseEncSGRPixel
+}
+
 // BracketedPasteEnabled reports whether DEC mode ?2004h is active.
 func (p *PaneVT) BracketedPasteEnabled() bool {
 	return p.modes.hasBit(modeBracketed)

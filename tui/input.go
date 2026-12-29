@@ -18,16 +18,18 @@ const (
 // inputState owns keybinding dispatch, modal overlay stack, prefix/resize/scroll
 // modes, HitMap mouse routing, drag latches, and text selection state.
 type inputState struct {
-	app          *App
-	keymap       *compiledKeymap
-	prefixArmed  bool
-	resizeMode   bool
-	scrollMode   bool
-	modals       []modalEntry
-	nextModalSeq uint64
-	hitmap       HitMap
-	drag         dragLatch
-	sel          selectionState
+	app                *App
+	keymap             *compiledKeymap
+	prefixArmed        bool
+	prefixReleaseCode  rune
+	prefixChordRelease rune
+	resizeMode         bool
+	scrollMode         bool
+	modals             []modalEntry
+	nextModalSeq       uint64
+	hitmap             HitMap
+	drag               dragLatch
+	sel                selectionState
 }
 
 func (in *inputState) pushModalNow(m Modal) {
@@ -63,6 +65,8 @@ func (in *inputState) handleEvent(ev uv.Event) {
 	switch e := ev.(type) {
 	case uv.WindowSizeEvent:
 		a.comp.handleWindowResize(e.Width, e.Height)
+	case uv.CellSizeEvent, uv.PixelSizeEvent:
+		in.handleCellOrPixelEvent(e)
 	case uv.KittyGraphicsEvent:
 		a.comp.handleKittyProbeReply(&e)
 	case uv.FocusEvent:
@@ -88,6 +92,24 @@ func (in *inputState) handleEvent(ev uv.Event) {
 	}
 }
 
+func (in *inputState) handleCellOrPixelEvent(ev uv.Event) {
+	a := in.app
+	switch e := ev.(type) {
+	case uv.CellSizeEvent:
+		if e.Width > 0 && e.Height > 0 {
+			a.comp.handleCellPixelSize(safeUint32(e.Width), safeUint32(e.Height))
+		}
+	case uv.PixelSizeEvent:
+		if a.comp.width > 0 && a.comp.height > 0 && e.Width > 0 && e.Height > 0 {
+			pxW := safeUint32(e.Width / a.comp.width)
+			pxH := safeUint32(e.Height / a.comp.height)
+			if pxW > 0 && pxH > 0 {
+				a.comp.handleCellPixelSize(pxW, pxH)
+			}
+		}
+	}
+}
+
 func (in *inputState) handleFocusChange(focused bool) {
 	a := in.app
 	a.comp.outerFocused = focused
@@ -104,6 +126,15 @@ func (in *inputState) handleFocusChange(focused bool) {
 }
 
 func (in *inputState) forwardKeyRelease(e uv.KeyReleaseEvent) {
+	code := e.Key().Code
+	if in.prefixReleaseCode != 0 && code == in.prefixReleaseCode {
+		in.prefixReleaseCode = 0
+		return
+	}
+	if in.prefixChordRelease != 0 && code == in.prefixChordRelease {
+		in.prefixChordRelease = 0
+		return
+	}
 	// S6: never forward or cancel prefix chords on key release events.
 	if len(in.modals) > 0 || in.prefixArmed || in.resizeMode || in.scrollMode || in.app.panels.focus != panelNone {
 		return
@@ -165,6 +196,10 @@ func (in *inputState) tryCoalesceEvent(
 	if len(b) == 0 {
 		return burstRT, burst, false
 	}
+	// Match handleKeyPress: clear any pending suppressed releases when a
+	// non-prefixed key press is forwarded through the coalesced fast path.
+	in.prefixReleaseCode = 0
+	in.prefixChordRelease = 0
 	if burstRT != nil && burstRT != rt {
 		flushBurst()
 		burst = burst[:0]
@@ -197,6 +232,12 @@ func (in *inputState) canCoalesceToPane(ev uv.KeyPressEvent) bool {
 
 func (in *inputState) handleKeyPress(ev uv.KeyPressEvent) {
 	a := in.app
+	if !in.prefixArmed {
+		// Clear any pending suppressed releases on the next KeyPressEvent so an
+		// unreported key release never eats a later legitimate release.
+		in.prefixReleaseCode = 0
+		in.prefixChordRelease = 0
+	}
 	if len(in.modals) > 0 {
 		a.comp.uiDirty = true
 		top := in.modals[len(in.modals)-1]
@@ -225,6 +266,7 @@ func (in *inputState) handleKeyPress(ev uv.KeyPressEvent) {
 	if in.keymap.isPrefix(ev) {
 		a.comp.uiDirty = true
 		in.prefixArmed = true
+		in.prefixReleaseCode = ev.Key().Code
 		return
 	}
 	if a.panels.focus != panelNone {
@@ -261,12 +303,16 @@ func (in *inputState) handlePrefixedKey(ev uv.KeyPressEvent) {
 	}
 	in.prefixArmed = false
 	if ev.Key().Code == uv.KeyEscape {
+		in.prefixChordRelease = ev.Key().Code
 		return
 	}
 	if in.keymap.isPrefix(ev) {
+		in.prefixReleaseCode = 0
+		in.prefixChordRelease = 0
 		in.forwardKeyToActivePane(ev)
 		return
 	}
+	in.prefixChordRelease = ev.Key().Code
 	if kb, ok := in.keymap.matchPrefixed(ev); ok {
 		_, _ = in.app.dispatchAction(kb.Action, stringMapToAny(kb.Args))
 	}
@@ -398,11 +444,49 @@ func (in *inputState) handlePaste(ev uv.PasteEvent) {
 	}
 }
 
+type mousePos struct {
+	cellX, cellY int
+	pxX, pxY     int
+	hasPixel     bool
+}
+
+func (in *inputState) mouseCoords(m uv.Mouse) mousePos {
+	if !in.app.comp.outerMousePixel {
+		return mousePos{cellX: m.X, cellY: m.Y}
+	}
+	pw, ph := in.app.comp.cellPixels()
+	return mousePos{
+		cellX:    m.X / max(int(pw), 1),
+		cellY:    m.Y / max(int(ph), 1),
+		pxX:      m.X,
+		pxY:      m.Y,
+		hasPixel: true,
+	}
+}
+
+func (in *inputState) encodePaneMouse(rt *paneRuntime, ev uv.MouseEvent, inner uv.Rectangle, mp mousePos) []byte {
+	if rt.vt.MousePixelEnabled() {
+		pw, ph := in.app.comp.cellPixels()
+		ipw, iph := max(int(pw), 1), max(int(ph), 1)
+		var panePxX, panePxY int
+		if mp.hasPixel {
+			panePxX = max(0, mp.pxX-inner.Min.X*ipw)
+			panePxY = max(0, mp.pxY-inner.Min.Y*iph)
+		} else {
+			panePxX = max(0, (mp.cellX-inner.Min.X)*ipw+ipw/2)
+			panePxY = max(0, (mp.cellY-inner.Min.Y)*iph+iph/2)
+		}
+		return rt.vt.EncodeMousePixel(ev, panePxX, panePxY)
+	}
+	return rt.vt.EncodeMouse(ev, mp.cellX-inner.Min.X, mp.cellY-inner.Min.Y)
+}
+
 func (in *inputState) handleMouseClick(ev uv.MouseClickEvent) {
 	a := in.app
 	m := ev.Mouse()
+	mp := in.mouseCoords(m)
 	if m.Button == uv.MouseLeft {
-		if onMove, onEnd, ok := in.hitmap.dispatchDragStart(m.X, m.Y); ok {
+		if onMove, onEnd, ok := in.hitmap.dispatchDragStart(mp.cellX, mp.cellY); ok {
 			a.comp.uiDirty = true
 			in.drag = dragLatch{active: true, onMove: onMove, onEnd: onEnd}
 			return
@@ -412,7 +496,7 @@ func (in *inputState) handleMouseClick(ev uv.MouseClickEvent) {
 	if m.Button != uv.MouseLeft {
 		hit = in.hitmap.paneAt // other buttons belong to programs; they must not press ship's own buttons
 	}
-	paneAddr, inner, handled := hit(m.X, m.Y)
+	paneAddr, inner, handled := hit(mp.cellX, mp.cellY)
 	if !handled {
 		return
 	}
@@ -433,16 +517,15 @@ func (in *inputState) handleMouseClick(ev uv.MouseClickEvent) {
 	if rt == nil {
 		return
 	}
-	col, row := m.X-inner.Min.X, m.Y-inner.Min.Y
 	if !m.Mod.Contains(uv.ModShift) && rt.vt.MouseTrackingEnabled() {
-		if b := rt.vt.EncodeMouse(ev, col, row); len(b) > 0 {
+		if b := in.encodePaneMouse(rt, ev, inner, mp); len(b) > 0 {
 			rt.sendInput(b)
 		}
 		return
 	}
 	if m.Button == uv.MouseLeft {
 		a.comp.uiDirty = true
-		in.beginMouseSelection(rt, inner, m.X, m.Y)
+		in.beginMouseSelection(rt, inner, mp.cellX, mp.cellY)
 	}
 }
 
@@ -490,23 +573,33 @@ func (in *inputState) beginMouseSelection(rt *paneRuntime, inner uv.Rectangle, x
 func (in *inputState) handleMouseMotion(ev uv.MouseMotionEvent) {
 	a := in.app
 	m := ev.Mouse()
+	mp := in.mouseCoords(m)
 	if in.drag.active {
 		a.comp.uiDirty = true
 		if in.drag.onMove != nil {
-			in.drag.onMove(m.X, m.Y)
+			in.drag.onMove(mp.cellX, mp.cellY)
 		}
 		return
 	}
 	if in.sel.active {
 		a.comp.uiDirty = true
-		in.updateSelectionMotion(m.X, m.Y)
+		in.updateSelectionMotion(mp.cellX, mp.cellY)
 		return
 	}
-	if paneAddr, inner, ok := in.hitmap.paneAt(m.X, m.Y); ok && !m.Mod.Contains(uv.ModShift) {
-		if rt := a.runtimes[paneAddr]; rt != nil && rt.vt.MouseTrackingEnabled() {
-			if b := rt.vt.EncodeMouse(ev, m.X-inner.Min.X, m.Y-inner.Min.Y); len(b) > 0 {
-				rt.sendInput(b)
-			}
+	in.forwardPaneMouse(ev, mp, m.Mod)
+}
+
+func (in *inputState) forwardPaneMouse(ev uv.MouseEvent, mp mousePos, mod uv.KeyMod) {
+	if mod.Contains(uv.ModShift) {
+		return
+	}
+	paneAddr, inner, ok := in.hitmap.paneAt(mp.cellX, mp.cellY)
+	if !ok {
+		return
+	}
+	if rt := in.app.runtimes[paneAddr]; rt != nil && rt.vt.MouseTrackingEnabled() {
+		if b := in.encodePaneMouse(rt, ev, inner, mp); len(b) > 0 {
+			rt.sendInput(b)
 		}
 	}
 }
@@ -533,12 +626,13 @@ func (in *inputState) updateSelectionMotion(x, y int) {
 func (in *inputState) handleMouseRelease(ev uv.MouseReleaseEvent) {
 	a := in.app
 	m := ev.Mouse()
+	mp := in.mouseCoords(m)
 	if in.drag.active {
 		a.comp.uiDirty = true
 		endFn := in.drag.onEnd
 		in.drag = dragLatch{}
 		if endFn != nil {
-			endFn(m.X, m.Y)
+			endFn(mp.cellX, mp.cellY)
 		}
 		return
 	}
@@ -556,29 +650,27 @@ func (in *inputState) handleMouseRelease(ev uv.MouseReleaseEvent) {
 		}
 		return
 	}
-	if paneAddr, inner, ok := in.hitmap.paneAt(m.X, m.Y); ok && !m.Mod.Contains(uv.ModShift) {
-		if rt := a.runtimes[paneAddr]; rt != nil && rt.vt.MouseTrackingEnabled() {
-			if b := rt.vt.EncodeMouse(ev, m.X-inner.Min.X, m.Y-inner.Min.Y); len(b) > 0 {
-				rt.sendInput(b)
-			}
-		}
-	}
+	in.forwardPaneMouse(ev, mp, m.Mod)
 }
 
 func (in *inputState) handleMouseWheel(ev uv.MouseWheelEvent) {
 	a := in.app
 	m := ev.Mouse()
-	delta := 0
+	mp := in.mouseCoords(m)
+	if m.Button == uv.MouseWheelLeft || m.Button == uv.MouseWheelRight {
+		in.forwardPaneMouse(ev, mp, m.Mod)
+		return
+	}
+	var delta int
 	switch m.Button {
 	case uv.MouseWheelUp:
 		delta = 3
 	case uv.MouseWheelDown:
 		delta = -3
-	}
-	if delta == 0 {
+	default:
 		return
 	}
-	paneAddr, inner, handled := in.hitmap.dispatchWheel(m.X, m.Y, delta)
+	paneAddr, inner, handled := in.hitmap.dispatchWheel(mp.cellX, mp.cellY, delta)
 	if !handled {
 		return
 	}
@@ -591,7 +683,7 @@ func (in *inputState) handleMouseWheel(ev uv.MouseWheelEvent) {
 		return
 	}
 	if !m.Mod.Contains(uv.ModShift) && (rt.vt.MouseTrackingEnabled() || rt.vt.IsAltScreen()) {
-		if b := rt.vt.EncodeMouse(ev, m.X-inner.Min.X, m.Y-inner.Min.Y); len(b) > 0 {
+		if b := in.encodePaneMouse(rt, ev, inner, mp); len(b) > 0 {
 			rt.sendInput(b)
 		}
 		return

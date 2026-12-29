@@ -10,7 +10,22 @@ func inspectShmObject(_ string) (shmInfo, error) {
 	return shmInfo{}, errShmUnsupported
 }
 
-func readShmObject(_ string, _ int64) ([]byte, error) {
+// CloneLocalShmForHost is a stub returning errShmUnsupported on unsupported platforms.
+func CloneLocalShmForHost(srcName string) (string, error) {
+	return srcName, errShmUnsupported
+}
+
+// SweepDeadShmFiles is a no-op stub on unsupported platforms.
+func SweepDeadShmFiles() int {
+	return 0
+}
+
+// CleanupOwnHostShm is a no-op stub on unsupported platforms.
+func CleanupOwnHostShm() int {
+	return 0
+}
+
+func readAndUnlinkTempImage(_, _ string, _, _ int, _ int64) ([]byte, error) {
 	return nil, errShmUnsupported
 }
 

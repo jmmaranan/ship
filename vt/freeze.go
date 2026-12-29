@@ -114,7 +114,6 @@ func (p *PaneVT) SyncActive() bool {
 // active 1500ms collapse hold. Returns true if visible state changed.
 func (p *PaneVT) ExpireTimers() bool {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	changed := false
 	now := p.nowTime()
 	if !p.freeze.syncOpenedAt.IsZero() && now.Sub(p.freeze.syncOpenedAt) >= cvt.SyncTimeout {
@@ -129,9 +128,14 @@ func (p *PaneVT) ExpireTimers() bool {
 		p.releaseFreezeLocked()
 		changed = true
 	}
+	batches, replies := p.gfx.drainPending()
+	sink := p.gfx.sink
+	replyFn := p.gfx.replyFn
 	if changed {
 		p.renderGen.Add(1)
 	}
+	p.mu.Unlock()
+	flushDeferredGraphics(sink, replyFn, batches, replies)
 	return changed
 }
 
@@ -207,7 +211,6 @@ func (p *PaneVT) BeginAttachHold() {
 // sync state, and advances RenderGen.
 func (p *PaneVT) FlushSync() bool {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	hadFreeze := p.freeze.active || p.freeze.attachHold || p.freeze.collapseHold || p.freeze.pendingTarget
 	syncTimedOut := false
 	if !p.freeze.syncOpenedAt.IsZero() && p.nowTime().Sub(p.freeze.syncOpenedAt) >= cvt.SyncTimeout {
@@ -219,10 +222,17 @@ func (p *PaneVT) FlushSync() bool {
 		p.evaluateFreezeAfterWriteLocked()
 	}
 	changed := p.unfreezeLocked()
+	batches, replies := p.gfx.drainPending()
+	sink := p.gfx.sink
+	replyFn := p.gfx.replyFn
 	if (hadFreeze || syncTimedOut) && !changed {
 		p.renderGen.Add(1)
+		p.mu.Unlock()
+		flushDeferredGraphics(sink, replyFn, batches, replies)
 		return true
 	}
+	p.mu.Unlock()
+	flushDeferredGraphics(sink, replyFn, batches, replies)
 	return changed
 }
 

@@ -246,9 +246,9 @@ func (c *outerCompositor) drawToast(scr uv.Screen, full, bottom uv.Rectangle) uv
 	if x < full.Min.X {
 		x = full.Min.X
 	}
-	y := full.Max.Y - 2
+	y := full.Max.Y - 1
 	if !bottom.Empty() {
-		y = bottom.Min.Y - 1
+		y = bottom.Min.Y
 	}
 	bg := a.pal.SurfaceHi
 	barFg := a.pal.Accent

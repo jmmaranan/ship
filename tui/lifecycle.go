@@ -95,7 +95,9 @@ func (a *App) applyConfig(cfg *ship.Config, pal *ship.Palette) {
 			a.comp.updateMouseMode()
 		} else {
 			a.comp.scr.SetMouseMode(uv.MouseModeNone)
+			a.comp.scr.SetMouseEncoding(uv.MouseEncodingSGR)
 			a.comp.outerMouseAny = false
+			a.comp.outerMousePixel = false
 		}
 	}
 	a.panels.reconcileFocus()

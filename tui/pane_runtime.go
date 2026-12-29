@@ -54,7 +54,8 @@ func newPaneRuntime(app *App, addr string, cols, rows int) *paneRuntime {
 	if rows <= 0 {
 		rows = vt.DefaultRows
 	}
-	disp := envDisplay(&app.pal, 8, 16)
+	pxW, pxH := app.comp.cellPixels()
+	disp := envDisplay(&app.pal, pxW, pxH)
 	rt := &paneRuntime{
 		addr:     addr,
 		machine:  machine,
@@ -69,8 +70,8 @@ func newPaneRuntime(app *App, addr string, cols, rows int) *paneRuntime {
 		Rows:            rows,
 		ScrollbackLines: app.cfg.ScrollbackLines,
 		KittyGraphics:   gfxOn,
-		CellPxW:         8,
-		CellPxH:         16,
+		CellPxW:         pxW,
+		CellPxH:         pxH,
 		Palette:         &app.pal,
 		Display:         &disp,
 	})
@@ -119,7 +120,8 @@ func (a *App) attachTerminal(addr string, resumed bool) {
 	rt.sentResizes = rt.sentResizes[:0]
 	attachSeq := rt.recordSentResize(cols, rows)
 	rt.ownedByOther = yieldedUnfocused
-	disp := envDisplay(&a.pal, 8, 16)
+	pxW, pxH := a.comp.cellPixels()
+	disp := envDisplay(&a.pal, pxW, pxH)
 	job := attachJob{
 		client:    a.sync.client,
 		rt:        rt,

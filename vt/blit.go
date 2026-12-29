@@ -238,6 +238,11 @@ func fillBlitBlankRow(s *blitScratch, y, startX int, dim bool) {
 }
 
 func (p *PaneVT) applyCellOverlaysLocked(cell *uv.Cell, absRow, col int, opts *BlitOptions) {
+	if IsKittyPlaceholder(cell.Content) {
+		// U=1 placeholder cells encode image ID in Fg (and placement ID in UnderlineColor).
+		// Never mutate their colors or attributes with selection, search, or dim overlays.
+		return
+	}
 	if p.sel.contains(absRow, col) {
 		cell.Style.Attrs |= uv.AttrReverse
 	}

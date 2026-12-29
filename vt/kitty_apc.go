@@ -3,7 +3,6 @@ package vt
 import (
 	"bytes"
 	"encoding/base64"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -29,6 +28,8 @@ type kittyParams struct {
 	srcY            int
 	srcW            int
 	srcH            int
+	dataSize        int
+	dataOffset      int
 	z               int
 	more            int
 	quiet           int
@@ -90,6 +91,9 @@ func applyKittyIntParam(p *kittyParams, key byte, val string) {
 	if err != nil {
 		return
 	}
+	if applyKittyExtraIntParam(p, key, n) {
+		return
+	}
 	switch key {
 	case 's':
 		p.width = max(n, 0)
@@ -111,13 +115,25 @@ func applyKittyIntParam(p *kittyParams, key byte, val string) {
 		p.srcW = max(n, 0)
 	case 'h':
 		p.srcH = max(n, 0)
+	}
+}
+
+func applyKittyExtraIntParam(p *kittyParams, key byte, n int) bool {
+	switch key {
+	case 'S':
+		p.dataSize = max(n, 0)
+	case 'O':
+		p.dataOffset = max(n, 0)
 	case 'z':
 		p.z = n
 	case 'm':
 		p.more = n
 	case 'q':
 		p.quiet = n
+	default:
+		return false
 	}
+	return true
 }
 
 func parseUint32(s string) uint32 {
@@ -145,7 +161,46 @@ func (g *kittyGraphics) handleApc(emu *cvt.Emulator, data []byte) bool {
 	return true
 }
 
+func isChunkContinuation(kp, active *kittyParams) bool {
+	if active == nil {
+		return true
+	}
+	if hasKittyKey(kp.rawHdr, 'a') && kp.action != active.action {
+		return false
+	}
+	for _, k := range [...]byte{'f', 's', 'v', 't'} {
+		if hasKittyKey(kp.rawHdr, k) {
+			return false
+		}
+	}
+	if kp.imageID != 0 && kp.imageID != active.imageID {
+		return false
+	}
+	if kp.number != 0 && kp.number != active.number {
+		return false
+	}
+	return true
+}
+
+func hasKittyKey(rawHdr []byte, key byte) bool {
+	for _, field := range bytes.Split(rawHdr, []byte{','}) {
+		k, _, ok := bytes.Cut(field, []byte{'='})
+		if ok && len(k) == 1 && k[0] == key {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *kittyGraphics) handleChunk(kp *kittyParams, payload []byte, emu *cvt.Emulator) bool {
+	if g.upload.active && !isChunkContinuation(kp, &g.upload.params) {
+		// Different command or image ID interrupts and aborts the stale chunked upload.
+		g.upload = kittyUploadState{}
+		if kp.more != 1 {
+			g.dispatchKitty(kp, payload, emu)
+			return true
+		}
+	}
 	if !g.upload.active {
 		g.upload = kittyUploadState{active: true, params: *kp}
 	}
@@ -202,7 +257,22 @@ func (g *kittyGraphics) handleQuery(kp *kittyParams, payload []byte) {
 			return
 		}
 		g.sendReply(kp, "OK")
-	case 'f', 't':
+	case 't':
+		if !g.shmEnabled {
+			g.sendReply(kp, "ENOTSUP:file transmission not supported")
+			return
+		}
+		dir, base, err := decodeTmpImagePath(payload)
+		if err != nil {
+			g.sendReply(kp, "EINVAL:"+err.Error())
+			return
+		}
+		if _, err = readAndUnlinkTempImage(dir, base, kp.dataOffset, kp.dataSize, maxKittyChunkBytes); err != nil {
+			g.sendReply(kp, "ENOENT:"+err.Error())
+			return
+		}
+		g.sendReply(kp, "OK")
+	case 'f':
 		g.sendReply(kp, "ENOTSUP:file transmission not supported")
 	default:
 		g.sendReply(kp, "EINVAL:unknown transmission medium")
@@ -236,6 +306,11 @@ func (g *kittyGraphics) handleTransmit(kp *kittyParams, payload []byte, emu *cvt
 		g.sendReply(kp, errMsg)
 		return
 	}
+	emitShm, hostShm, errMsg := prepareTransmitShm(img)
+	if errMsg != "" {
+		g.sendReply(kp, errMsg)
+		return
+	}
 	isVirt := kp.action == 'T' && kp.virtual
 	if isVirt {
 		img.hasVirtual = true
@@ -254,8 +329,8 @@ func (g *kittyGraphics) handleTransmit(kp *kittyParams, payload []byte, emu *cvt
 	if kp.action == 'T' && !kp.virtual {
 		cols, rows = g.resolvePlacementCells(kp, img, g.cellPxW(), g.cellPxH())
 	}
-	seq := buildHostTransmitSeq(img, isVirt, cols, rows, kp.placement)
-	g.queueBatchMeta(img.hostID, len(img.payload), seq, false)
+	seq := buildHostTransmitSeq(img, isVirt, cols, rows, kp.placement, emitShm)
+	g.queueBatchMeta(img.hostID, max(retainedByteCost(img), 1), seq, false, hostShm)
 	if kp.action == 'T' && !kp.virtual {
 		img.directActive = true
 		g.recordDirectPlacement(kp, img, cols, rows, emu)
@@ -266,11 +341,30 @@ func (g *kittyGraphics) handleTransmit(kp *kittyParams, payload []byte, emu *cvt
 	g.sendReply(kp, "OK")
 }
 
+func prepareTransmitShm(img *retainedImage) (emitShm, hostShm, errMsg string) {
+	if !img.isShm {
+		return "", "", ""
+	}
+	cloned, cerr := CloneLocalShmForHost(img.shmName)
+	switch {
+	case cerr == nil && cloned != "" && cloned != img.shmName:
+		return cloned, cloned, ""
+	case cerr != nil && strings.Contains(cerr.Error(), "unsupported"):
+		return img.shmName, "", ""
+	case cerr != nil:
+		return "", "", "ENOENT:" + cerr.Error()
+	default:
+		return img.shmName, "", ""
+	}
+}
+
 func (g *kittyGraphics) populateImagePayload(img *retainedImage, kp *kittyParams, payload []byte) string {
 	switch kp.transType {
 	case 's':
-		return g.populateShmPayload(img, payload)
-	case 'f', 't':
+		return g.populateShmPayload(img, kp, payload)
+	case 't':
+		return g.populateTmpPayload(img, kp, payload)
+	case 'f':
 		return "ENOTSUP:file transmission not supported"
 	case 'd':
 	default:
@@ -289,10 +383,33 @@ func (g *kittyGraphics) populateImagePayload(img *retainedImage, kp *kittyParams
 		}
 	}
 	img.payload = append([]byte(nil), payload...)
+	img.byteCost = len(img.payload)
 	return ""
 }
 
-func (g *kittyGraphics) populateShmPayload(img *retainedImage, payload []byte) string {
+func (g *kittyGraphics) populateTmpPayload(img *retainedImage, kp *kittyParams, payload []byte) string {
+	if !g.shmEnabled {
+		return "ENOTSUP:file transmission not supported"
+	}
+	dir, base, err := decodeTmpImagePath(payload)
+	if err != nil {
+		return "EINVAL:" + err.Error()
+	}
+	raw, err := readAndUnlinkTempImage(dir, base, kp.dataOffset, kp.dataSize, maxKittyChunkBytes)
+	if err != nil {
+		return "ENOENT:" + err.Error()
+	}
+	if img.transmitFmt == "100" && img.compression == 0 && img.width == 0 {
+		if w, h, ok := parsePNGDimensions(raw); ok {
+			img.width, img.height = w, h
+		}
+	}
+	img.payload = []byte(base64.StdEncoding.EncodeToString(raw))
+	img.byteCost = len(img.payload)
+	return ""
+}
+
+func (g *kittyGraphics) populateShmPayload(img *retainedImage, kp *kittyParams, payload []byte) string {
 	if !g.shmEnabled {
 		return "ENOENT:shm passthrough disabled"
 	}
@@ -304,39 +421,70 @@ func (g *kittyGraphics) populateShmPayload(img *retainedImage, payload []byte) s
 	if err != nil {
 		return "ENOENT:" + err.Error()
 	}
+	if (kp.dataOffset > 0 || kp.dataSize > 0) && info.Size > 0 {
+		off, sz := int64(kp.dataOffset), int64(kp.dataSize)
+		if off > info.Size || sz > info.Size-off {
+			return "EINVAL:shm offset/size exceeds object bounds"
+		}
+	}
 	img.isShm = true
 	img.shmName = info.Name
+	img.dataSize = kp.dataSize
+	img.dataOffset = kp.dataOffset
 	if info.IsPNG && img.width == 0 {
 		img.width, img.height = info.Width, info.Height
 	}
-	// Keep a base64 backup when within budget so LRU tracks real byte cost and
-	// RehydrateHostGraphics can fall back to t=d if the host already shm_unlinked.
-	if info.Size > 0 && info.Size <= maxKittyChunkBytes {
-		if raw, rErr := readShmObject(info.Name, maxKittyChunkBytes); rErr == nil && len(raw) > 0 {
-			img.payload = []byte(base64.StdEncoding.EncodeToString(raw))
-		}
+	switch {
+	case kp.dataSize > 0:
+		img.byteCost = min(kp.dataSize, maxRetainedBytes)
+	case info.Size > 0:
+		img.byteCost = int(min(info.Size, int64(maxRetainedBytes)))
+	case img.width > 0 && img.height > 0:
+		img.byteCost = img.width * img.height * 4
 	}
 	return ""
 }
 
+func (g *kittyGraphics) isImagePlaced(paneID uint32, img *retainedImage) bool {
+	return img.hasVirtual || g.hasDirectForImage(paneID)
+}
+
+func (g *kittyGraphics) pickEvictionCandidate() (uint32, *retainedImage) {
+	var oldestUnplacedID, oldestPlacedID uint32
+	var oldestUnplaced, oldestPlaced *retainedImage
+	for id, cand := range g.images {
+		if !g.isImagePlaced(id, cand) {
+			if oldestUnplaced == nil || cand.seq < oldestUnplaced.seq {
+				oldestUnplacedID, oldestUnplaced = id, cand
+			}
+			continue
+		}
+		if oldestPlaced == nil || cand.seq < oldestPlaced.seq {
+			oldestPlacedID, oldestPlaced = id, cand
+		}
+	}
+	if oldestUnplaced != nil {
+		return oldestUnplacedID, oldestUnplaced
+	}
+	return oldestPlacedID, oldestPlaced
+}
+
 func (g *kittyGraphics) storeRetainedImage(img *retainedImage) {
 	if old, exists := g.images[img.paneID]; exists {
-		g.queueBatchMeta(old.hostID, 0, AppendHostDeleteSeq(nil, old.hostID), true)
+		if !g.cancelPendingUpload(old.hostID) {
+			g.queueDeleteBatch(AppendHostDeleteSeq(nil, old.hostID), old.hostID)
+		}
 		g.removeImage(img.paneID)
 	}
-	for len(g.images) >= maxRetainedImages || g.retainedBytes+len(img.payload) > maxRetainedBytes {
-		var oldestID uint32
-		var oldest *retainedImage
-		for id, cand := range g.images {
-			if oldest == nil || cand.seq < oldest.seq {
-				oldestID = id
-				oldest = cand
-			}
-		}
+	cost := retainedByteCost(img)
+	for len(g.images) >= maxRetainedImages || g.retainedBytes+cost > maxRetainedBytes {
+		oldestID, oldest := g.pickEvictionCandidate()
 		if oldest == nil {
 			break
 		}
-		g.queueBatchMeta(oldest.hostID, 0, AppendHostDeleteSeq(nil, oldest.hostID), true)
+		if !g.cancelPendingUpload(oldest.hostID) {
+			g.queueDeleteBatch(AppendHostDeleteSeq(nil, oldest.hostID), oldest.hostID)
+		}
 		g.removeImage(oldestID)
 	}
 	g.nextSeq++
@@ -346,7 +494,7 @@ func (g *kittyGraphics) storeRetainedImage(img *retainedImage) {
 	if img.number != 0 {
 		g.numberToPane[img.number] = img.paneID
 	}
-	g.retainedBytes += len(img.payload)
+	g.retainedBytes += cost
 }
 
 func (g *kittyGraphics) lookupImageForOp(kp *kittyParams) (*retainedImage, uint32, bool) {
@@ -377,10 +525,8 @@ func (g *kittyGraphics) handlePut(kp *kittyParams, emu *cvt.Emulator) {
 		if kp.placement != 0 {
 			g.virtualByPair[gfxPair{imageID: paneID, placementID: kp.placement}] = img.hostID
 		}
-		seq := []byte("\x1b_Ga=p,U=1,q=2,i=" + strconv.FormatUint(uint64(img.hostID), 10) +
-			",p=" + strconv.FormatUint(uint64(kp.placement), 10) +
-			",c=" + strconv.Itoa(cols) + ",r=" + strconv.Itoa(rows) + "\x1b\\")
-		g.queueBatch(seq, false)
+		seq := appendHostVirtualPutSeq(img.hostID, kp, cols, rows)
+		g.queueBatchMeta(img.hostID, 0, seq, false, "")
 		g.sendReply(kp, "OK")
 		return
 	}
@@ -392,12 +538,59 @@ func (g *kittyGraphics) handlePut(kp *kittyParams, emu *cvt.Emulator) {
 	g.sendReply(kp, "OK")
 }
 
+func appendHostVirtualPutSeq(hostID uint32, kp *kittyParams, cols, rows int) []byte {
+	var b strings.Builder
+	b.WriteString("\x1b_Ga=p,U=1,q=2,i=")
+	b.WriteString(strconv.FormatUint(uint64(hostID), 10))
+	if kp.placement != 0 {
+		b.WriteString(",p=")
+		b.WriteString(strconv.FormatUint(uint64(kp.placement), 10))
+	}
+	if cols > 0 {
+		b.WriteString(",c=")
+		b.WriteString(strconv.Itoa(cols))
+	}
+	if rows > 0 {
+		b.WriteString(",r=")
+		b.WriteString(strconv.Itoa(rows))
+	}
+	appendVirtualCropAndZ(&b, kp)
+	b.WriteString("\x1b\\")
+	return []byte(b.String())
+}
+
+func appendVirtualCropAndZ(b *strings.Builder, kp *kittyParams) {
+	pairs := [...]struct {
+		key byte
+		val int
+	}{
+		{'x', kp.srcX},
+		{'y', kp.srcY},
+		{'w', kp.srcW},
+		{'h', kp.srcH},
+		{'X', kp.offsetX},
+		{'Y', kp.offsetY},
+		{'z', kp.z},
+	}
+	for _, p := range pairs {
+		if p.val != 0 {
+			b.WriteByte(',')
+			b.WriteByte(p.key)
+			b.WriteByte('=')
+			b.WriteString(strconv.Itoa(p.val))
+		}
+	}
+}
+
 func (g *kittyGraphics) recordDirectPlacement(kp *kittyParams, img *retainedImage, cols, rows int, emu *cvt.Emulator) {
-	pos := emu.CursorPosition()
+	g.nextDirectGen++
+	pos := g.liveCursor(emu)
 	dp := DirectPlacement{
 		HostID:      img.hostID,
 		ImageID:     img.paneID,
 		PlacementID: kp.placement,
+		Gen:         g.nextDirectGen,
+		Natural:     kp.cols == 0 && kp.rows == 0,
 		Screen:      activeScreenIdx(emu),
 		Col:         pos.X,
 		Row:         pos.Y,
@@ -413,6 +606,9 @@ func (g *kittyGraphics) recordDirectPlacement(kp *kittyParams, img *retainedImag
 		ImgH:        img.height,
 		Z:           kp.z,
 	}
+	if kp.placement == 0 {
+		dp.SynthID = g.allocSynthPlaceID()
+	}
 	if kp.placement != 0 {
 		for i := range g.direct {
 			if g.direct[i].ImageID == img.paneID && g.direct[i].PlacementID == kp.placement && g.direct[i].Screen == dp.Screen {
@@ -425,215 +621,4 @@ func (g *kittyGraphics) recordDirectPlacement(kp *kittyParams, img *retainedImag
 		g.direct = g.direct[1:]
 	}
 	g.direct = append(g.direct, dp)
-}
-
-func (g *kittyGraphics) handleDelete(kp *kittyParams, emu *cvt.Emulator) {
-	switch kp.deleteKey {
-	case 'A':
-		g.pendingBatches = append(g.pendingBatches, g.releaseAll()...)
-	case 'a':
-		// Lowercase 'a': remove placements only, retaining uploaded images.
-		var buf []byte
-		for _, img := range g.images {
-			buf = AppendHostDirectPlacementDeleteSeq(buf, img.hostID, 0)
-			img.directActive = false
-			img.hasVirtual = false
-		}
-		clear(g.virtualByImg)
-		clear(g.virtualByPair)
-		g.direct = nil
-		g.queueBatch(buf, true)
-	case 'I', 'N':
-		if img, paneID, ok := g.lookupImageForOp(kp); ok {
-			g.queueBatch(AppendHostDeleteSeq(nil, img.hostID), true)
-			g.removeImage(paneID)
-		}
-	case 'i', 'n', 'p', 'P', 'c', 'C', 'z', 'Z':
-		g.handleScopedDelete(kp, emu)
-	}
-	// Per Kitty Graphics Protocol (and cvt), a=d never emits a client reply.
-}
-
-func (g *kittyGraphics) handleScopedDelete(kp *kittyParams, emu *cvt.Emulator) {
-	if kp.imageID == 0 && kp.number == 0 {
-		g.handlePositionalOrZDelete(kp, emu)
-		return
-	}
-	img, paneID, ok := g.lookupImageForOp(kp)
-	if !ok {
-		return
-	}
-	uppercase := kp.deleteKey >= 'A' && kp.deleteKey <= 'Z'
-	g.queueBatch(AppendHostDirectPlacementDeleteSeq(nil, img.hostID, kp.placement), true)
-	g.dropDirectForImage(paneID, kp.placement)
-	if kp.placement != 0 {
-		delete(g.virtualByPair, gfxPair{imageID: paneID, placementID: kp.placement})
-	} else {
-		delete(g.virtualByImg, paneID)
-		img.hasVirtual = false
-	}
-	if uppercase && !img.hasVirtual && !g.hasDirectForImage(paneID) {
-		g.queueBatch(AppendHostDeleteSeq(nil, img.hostID), true)
-		g.removeImage(paneID)
-	}
-}
-
-func (g *kittyGraphics) handlePositionalOrZDelete(kp *kittyParams, emu *cvt.Emulator) {
-	scr := activeScreenIdx(emu)
-	pos := emu.CursorPosition()
-	uppercase := kp.deleteKey >= 'A' && kp.deleteKey <= 'Z'
-	var removed []DirectPlacement
-	kept := g.direct[:0]
-	for i := range g.direct {
-		if g.direct[i].Screen == scr && matchDeleteSelector(kp, &g.direct[i], pos.X, pos.Y) {
-			removed = append(removed, g.direct[i])
-			continue
-		}
-		kept = append(kept, g.direct[i])
-	}
-	g.direct = kept
-	for i := range removed {
-		dp := &removed[i]
-		g.queueBatch(AppendHostDirectPlacementDeleteSeq(nil, dp.HostID, dp.PlacementID), true)
-		if !uppercase {
-			continue
-		}
-		if img, ok := g.images[dp.ImageID]; ok && !img.hasVirtual && !g.hasDirectForImage(dp.ImageID) {
-			g.queueBatch(AppendHostDeleteSeq(nil, img.hostID), true)
-			g.removeImage(dp.ImageID)
-		}
-	}
-}
-
-func matchDeleteSelector(kp *kittyParams, dp *DirectPlacement, curX, curY int) bool {
-	switch kp.deleteKey {
-	case 'c', 'C':
-		return curX >= dp.Col && curX < dp.Col+max(dp.Cols, 1) && curY >= dp.Row && curY < dp.Row+max(dp.Rows, 1)
-	case 'p', 'P':
-		tx, ty := kp.srcX-1, kp.srcY-1
-		return tx >= dp.Col && tx < dp.Col+max(dp.Cols, 1) && ty >= dp.Row && ty < dp.Row+max(dp.Rows, 1)
-	case 'z', 'Z':
-		return dp.Z == kp.z
-	default:
-		return false
-	}
-}
-
-func (g *kittyGraphics) hasDirectForImage(paneID uint32) bool {
-	for i := range g.direct {
-		if g.direct[i].ImageID == paneID {
-			return true
-		}
-	}
-	return false
-}
-
-func (g *kittyGraphics) handleAnimForward(kp *kittyParams, payload []byte) {
-	img, _, ok := g.lookupImageForOp(kp)
-	if !ok {
-		g.sendReply(kp, "ENOENT:image not found")
-		return
-	}
-	// Forward frame/animation keys verbatim while stripping i=/I=/q=/m=, rewriting hostID, forcing q=2,
-	// and chunking payloads > 4096 bytes.
-	hdr, frameVal := filterAnimHeader(kp.rawHdr, img.hostID)
-	if len(payload) <= maxHostChunkB64 {
-		var out []byte
-		out = append(out, hdr...)
-		if len(payload) > 0 {
-			out = append(out, ';')
-			out = append(out, payload...)
-		}
-		out = append(out, "\x1b\\"...)
-		g.queueBatch(out, false)
-		g.sendReply(kp, "OK")
-		return
-	}
-	var out []byte
-	for off := 0; off < len(payload); off += maxHostChunkB64 {
-		end := min(off+maxHostChunkB64, len(payload))
-		more := 0
-		if end < len(payload) {
-			more = 1
-		}
-		if off == 0 {
-			out = append(out, hdr...)
-			out = fmt.Appendf(out, ",m=%d;", more)
-		} else {
-			out = appendAnimContinuationHeader(out, kp.action, img.hostID, frameVal, more)
-		}
-		out = append(out, payload[off:end]...)
-		out = append(out, "\x1b\\"...)
-	}
-	g.queueBatch(out, false)
-	g.sendReply(kp, "OK")
-}
-
-func filterAnimHeader(rawHdr []byte, hostID uint32) (hdr, frameVal []byte) {
-	var b strings.Builder
-	b.WriteString("\x1b_G")
-	first := true
-	for _, field := range bytes.Split(rawHdr, []byte{','}) {
-		k, v, hasEq := bytes.Cut(field, []byte{'='})
-		if !hasEq || len(k) != 1 || k[0] == 'i' || k[0] == 'I' || k[0] == 'q' || k[0] == 'm' {
-			continue
-		}
-		if k[0] == 'r' {
-			frameVal = v
-		}
-		if !first {
-			b.WriteByte(',')
-		}
-		first = false
-		b.Write(field)
-	}
-	if !first {
-		b.WriteByte(',')
-	}
-	b.WriteString("q=2,i=")
-	b.WriteString(strconv.FormatUint(uint64(hostID), 10))
-	return []byte(b.String()), frameVal
-}
-
-func appendAnimContinuationHeader(out []byte, action byte, hostID uint32, frameVal []byte, more int) []byte {
-	out = fmt.Appendf(out, "\x1b_Ga=%c,q=2,i=%d", action, hostID)
-	if len(frameVal) > 0 {
-		out = append(out, ",r="...)
-		out = append(out, frameVal...)
-	}
-	return fmt.Appendf(out, ",m=%d;", more)
-}
-
-func (g *kittyGraphics) sendReply(kp *kittyParams, msg string) {
-	// Per Kitty protocol, suppress replies when neither image ID (i=) nor number (I=) was given.
-	if kp.imageID == 0 && kp.number == 0 {
-		return
-	}
-	isErr := msg != "OK"
-	if kp.quiet == 2 || (kp.quiet == 1 && !isErr) {
-		return
-	}
-	var b strings.Builder
-	b.WriteString("\x1b_G")
-	first := true
-	if kp.imageID != 0 {
-		b.WriteString("i=")
-		b.WriteString(strconv.FormatUint(uint64(kp.imageID), 10))
-		first = false
-	}
-	if kp.number != 0 {
-		if !first {
-			b.WriteByte(',')
-		}
-		b.WriteString("I=")
-		b.WriteString(strconv.FormatUint(uint64(kp.number), 10))
-	}
-	if kp.placement != 0 {
-		b.WriteString(",p=")
-		b.WriteString(strconv.FormatUint(uint64(kp.placement), 10))
-	}
-	b.WriteByte(';')
-	b.WriteString(msg)
-	b.WriteString("\x1b\\")
-	g.pendingReplies = append(g.pendingReplies, []byte(b.String()))
 }

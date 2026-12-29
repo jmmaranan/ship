@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"charm.land/cvt"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -46,15 +47,25 @@ func (m *marginState) bounds(w, h int) (top, bot, left, right int) {
 }
 
 func (g *kittyGraphics) beginSyncSnapshot() {
-	if !g.syncDirectActive {
-		g.syncDirect = slices.Clone(g.direct)
-		g.syncDirectActive = true
+	g.sync.held = true
+	if !g.sync.directActive {
+		g.sync.direct = slices.Clone(g.direct)
+		g.sync.directActive = true
 	}
 }
 
 func (g *kittyGraphics) endSyncSnapshot() {
-	g.syncDirect = nil
-	g.syncDirectActive = false
+	g.sync.held = false
+	if len(g.sync.batches) > 0 {
+		g.pendingBatches = append(g.pendingBatches, g.sync.batches...)
+		g.sync.batches = nil
+	}
+	if len(g.sync.droppedShm) > 0 {
+		g.droppedShm = append(g.droppedShm, g.sync.droppedShm...)
+		g.sync.droppedShm = nil
+	}
+	g.sync.direct = nil
+	g.sync.directActive = false
 }
 
 func (g *kittyGraphics) registerDirectHooks(emu *cvt.Emulator) {
@@ -147,6 +158,8 @@ func (g *kittyGraphics) registerDirectEscHooks(emu *cvt.Emulator) {
 		w, h := emu.Width(), emu.Height()
 		g.margins[0].reset(w, h)
 		g.margins[1].reset(w, h)
+		g.liveCur[0] = uv.Position{}
+		g.liveCur[1] = uv.Position{}
 		return false
 	})
 }
@@ -157,7 +170,7 @@ func (g *kittyGraphics) onVerticalStep(emu *cvt.Emulator, dir int) {
 	}
 	scr := activeScreenIdx(emu)
 	top, bot, left, right := g.margins[scr].bounds(emu.Width(), emu.Height())
-	pos := emu.CursorPosition()
+	pos := g.liveCursor(emu)
 	if pos.X < left || pos.X >= right {
 		return
 	}
@@ -193,7 +206,7 @@ func (g *kittyGraphics) insertDeleteLines(emu *cvt.Emulator, n int, insert bool)
 	}
 	scr := activeScreenIdx(emu)
 	top, bot, left, right := g.margins[scr].bounds(emu.Width(), emu.Height())
-	pos := emu.CursorPosition()
+	pos := g.liveCursor(emu)
 	if pos.Y < top || pos.Y >= bot {
 		return
 	}
@@ -240,7 +253,7 @@ func (g *kittyGraphics) eraseDirectInDisplay(emu *cvt.Emulator, mode int) {
 		g.clearDirectOnScreen(scr)
 		return
 	}
-	pos := emu.CursorPosition()
+	pos := g.liveCursor(emu)
 	kept := g.direct[:0]
 	for i := range g.direct {
 		dp := g.direct[i]
@@ -284,10 +297,10 @@ func (g *kittyGraphics) resolvePlacementCells(kp *kittyParams, img *retainedImag
 		h = kp.srcH
 	}
 	if cols == 0 && w > 0 {
-		cols = (w + pxW - 1) / pxW
+		cols = (kp.offsetX + w + pxW - 1) / pxW
 	}
 	if rows == 0 && h > 0 {
-		rows = (h + pxH - 1) / pxH
+		rows = (kp.offsetY + h + pxH - 1) / pxH
 	}
 	return max(cols, 1), max(rows, 1)
 }
@@ -317,7 +330,7 @@ func (g *kittyGraphics) advanceCursorAfterPut(emu *cvt.Emulator, cols, rows int)
 	scr := activeScreenIdx(emu)
 	top, bot, _, right := g.margins[scr].bounds(emu.Width(), emu.Height())
 	_ = top
-	pos := emu.CursorPosition()
+	pos := g.liveCursor(emu)
 	newX := min(pos.X+max(cols, 0), max(right-1, 0))
 	newY := pos.Y + max(rows-1, 0)
 	if newY >= bot {

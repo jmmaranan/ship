@@ -31,7 +31,7 @@ func (s *recordingSink) AllocHostID() uint32 {
 	return id
 }
 
-func (s *recordingSink) SendGraphics(batch vt.HostGraphicBatch) {
+func (s *recordingSink) SendGraphics(batch vt.HostGraphicBatch) { //nolint:gocritic // hugeParam: vt.GraphicsSink interface signature
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.batches = append(s.batches, batch)
@@ -181,22 +181,23 @@ func TestKittyShmValidationAndSecurity(t *testing.T) {
 	if len(sink.snapshot()) == 0 {
 		t.Fatalf("expected transmitted shm batch")
 	}
-	// Under 005 M4, RehydrateHostGraphics re-emits t=s while the shm object
-	// exists, and falls back to t=d from the retained backup after shm_unlink.
+	// Under P1-6/P1-7 Option A, RehydrateHostGraphics re-emits t=s via a private
+	// hard-link while the source shm object exists, and skips cleanly after shm_unlink.
 	beforeRehydrate := len(sink.snapshot())
 	if !p.RehydrateHostGraphics() {
 		t.Fatalf("expected shm image to rehydrate while shm object exists")
 	}
-	if got := string(sink.snapshot()[beforeRehydrate].Data); !strings.Contains(got, "t=s") {
-		t.Fatalf("expected t=s rehydration while shm exists, got %q", got)
+	rehydBatch := sink.snapshot()[beforeRehydrate]
+	gotRehyd := string(rehydBatch.Data)
+	if !strings.Contains(gotRehyd, "t=s") {
+		t.Fatalf("expected t=s rehydration while shm exists, got %q", gotRehyd)
+	}
+	if rehydBatch.HostShmName != "" {
+		t.Cleanup(func() { _ = vt.CleanupDroppedShm(rehydBatch.HostShmName) })
 	}
 	_ = vt.CleanupDroppedShm(probeName)
-	beforeFallback := len(sink.snapshot())
-	if !p.RehydrateHostGraphics() {
-		t.Fatalf("expected t=d backup rehydration after shm_unlink")
-	}
-	if got := string(sink.snapshot()[beforeFallback].Data); strings.Contains(got, "t=s") {
-		t.Fatalf("expected t=d fallback after shm_unlink, got %q", got)
+	if p.RehydrateHostGraphics() {
+		t.Fatalf("expected shm rehydration to skip cleanly after source shm_unlink (zero-copy P1-6)")
 	}
 }
 
@@ -280,10 +281,10 @@ func TestKittyEvictionAndVirtualRehydrateAndCursorAdvance(t *testing.T) {
 		t.Fatalf("rehydrated virtual sequence missing U=1,p=7,c=5,r=3: %q", joined)
 	}
 
-	// Exceeding 64 retained images emits delete batch for evicted image.
+	// Exceeding 1024 retained images emits delete batch for evicted image.
 	var sawEvictDelete bool
 	beforeEv := len(sink.snapshot())
-	for i := 10; i < 80; i++ {
+	for i := 10; i < 1040; i++ {
 		_, _ = fmt.Fprintf(p, "\x1b_Ga=t,f=100,i=%d;AAAA\x1b\\", i)
 	}
 	for _, b := range sink.snapshot()[beforeEv:] {
@@ -293,6 +294,6 @@ func TestKittyEvictionAndVirtualRehydrateAndCursorAdvance(t *testing.T) {
 		}
 	}
 	if !sawEvictDelete {
-		t.Fatalf("expected eviction delete batch when exceeding 64 retained images")
+		t.Fatalf("expected eviction delete batch when exceeding 1024 retained images")
 	}
 }

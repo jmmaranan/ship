@@ -168,7 +168,8 @@ func (s *coreSync) initialSpawnSize(target *spawnTarget) (cols, rows int) {
 
 func (s *coreSync) spawnTerminalForAction(target *spawnTarget) {
 	a := s.app
-	disp := envDisplay(&a.pal, 8, 16)
+	pxW, pxH := a.comp.cellPixels()
+	disp := envDisplay(&a.pal, pxW, pxH)
 	cols, rows := s.initialSpawnSize(target)
 	req := ship.RunRequest{
 		Cwd:     target.cwd,

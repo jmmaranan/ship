@@ -146,7 +146,7 @@ type funcSink struct {
 }
 
 func (f funcSink) AllocHostID() uint32                { return f.alloc() }
-func (f funcSink) SendGraphics(b vt.HostGraphicBatch) { f.send(b) }
+func (f funcSink) SendGraphics(b vt.HostGraphicBatch) { f.send(b) } //nolint:gocritic // hugeParam: vt.GraphicsSink interface signature
 
 func TestRound2M5M6M7FinishedPaneRespawnInPlaceAndReattach(t *testing.T) {
 	core := mock.NewCoreClient()

@@ -185,9 +185,14 @@ func (p *PaneVT) registerCallbacks() {
 			p.modes.setAltScreen(on)
 			p.altPhantom = false
 			p.lastPrint.valid = false
-			if !on {
+			if on {
+				p.gfx.liveCur[1] = uv.Position{}
+			} else {
 				p.gfx.clearDirectOnScreen(1)
 			}
+		},
+		CursorPosition: func(_, next uv.Position) {
+			p.gfx.liveCur[activeScreenIdx(p.emu)] = next
 		},
 		EnableMode: func(mode ansi.Mode) {
 			p.modes.setDECMode(mode, true)
@@ -462,6 +467,16 @@ func (p *PaneVT) ResizeWithFreeze(cols, rows int) {
 	}
 }
 
+func (p *PaneVT) liveCursorLocked() uv.Position {
+	scr := activeScreenIdx(p.emu)
+	if !p.isSyncActiveLocked() {
+		pos := p.emu.CursorPosition()
+		p.gfx.liveCur[scr] = pos
+		return pos
+	}
+	return p.gfx.liveCur[scr]
+}
+
 func (p *PaneVT) resizeLocked(cols, rows int) {
 	oldW, oldH := p.emu.Width(), p.emu.Height()
 	prevOffset := p.emu.ScrollOffset()
@@ -473,6 +488,11 @@ func (p *PaneVT) resizeLocked(cols, rows int) {
 	p.flushSyncClusterCarryLocked()
 	p.onSyncModeChangedLocked(false)
 	p.emu.Resize(cols, rows)
+	active := activeScreenIdx(p.emu)
+	p.gfx.liveCur[active] = p.emu.CursorPosition()
+	inactive := 1 - active
+	p.gfx.liveCur[inactive].X = max(0, min(p.gfx.liveCur[inactive].X, max(cols-1, 0)))
+	p.gfx.liveCur[inactive].Y = max(0, min(p.gfx.liveCur[inactive].Y, max(rows-1, 0)))
 	if p.freeze.pendingTarget && cols == p.freeze.pendingCols && rows == p.freeze.pendingRows {
 		p.freeze.pendingTarget = false
 	}

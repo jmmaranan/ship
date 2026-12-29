@@ -63,6 +63,9 @@ func TestRound4X1ModalSelfPopAndReplaceNonComparable(t *testing.T) {
 		tags: []string{"uncomparable"},
 		spec: &modalSpec{id: "self", app: app, mode: "self-pop", got: selfGot},
 	})
+	if app.PopModal("sync-barrier") {
+		t.Fatal("unexpected sync-barrier modal")
+	}
 	hb.send(uv.KeyPressEvent{Code: 'x'})
 	select {
 	case ch := <-selfGot:
@@ -72,7 +75,6 @@ func TestRound4X1ModalSelfPopAndReplaceNonComparable(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("self-pop modal never received key")
 	}
-	time.Sleep(30 * time.Millisecond)
 	if app.PopModal("self") {
 		t.Fatal("self-pop modal should already be removed")
 	}
@@ -88,6 +90,9 @@ func TestRound4X1ModalSelfPopAndReplaceNonComparable(t *testing.T) {
 		tags: []string{"parent"},
 		spec: &modalSpec{id: "first", app: app, next: nextModal, mode: "replace", got: firstGot},
 	})
+	if app.PopModal("sync-barrier") {
+		t.Fatal("unexpected sync-barrier modal")
+	}
 	hb.send(uv.KeyPressEvent{Code: '1'})
 	select {
 	case ch := <-firstGot:
@@ -96,6 +101,11 @@ func TestRound4X1ModalSelfPopAndReplaceNonComparable(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("first modal never received key")
+	}
+
+	// Ensure handleKeyPress has completed its post-return popModalBySeq before asserting.
+	if app.PopModal("first") {
+		t.Fatal("X1: first modal should have been removed by seq")
 	}
 
 	// Next key must reach "next" (it was NOT accidentally popped by first returning closeModal=true).
@@ -107,9 +117,6 @@ func TestRound4X1ModalSelfPopAndReplaceNonComparable(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("X1: next modal did not stay on top to receive second key")
-	}
-	if app.PopModal("first") {
-		t.Fatal("X1: first modal should have been removed by seq")
 	}
 	if !app.PopModal("next") {
 		t.Fatal("X1: next modal should still be present on stack")

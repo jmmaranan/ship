@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -16,9 +17,11 @@ import (
 const (
 	maxKittyChunkBytes  = 8 << 20
 	maxHostChunkB64     = 4096 // 4-byte aligned <= 4096 per Kitty protocol
-	maxRetainedImages   = 64
-	maxRetainedBytes    = 32 << 20
-	maxDirectPlacements = 512
+	maxRetainedImages   = 1024
+	maxRetainedBytes    = 512 << 20
+	maxDirectPlacements = 2048
+	synthPlaceIDStart   = 0x400000
+	synthPlaceIDSpan    = 0x400000 // [0x400000 .. 0x7FFFFF], 24-bit safe
 )
 
 // HostGraphicBatch holds pre-formatted outer-host Kitty graphics APC sequences
@@ -28,6 +31,8 @@ type HostGraphicBatch struct {
 	PayloadBytes int
 	Data         []byte
 	Delete       bool
+	ClearAll     bool
+	HostShmName  string
 	DroppedShm   []string
 }
 
@@ -46,6 +51,9 @@ type DirectPlacement struct {
 	HostID      uint32
 	ImageID     uint32
 	PlacementID uint32
+	SynthID     uint32
+	Gen         uint64
+	Natural     bool
 	Screen      int // 0 = main, 1 = alt
 	Col         int
 	Row         int
@@ -88,6 +96,28 @@ func (s *GraphicsSnapshot) LookupHostID(imageID, placementID uint32) (uint32, bo
 	return id, ok
 }
 
+// HostIDs returns the unique outer-host IDs referenced by active U=1 virtual placements.
+func (s *GraphicsSnapshot) HostIDs() []uint32 {
+	if s == nil || (len(s.virtualByImage) == 0 && len(s.virtualByPair) == 0) {
+		return nil
+	}
+	seen := make(map[uint32]bool, len(s.virtualByImage)+len(s.virtualByPair))
+	out := make([]uint32, 0, len(s.virtualByImage)+len(s.virtualByPair))
+	for _, id := range s.virtualByImage {
+		if id != 0 && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, id := range s.virtualByPair {
+		if id != 0 && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 type retainedImage struct {
 	hostID       uint32
 	paneID       uint32
@@ -97,6 +127,9 @@ type retainedImage struct {
 	width        int
 	height       int
 	payload      []byte
+	byteCost     int
+	dataSize     int
+	dataOffset   int
 	isShm        bool
 	shmName      string
 	seq          uint64
@@ -119,32 +152,42 @@ type cursorAdvance struct {
 	rows int
 }
 
+type gfxSyncState struct {
+	direct       []DirectPlacement
+	directActive bool
+	held         bool
+	batches      []HostGraphicBatch
+	droppedShm   []string
+}
+
 type kittyGraphics struct {
-	enabled          bool
-	shmEnabled       bool
-	sink             GraphicsSink
-	replyFn          func([]byte)
-	images           map[uint32]*retainedImage // keyed by paneID
-	hostToPane       map[uint32]uint32
-	numberToPane     map[uint32]uint32
-	virtualByImg     map[uint32]uint32
-	virtualByPair    map[gfxPair]uint32
-	direct           []DirectPlacement
-	syncDirect       []DirectPlacement
-	syncDirectActive bool
-	inInternalReset  bool
-	margins          [2]marginState
-	hookScrolledUp   int
-	pendingCursor    []cursorAdvance
-	retainedBytes    int
-	upload           kittyUploadState
-	droppedShm       []string
-	nextLocalID      uint32
-	nextSeq          uint64
-	pendingBatches   []HostGraphicBatch
-	pendingReplies   [][]byte
-	cellPxW          func() uint32
-	cellPxH          func() uint32
+	enabled         bool
+	shmEnabled      bool
+	sink            GraphicsSink
+	replyFn         func([]byte)
+	images          map[uint32]*retainedImage // keyed by paneID
+	hostToPane      map[uint32]uint32
+	numberToPane    map[uint32]uint32
+	virtualByImg    map[uint32]uint32
+	virtualByPair   map[gfxPair]uint32
+	direct          []DirectPlacement
+	sync            gfxSyncState
+	liveCur         [2]uv.Position
+	inInternalReset bool
+	margins         [2]marginState
+	hookScrolledUp  int
+	pendingCursor   []cursorAdvance
+	retainedBytes   int
+	upload          kittyUploadState
+	droppedShm      []string
+	nextLocalID     uint32
+	nextSynthPlace  uint32
+	nextDirectGen   uint64
+	nextSeq         uint64
+	pendingBatches  []HostGraphicBatch
+	pendingReplies  [][]byte
+	cellPxW         func() uint32
+	cellPxH         func() uint32
 }
 
 func newKittyGraphics(enabled bool, sink GraphicsSink, pxW, pxH func() uint32) *kittyGraphics {
@@ -204,32 +247,117 @@ func (g *kittyGraphics) allocHostID() uint32 {
 	return id & 0x00FFFFFF
 }
 
-func (g *kittyGraphics) queueBatch(data []byte, isDelete bool) {
-	g.queueBatchMeta(0, 0, data, isDelete)
+func (g *kittyGraphics) allocSynthPlaceID() uint32 {
+	id := synthPlaceIDStart + (g.nextSynthPlace % synthPlaceIDSpan)
+	g.nextSynthPlace++
+	return id
 }
 
-func (g *kittyGraphics) queueBatchMeta(hostID uint32, payloadBytes int, data []byte, isDelete bool) {
-	if len(data) == 0 {
+func (g *kittyGraphics) liveCursor(emu *cvt.Emulator) uv.Position {
+	scr := activeScreenIdx(emu)
+	if !g.sync.held {
+		pos := emu.CursorPosition()
+		g.liveCur[scr] = pos
+		return pos
+	}
+	return g.liveCur[scr]
+}
+
+func (g *kittyGraphics) queueBatchMeta(hostID uint32, payloadBytes int, data []byte, isDelete bool, hostShmName string) {
+	if len(data) == 0 && hostShmName == "" {
 		return
 	}
-	g.pendingBatches = append(g.pendingBatches, HostGraphicBatch{
+	batch := HostGraphicBatch{
 		HostID:       hostID,
 		PayloadBytes: payloadBytes,
 		Data:         data,
 		Delete:       isDelete,
-	})
+		HostShmName:  hostShmName,
+	}
+	if g.sync.held {
+		g.sync.batches = append(g.sync.batches, batch)
+		return
+	}
+	g.pendingBatches = append(g.pendingBatches, batch)
+}
+
+func (g *kittyGraphics) queueDeleteBatch(data []byte, hostID uint32) {
+	if len(data) == 0 {
+		return
+	}
+	g.queueBatchMeta(hostID, 0, data, true, "")
+}
+
+func (g *kittyGraphics) cancelPendingUpload(hostID uint32) bool {
+	if hostID == 0 {
+		return false
+	}
+	var c1, c2 bool
+	g.pendingBatches, c1 = dropPendingForHost(g.pendingBatches, hostID)
+	g.sync.batches, c2 = dropPendingForHost(g.sync.batches, hostID)
+	return c1 || c2
+}
+
+func dropPendingForHost(batches []HostGraphicBatch, hostID uint32) ([]HostGraphicBatch, bool) {
+	if len(batches) == 0 {
+		return batches, false
+	}
+	canceled := false
+	kept := batches[:0]
+	for i := range batches {
+		b := batches[i]
+		if !b.Delete && b.HostID == hostID {
+			if b.HostShmName != "" {
+				_ = CleanupDroppedShm(b.HostShmName)
+			}
+			// Only cancel the caller's host d=I when the actual upload batch
+			// (PayloadBytes > 0) was still pending and dropped here. Follow-up
+			// batches (a=f/a=a/a=c, a=p,U=1, virtual d=i) carry PayloadBytes=0
+			// and must still emit host d=I when the upload was already flushed.
+			if b.PayloadBytes > 0 {
+				canceled = true
+			}
+			continue
+		}
+		kept = append(kept, b)
+	}
+	return kept, canceled
+}
+
+func drainHeldForRelease(batches, dst []HostGraphicBatch) []HostGraphicBatch {
+	for _, b := range batches {
+		if b.Delete {
+			dst = append(dst, b)
+			continue
+		}
+		if b.HostShmName != "" {
+			_ = CleanupDroppedShm(b.HostShmName)
+		}
+	}
+	return dst
 }
 
 func (g *kittyGraphics) releaseAll() []HostGraphicBatch {
+	// Preserve earlier Delete:true batches (e.g. d=I for already-removed images)
+	// while immediately unlinking unflushed private hard-links from canceled uploads.
+	var preserved []HostGraphicBatch
+	preserved = drainHeldForRelease(g.pendingBatches, preserved)
+	g.pendingBatches = nil
+	preserved = drainHeldForRelease(g.sync.batches, preserved)
+	g.sync.batches = nil
+	if len(g.sync.droppedShm) > 0 {
+		g.droppedShm = append(g.droppedShm, g.sync.droppedShm...)
+		g.sync.droppedShm = nil
+	}
 	if len(g.images) == 0 {
 		g.direct = nil
 		g.upload = kittyUploadState{}
 		if len(g.droppedShm) > 0 {
 			dropped := g.droppedShm
 			g.droppedShm = nil
-			return []HostGraphicBatch{{Delete: true, DroppedShm: dropped}}
+			return append(preserved, HostGraphicBatch{Delete: true, ClearAll: true, DroppedShm: dropped})
 		}
-		return nil
+		return preserved
 	}
 	var buf []byte
 	for _, img := range g.images {
@@ -248,7 +376,7 @@ func (g *kittyGraphics) releaseAll() []HostGraphicBatch {
 	g.direct = nil
 	g.retainedBytes = 0
 	g.upload = kittyUploadState{}
-	return []HostGraphicBatch{{Data: buf, Delete: true, DroppedShm: dropped}}
+	return append(preserved, HostGraphicBatch{Data: buf, Delete: true, ClearAll: true, DroppedShm: dropped})
 }
 
 func (g *kittyGraphics) evictHostID(hostID uint32) bool {
@@ -276,14 +404,28 @@ func (g *kittyGraphics) removeImage(paneID uint32) {
 			delete(g.virtualByPair, k)
 		}
 	}
-	g.retainedBytes -= len(img.payload)
+	g.retainedBytes -= retainedByteCost(img)
 	if g.retainedBytes < 0 {
 		g.retainedBytes = 0
 	}
 	g.dropDirectForImage(paneID, 0)
 	if img.isShm && img.shmName != "" {
-		g.droppedShm = append(g.droppedShm, img.shmName)
+		if g.sync.held {
+			g.sync.droppedShm = append(g.sync.droppedShm, img.shmName)
+		} else {
+			g.droppedShm = append(g.droppedShm, img.shmName)
+		}
 	}
+}
+
+func retainedByteCost(img *retainedImage) int {
+	if img == nil {
+		return 0
+	}
+	if img.byteCost > 0 {
+		return img.byteCost
+	}
+	return len(img.payload)
 }
 
 func (g *kittyGraphics) dropDirectForImage(paneID, placementID uint32) {
@@ -329,13 +471,15 @@ func AppendHostDirectPutSeq(dst []byte, dp *DirectPlacement) []byte {
 		b.WriteString(",p=")
 		b.WriteString(strconv.FormatUint(uint64(dp.PlacementID), 10))
 	}
-	if dp.Cols > 0 {
-		b.WriteString(",c=")
-		b.WriteString(strconv.Itoa(dp.Cols))
-	}
-	if dp.Rows > 0 {
-		b.WriteString(",r=")
-		b.WriteString(strconv.Itoa(dp.Rows))
+	if !dp.Natural {
+		if dp.Cols > 0 {
+			b.WriteString(",c=")
+			b.WriteString(strconv.Itoa(dp.Cols))
+		}
+		if dp.Rows > 0 {
+			b.WriteString(",r=")
+			b.WriteString(strconv.Itoa(dp.Rows))
+		}
 	}
 	if dp.OffsetX > 0 {
 		b.WriteString(",X=")
@@ -395,6 +539,16 @@ func buildHostTransmitHeader(img *retainedImage, virtual bool, cols, rows int, p
 		b.WriteString(",v=")
 		b.WriteString(strconv.Itoa(img.height))
 	}
+	if img.isShm {
+		if img.dataSize > 0 {
+			b.WriteString(",S=")
+			b.WriteString(strconv.Itoa(img.dataSize))
+		}
+		if img.dataOffset > 0 {
+			b.WriteString(",O=")
+			b.WriteString(strconv.Itoa(img.dataOffset))
+		}
+	}
 	if virtual {
 		b.WriteString(",U=1")
 		if placementID != 0 {
@@ -415,13 +569,17 @@ func buildHostTransmitHeader(img *retainedImage, virtual bool, cols, rows int, p
 
 // buildHostTransmitSeq formats a host Kitty transmit APC, splitting base64 payloads
 // larger than 4096 bytes into 4-byte-aligned m=1 .. m=0 chunks.
-func buildHostTransmitSeq(img *retainedImage, virtual bool, cols, rows int, placementID uint32) []byte {
+func buildHostTransmitSeq(img *retainedImage, virtual bool, cols, rows int, placementID uint32, shmEmitName string) []byte {
 	hdr := buildHostTransmitHeader(img, virtual, cols, rows, placementID)
 	if img.isShm {
+		name := img.shmName
+		if shmEmitName != "" {
+			name = shmEmitName
+		}
 		var b strings.Builder
 		b.WriteString(hdr)
 		b.WriteString(",t=s;")
-		b.WriteString(base64.StdEncoding.EncodeToString([]byte(img.shmName)))
+		b.WriteString(base64.StdEncoding.EncodeToString([]byte(name)))
 		b.WriteString("\x1b\\")
 		return []byte(b.String())
 	}
@@ -498,8 +656,8 @@ func (p *PaneVT) DirectPlacementsSnapshot() []DirectPlacement {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	src := p.gfx.direct
-	if p.isSyncActiveLocked() && p.emu.ScrollOffset() == 0 && p.gfx.syncDirectActive {
-		src = p.gfx.syncDirect
+	if p.isSyncActiveLocked() && p.emu.ScrollOffset() == 0 && p.gfx.sync.directActive {
+		src = p.gfx.sync.direct
 	}
 	if len(src) == 0 {
 		return nil
@@ -509,8 +667,8 @@ func (p *PaneVT) DirectPlacementsSnapshot() []DirectPlacement {
 
 // RehydrateHostGraphics re-emits retained host image uploads (preserving
 // virtual placeholder cols/rows/placementID metadata). For shm-backed images,
-// it re-emits t=s if the shm object still exists, or falls back to t=d from
-// the retained base64 backup if the host terminal already shm_unlinked it.
+// it inspects the existing shm object and creates a fresh private hard-link on
+// Linux (skipping silently if the source was already unlinked).
 func (p *PaneVT) RehydrateHostGraphics() bool {
 	p.mu.Lock()
 	if !p.gfx.enabled || p.gfx.sink == nil || len(p.gfx.images) == 0 {
@@ -519,22 +677,25 @@ func (p *PaneVT) RehydrateHostGraphics() bool {
 	}
 	var batches []HostGraphicBatch
 	for _, img := range p.gfx.images {
-		src := img
+		emitShm := ""
+		hostShm := ""
 		if img.isShm {
 			if _, err := inspectShmObject(img.shmName); err != nil {
-				if len(img.payload) == 0 {
-					continue
-				}
-				cp := *img
-				cp.isShm = false
-				src = &cp
+				continue
+			}
+			if cloned, cerr := CloneLocalShmForHost(img.shmName); cerr == nil && cloned != "" && cloned != img.shmName {
+				emitShm = cloned
+				hostShm = cloned
+			} else {
+				emitShm = img.shmName
 			}
 		}
-		seq := buildHostTransmitSeq(src, src.hasVirtual, src.virtCols, src.virtRows, src.virtPlaceID)
+		seq := buildHostTransmitSeq(img, img.hasVirtual, img.virtCols, img.virtRows, img.virtPlaceID, emitShm)
 		batches = append(batches, HostGraphicBatch{
-			HostID:       src.hostID,
-			PayloadBytes: len(src.payload),
+			HostID:       img.hostID,
+			PayloadBytes: retainedByteCost(img),
 			Data:         seq,
+			HostShmName:  hostShm,
 		})
 	}
 	sink := p.gfx.sink
@@ -558,6 +719,9 @@ func remapKittyPlaceholderCell(cell *uv.Cell, snap *GraphicsSnapshot) {
 		return
 	}
 	paneImgID := colorToUint24(cell.Style.Fg)
+	if _, _, idMSB := DecodeKittyPlaceholder(cell.Content); idMSB >= 0 && idMSB <= 255 {
+		paneImgID |= uint32(idMSB) << 24
+	}
 	if paneImgID == 0 {
 		return
 	}
@@ -581,6 +745,9 @@ func remapKittyPlaceholderCell(cell *uv.Cell, snap *GraphicsSnapshot) {
 func colorToUint24(c color.Color) uint32 {
 	if c == nil {
 		return 0
+	}
+	if idx, ok := c.(ansi.BasicColor); ok {
+		return uint32(idx)
 	}
 	if idx, ok := c.(ansi.IndexedColor); ok {
 		return uint32(idx)
