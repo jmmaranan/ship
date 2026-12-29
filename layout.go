@@ -37,7 +37,7 @@ const (
 
 var (
 	layoutDocKnownKeys   = map[string]struct{}{"spaces": {}}
-	spaceKnownKeys       = map[string]struct{}{"id": {}, "name": {}, "folder": {}, "tabs": {}}
+	spaceKnownKeys       = map[string]struct{}{"id": {}, "name": {}, "folder": {}, "pinned": {}, "tabs": {}}
 	tabKnownKeys         = map[string]struct{}{"id": {}, "name": {}, "root": {}}
 	nodeSizeKnownKeys    = map[string]struct{}{"weight": {}, "px": {}}
 	nodeContentKnownKeys = map[string]struct{}{"terminal": {}}
@@ -79,6 +79,7 @@ type Space struct {
 	ID     string                     `json:"id"`
 	Name   string                     `json:"name"`
 	Folder string                     `json:"folder"`
+	Pinned bool                       `json:"pinned,omitempty"`
 	Tabs   []Tab                      `json:"tabs"`
 	Extra  map[string]json.RawMessage `json:"-"`
 }

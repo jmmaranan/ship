@@ -68,7 +68,7 @@ func panelModeHints(p panelID) []statusHint {
 	var extra []statusHint
 	switch p {
 	case panelSpaces:
-		extra = []statusHint{{"n", "new-space"}}
+		extra = []statusHint{{"*", "pin"}, {"n", "new-space"}}
 	case panelHerd:
 		enterDesc = "focus"
 		extra = []statusHint{{"*", "pin"}, {"u", "seen"}}

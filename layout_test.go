@@ -356,3 +356,37 @@ func TestDefaultConfigAndClone(t *testing.T) {
 		t.Fatal("Config.Clone() did not isolate Keybind.Args map")
 	}
 }
+
+func TestSpacePinnedJSONRoundTripAndClone(t *testing.T) {
+	raw := []byte(`{"id":"sp-p","name":"pinned","folder":"/tmp","pinned":true,"tabs":[],"vendor":"ok"}`)
+	var sp ship.Space
+	if err := json.Unmarshal(raw, &sp); err != nil {
+		t.Fatalf("Unmarshal Space: %v", err)
+	}
+	if !sp.Pinned {
+		t.Fatal("expected Pinned=true after Unmarshal")
+	}
+	if _, leaked := sp.Extra["pinned"]; leaked {
+		t.Fatal("pinned leaked into Space.Extra")
+	}
+	cp := sp.Clone()
+	if !cp.Pinned {
+		t.Fatal("Space.Clone did not preserve Pinned=true")
+	}
+	out, err := json.Marshal(cp)
+	if err != nil {
+		t.Fatalf("Marshal pinned Space: %v", err)
+	}
+	if !strings.Contains(string(out), `"pinned":true`) || !strings.Contains(string(out), `"vendor":"ok"`) {
+		t.Fatalf("unexpected pinned Space JSON: %s", out)
+	}
+
+	cp.Pinned = false
+	outFalse, err := json.Marshal(cp)
+	if err != nil {
+		t.Fatalf("Marshal unpinned Space: %v", err)
+	}
+	if strings.Contains(string(outFalse), `"pinned":`) {
+		t.Fatalf("expected omitempty for Pinned=false, got: %s", outFalse)
+	}
+}

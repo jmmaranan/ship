@@ -37,6 +37,7 @@ type panelState struct {
 	changesFolded      bool
 	lastMobile         bool
 	spinnerFrame       int
+	spaces             spacesTreeState
 	drawer             drawerState
 }
 
@@ -45,6 +46,7 @@ func newPanelState(app *App) panelState {
 		app:                app,
 		herdGroupCollapsed: make(map[string]bool),
 		drawerWidth:        defaultDrawerWidth,
+		spaces:             newSpacesTreeState(app),
 		drawer:             newDrawerState(app),
 	}
 }
@@ -333,14 +335,7 @@ func (p *panelState) focusExplicitPanel(target panelID) {
 func (p *panelState) initCursorToActive(id panelID) {
 	switch id {
 	case panelSpaces:
-		items := p.sidebarSpacesList()
-		activeM, activeS, _, _ := p.app.session.ActiveCursor()
-		if idx := slices.IndexFunc(items, func(it sidebarSpaceItem) bool {
-			return it.machine == activeM && it.space.ID == activeS
-		}); idx >= 0 {
-			p.cursor[panelSpaces] = idx
-			p.spacesScroll.syncNext = true
-		}
+		p.spaces.initCursorToActive()
 	case panelHerd:
 		rows := p.buildHerdRows()
 		if activeAddr := p.app.activeTerminalAddr(); activeAddr != "" {
@@ -404,7 +399,7 @@ func (p *panelState) foldedPtr(id panelID) *bool {
 func (p *panelState) itemCount(id panelID) int {
 	switch id {
 	case panelSpaces:
-		return len(p.sidebarSpacesList())
+		return len(p.spaces.buildRows(p.sidebarSpacesList()))
 	case panelHerd:
 		return len(p.buildHerdRows())
 	case panelFiles:
@@ -430,6 +425,10 @@ func (p *panelState) clampCursor(id panelID) int {
 }
 
 func (p *panelState) setCursor(id panelID, idx int) {
+	if id == panelSpaces {
+		p.spaces.setCursor(p.spaces.buildRows(p.sidebarSpacesList()), idx)
+		return
+	}
 	if id == panelHerd {
 		rows := p.buildHerdRows()
 		if len(rows) == 0 {
@@ -521,6 +520,9 @@ func (p *panelState) handleFoldedKey(k uv.Key) bool {
 
 func (p *panelState) handleMotionKey(k uv.Key) bool {
 	id := p.focus
+	if id == panelSpaces {
+		p.spaces.syncCursor(p.spaces.buildRows(p.sidebarSpacesList()))
+	}
 	if id == panelHerd {
 		p.syncHerdCursor(p.buildHerdRows())
 	}
@@ -544,33 +546,7 @@ func (p *panelState) handleMotionKey(k uv.Key) bool {
 }
 
 func (p *panelState) handleSpacesKey(k uv.Key) {
-	switch k.Code {
-	case 'h', uv.KeyLeft:
-		if !p.app.isMobile() {
-			p.spacesFolded = true
-		}
-	case 'l', uv.KeyRight:
-		p.selectHighlightedSpace(false)
-	case uv.KeyEnter:
-		p.selectHighlightedSpace(true)
-	case 'n':
-		p.app.sync.actionNewSpace()
-	}
-}
-
-func (p *panelState) selectHighlightedSpace(exitPanel bool) {
-	items := p.sidebarSpacesList()
-	if len(items) == 0 {
-		return
-	}
-	it := items[p.clampCursor(panelSpaces)]
-	p.app.session.SelectSpace(it.machine, it.space.ID)
-	if exitPanel {
-		p.focus = panelNone
-	}
-	p.app.sync.reconcileAttachments()
-	p.app.syncPaneSizes()
-	p.drawer.maybeRefresh()
+	p.spaces.handleKey(k)
 }
 
 func (p *panelState) handleHerdKey(k uv.Key) {

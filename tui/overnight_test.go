@@ -144,7 +144,7 @@ func TestOvernightHerdGroupingClassificationAndNesting(t *testing.T) {
 	buf := uv.NewScreenBuffer(120, 32)
 	a.input.hitmap.Reset()
 	a.panels.drawSidebar(&buf, layout.side, layout.sideGap, &a.input.hitmap)
-	assertContainsAll(t, "grouped HERD", dumpBuf(&buf), "PINNED", "AGENTS", "TERMINALS", "45%", "wait", "└ ")
+	assertContainsAll(t, "grouped HERD", dumpBuf(&buf), "PINNED (1)", "AGENTS (2)", "TERMINALS (3)", "45%", "wait", "└ ")
 	for y := 0; y < buf.Height(); y++ {
 		line := lineText(&buf, y)
 		if strings.Contains(line, "t1") && strings.Contains(line, "★") {

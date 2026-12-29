@@ -269,6 +269,8 @@ func NewSession(opts SessionOptions) *Session
    - Mutations (marking the affected `MachineDoc` dirty + bumping its mutation generation):
      - `CreateSpace(machine, name, folder, initialTabName, initialTerminalLocalID string) (spaceID, tabID, nodeID string)`
      - `RenameSpace(machine, spaceID, name string) bool`
+     - `SetSpacePinned(machine, spaceID string, pinned bool) bool`
+     - `ToggleSpacePinned(machine, spaceID string) (pinned, ok bool)`
      - `DeleteSpace(machine, spaceID string) (terminalAddrs []string, ok bool)`
      - `SelectSpace(machine, spaceID string) bool`
      - `CreateTab(machine, spaceID, name, initialTerminalLocalID string) (tabID, nodeID string, ok bool)`

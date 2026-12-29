@@ -296,3 +296,49 @@ func TestSessionResizeDividerWithFixedPx(t *testing.T) {
 		t.Fatal("ResizeDivider on weighted pair beside Px sibling failed")
 	}
 }
+
+func TestSessionSpacePinAndToggleDirty(t *testing.T) {
+	s := ship.NewSession(ship.SessionOptions{DocName: ship.DocShipLayout})
+	spID, _, _ := s.CreateSpace("", "alpha", "/tmp", "1", "t1")
+	_, _, gen1, ok := s.SnapshotForSave("")
+	if !ok {
+		t.Fatal("expected dirty snapshot after CreateSpace")
+	}
+	s.MarkSaved("", gen1, 1)
+
+	if s.SetSpacePinned("", "missing", true) {
+		t.Fatal("SetSpacePinned on missing space returned true")
+	}
+	if !s.SetSpacePinned("", spID, false) {
+		t.Fatal("SetSpacePinned no-op returned false")
+	}
+	if len(s.DirtyMachines()) != 0 {
+		t.Fatal("no-op SetSpacePinned should not dirty machine doc")
+	}
+	if !s.SetSpacePinned("", spID, true) {
+		t.Fatal("SetSpacePinned(true) failed")
+	}
+	if len(s.DirtyMachines()) != 1 {
+		t.Fatalf("expected dirty machine after SetSpacePinned(true), got %v", s.DirtyMachines())
+	}
+	md, _ := s.Doc("")
+	if !md.Doc.Spaces[0].Pinned {
+		t.Fatal("expected Space.Pinned=true")
+	}
+
+	_, _, gen2, ok := s.SnapshotForSave("")
+	if !ok {
+		t.Fatal("expected dirty snapshot after SetSpacePinned")
+	}
+	s.MarkSaved("", gen2, 2)
+	pinned, ok := s.ToggleSpacePinned("", spID)
+	if !ok || pinned {
+		t.Fatalf("ToggleSpacePinned got (%v,%v), want (false,true)", pinned, ok)
+	}
+	if len(s.DirtyMachines()) != 1 {
+		t.Fatalf("expected dirty machine after ToggleSpacePinned, got %v", s.DirtyMachines())
+	}
+	if _, ok := s.ToggleSpacePinned("missing", spID); ok {
+		t.Fatal("ToggleSpacePinned on missing machine returned true")
+	}
+}

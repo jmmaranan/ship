@@ -386,7 +386,7 @@ func TestMobileChordsTabEscFoldGuardAndDrawerRefresh(t *testing.T) {
 
 	a.panels.focusMobilePanel(panelSpaces)
 	a.comp.renderFrame()
-	a.panels.selectHighlightedSpace(true)
+	a.panels.handleKey(uv.KeyPressEvent{Code: uv.KeyEnter})
 	if a.panels.focus != panelNone {
 		t.Fatalf("SPACES Enter did not return to SHIP, got %v", a.panels.focus)
 	}

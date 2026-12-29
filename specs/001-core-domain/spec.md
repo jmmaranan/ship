@@ -310,6 +310,7 @@ type Space struct {
 	ID     string                     `json:"id"`
 	Name   string                     `json:"name"`
 	Folder string                     `json:"folder"`
+	Pinned bool                       `json:"pinned,omitempty"`
 	Tabs   []Tab                      `json:"tabs"`
 	Extra  map[string]json.RawMessage `json:"-"`
 }

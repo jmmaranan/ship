@@ -201,17 +201,27 @@ func TestPanelNavSpacesHerdLivePreviewVsEnterAndPrefixKey(t *testing.T) {
 	a.session.CreateSpaceWithIDs("", "sp2", "two", "/tmp", "tb2", "2", "t2")
 	a.session.SelectSpace("", "sp1")
 
-	// focus_sidebar enters SPACES; j + l previews sp2 while keeping panelSpaces focus.
+	// focus_sidebar enters SPACES; j moves to sp2, first l expands sp2, second l enters its tab (keeping panelSpaces focus).
 	_, _ = a.dispatchAction("focus_sidebar", nil)
 	if a.panels.focus != panelSpaces {
 		t.Fatalf("focus_sidebar expected panelSpaces, got %v", a.panels.focus)
 	}
 	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'j'}))
 	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'l'}))
-	if _, spID, _, _ := a.session.ActiveCursor(); spID != "sp2" || a.panels.focus != panelSpaces {
-		t.Fatalf("l in SPACES must preview sp2 while staying in panelSpaces: sp=%q focus=%v", spID, a.panels.focus)
+	sp2Key := spacesSpaceKey("", "sp2")
+	if !a.panels.spaces.spaceExpanded[sp2Key] || a.panels.focus != panelSpaces {
+		t.Fatalf("l in SPACES must expand sp2 while staying in panelSpaces: expanded=%v focus=%v", a.panels.spaces.spaceExpanded[sp2Key], a.panels.focus)
 	}
-	// k + Enter switches back to sp1 AND exits to panelNone.
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'l'}))
+	if a.panels.spaces.cursorKey != spacesTabKey("", "sp2", "tb2") || a.panels.focus != panelSpaces {
+		t.Fatalf("second l in SPACES must step into sp2's first tab: cursor=%q focus=%v", a.panels.spaces.cursorKey, a.panels.focus)
+	}
+	// h jumps back to sp2, h collapses sp2, k moves to sp1, Enter switches back to sp1 AND exits to panelNone.
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'h'}))
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'h'}))
+	if a.panels.spaces.spaceExpanded[sp2Key] {
+		t.Fatal("h on expanded sp2 must collapse it")
+	}
 	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'k'}))
 	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
 	if _, spID, _, _ := a.session.ActiveCursor(); spID != "sp1" || a.panels.focus != panelNone {

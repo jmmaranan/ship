@@ -250,6 +250,40 @@ func (s *Session) RenameSpace(machine, spaceID, name string) bool {
 	return true
 }
 
+// SetSpacePinned sets a workspace's pinned state and marks the machine doc dirty if changed.
+func (s *Session) SetSpacePinned(machine, spaceID string, pinned bool) bool {
+	md, ok := s.docs[machine]
+	if !ok {
+		return false
+	}
+	idx := findSpaceIndex(&md.Doc, spaceID)
+	if idx < 0 {
+		return false
+	}
+	if md.Doc.Spaces[idx].Pinned == pinned {
+		return true
+	}
+	md.Doc.Spaces[idx].Pinned = pinned
+	s.markDirty(md)
+	return true
+}
+
+// ToggleSpacePinned flips a workspace's pinned state and marks the machine doc dirty.
+func (s *Session) ToggleSpacePinned(machine, spaceID string) (pinned, ok bool) {
+	md, exists := s.docs[machine]
+	if !exists {
+		return false, false
+	}
+	idx := findSpaceIndex(&md.Doc, spaceID)
+	if idx < 0 {
+		return false, false
+	}
+	next := !md.Doc.Spaces[idx].Pinned
+	md.Doc.Spaces[idx].Pinned = next
+	s.markDirty(md)
+	return next, true
+}
+
 // DeleteSpace removes a workspace, marking its mounted terminals dismissed so they
 // are not re-adopted while still alive, and focusing a neighbor space on the same machine.
 func (s *Session) DeleteSpace(machine, spaceID string) (terminalAddrs []string, ok bool) {

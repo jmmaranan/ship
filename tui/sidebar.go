@@ -1,11 +1,9 @@
 package tui
 
 import (
-	"slices"
 	"strconv"
 
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jmmaranan/ship"
 )
@@ -20,19 +18,13 @@ type sidebarSpaceItem struct {
 	isLocal bool
 }
 
-type spaceRowDraw struct {
-	x, y, w, idx int
-	item         *sidebarSpaceItem
-	isActive     bool
-	isCursor     bool
-}
-
 func (p *panelState) drawSidebar(scr uv.Screen, area, gap uv.Rectangle, hits *HitMap) {
 	if area.Empty() || area.Dx() < 6 || area.Dy() < 6 {
 		return
 	}
 	items := p.sidebarSpacesList()
-	spRect, herdRect := allocateSidebarBoxes(area, len(items), p.spacesFolded, p.herdFolded)
+	rowCount := len(p.spaces.buildRows(items))
+	spRect, herdRect := allocateSidebarBoxes(area, rowCount, p.spacesFolded, p.herdFolded)
 	p.drawSpacesBox(scr, spRect, items, hits)
 	p.drawHerdBox(scr, herdRect, hits)
 
@@ -136,61 +128,7 @@ func panelContentRect(box uv.Rectangle, compact bool) (x, y, w, visible int) {
 }
 
 func (p *panelState) drawSpacesBox(scr uv.Screen, box uv.Rectangle, items []sidebarSpaceItem, hits *HitMap) {
-	if box.Empty() || box.Dy() < 3 {
-		return
-	}
-	a := p.app
-	hits.OnClick(box, func(_, _ int) {
-		p.focusPanelSyncActive(panelSpaces)
-		a.loop.markFrameDirty()
-	})
-	focused := p.focus == panelSpaces
-	borderFg := a.theme.Hairline
-	if focused {
-		borderFg = a.pal.Focus
-	}
-	borderSt := uv.Style{Fg: borderFg, Bg: a.theme.RailBg}
-	drawRoundedBox(scr, box, borderSt, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
-
-	activeM, activeS, _, _ := a.session.ActiveCursor()
-	p.drawSpacesHeader(scr, box, items, activeSpaceName(items, activeM, activeS), focused, hits)
-	if (!a.isMobile() && p.spacesFolded) || box.Dy() < 4 {
-		return
-	}
-	innerX, y, innerW, visible := panelContentRect(box, a.comp.height < 20)
-	if visible <= 0 {
-		return
-	}
-	cur := p.clampCursor(panelSpaces)
-	activeIdx := slices.IndexFunc(items, func(it sidebarSpaceItem) bool { return it.machine == activeM && it.space.ID == activeS })
-	p.spacesScroll.sync(listScrollSync{
-		activeKey: activeM + "/" + activeS,
-		activeIdx: activeIdx,
-		cursor:    cur,
-		total:     len(items),
-		visible:   visible,
-		focused:   focused,
-	})
-	start, itemRows, more := p.spacesScroll.window(len(items), visible)
-	for i := start; i < len(items) && i < start+itemRows; i++ {
-		p.drawSpaceRow(scr, spaceRowDraw{
-			x:        innerX,
-			y:        y,
-			w:        innerW,
-			idx:      i,
-			item:     &items[i],
-			isActive: items[i].machine == activeM && items[i].space.ID == activeS,
-			isCursor: focused && i == cur,
-		}, hits)
-		y++
-	}
-	if more > 0 {
-		drawTextAt(scr, innerX+1, y, max(1, innerW-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, innerW-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
-	}
-	hits.OnWheel(box, func(_, _, delta int) {
-		p.spacesScroll.wheel(delta, len(items), visible, true)
-		a.loop.markFrameDirty()
-	})
+	p.spaces.drawBox(scr, box, items, hits)
 }
 
 // listScroll unifies manual/auto scroll tracking across SPACES, HERD, FILES,
@@ -319,47 +257,6 @@ func activeSpaceName(items []sidebarSpaceItem, activeM, activeS string) string {
 		}
 	}
 	return ""
-}
-
-func (p *panelState) drawSpaceRow(scr uv.Screen, row spaceRowDraw, hits *HitMap) {
-	a := p.app
-	it := row.item
-	rowBg, rowFg, bold := a.theme.RailBg, a.pal.Subtext, false
-	countFg := a.theme.RailMuted
-	if row.isActive {
-		rowBg, rowFg, countFg, bold = a.theme.ActiveRowBg, a.pal.Text, a.theme.ActiveMuted, true
-	}
-	if row.isCursor {
-		rowBg, rowFg, countFg, bold = a.theme.CursorRowBg, a.pal.Text, a.theme.CursorMuted, true
-	}
-	rowSt := uv.Style{Fg: rowFg, Bg: rowBg}
-	if bold {
-		rowSt.Attrs |= uv.AttrBold
-	}
-	fillRect(scr, uv.Rect(row.x, row.y, row.w, 1), rowSt)
-
-	countStr := " " + strconv.Itoa(len(it.space.Tabs)) + " "
-	countW := ansi.StringWidth(countStr)
-	drawTextAt(scr, row.x+row.w-countW, row.y, countW, countStr, uv.Style{Fg: countFg, Bg: rowBg})
-	label := it.space.Name
-	if it.machine != "" {
-		label = "◦ " + label
-	}
-	labelMax := max(1, row.w-countW-2)
-	drawTextAt(scr, row.x+1, row.y, labelMax, truncateText(label, labelMax), rowSt)
-
-	mCopy, sCopy, idx := it.machine, it.space.ID, row.idx
-	hits.OnClick(uv.Rect(row.x, row.y, row.w, 1), func(_, _ int) {
-		p.clickSidebarItem(panelSpaces, idx)
-		a.session.SelectSpace(mCopy, sCopy)
-		if a.isMobile() {
-			p.focus = panelNone
-		}
-		a.sync.reconcileAttachments()
-		a.syncPaneSizes()
-		p.drawer.maybeRefresh()
-		a.loop.markFrameDirty()
-	})
 }
 
 func (p *panelState) clickSidebarItem(id panelID, idx int) {

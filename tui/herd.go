@@ -47,13 +47,10 @@ type herdRowDraw struct {
 }
 
 type herdBadgeDraw struct {
-	maxX, y       int
-	rowBg         uvColor
-	isCursor      bool
-	isGroupActive bool
-	alertStr      string
-	countStr      string
-	rightW        int
+	maxX, y  int
+	rowBg    uvColor
+	alertStr string
+	rightW   int
 }
 
 func herdGroupKey(groupKey string) string {
@@ -383,19 +380,15 @@ func (p *panelState) drawHerdGroupRow(scr uv.Screen, d herdRowDraw, hits *HitMap
 	if r.collapsed && !d.isCursor && !isGroupActive {
 		titleFg = a.pal.Subtext
 	}
-	titleStyle := lipgloss.NewStyle().Foreground(titleFg).Background(rowBg).Bold(true)
-	alertStr, countStr, rightW := herdGroupRightStrings(r)
-	titleMax := max(1, d.x+d.w-cx-rightW)
-	drawLipglossText(scr, cx, d.y, titleMax, truncateText(r.title, titleMax), &titleStyle)
+	countFg := herdMutedFg(&a.theme, isGroupActive, d.isCursor, false)
+	alertStr, rightW := herdGroupAlertRight(r)
+	drawHerdGroupTitleAndCount(scr, uv.Rect(cx, d.y, max(0, d.x+d.w-cx-rightW), 1), r, titleFg, countFg, rowBg)
 	drawHerdGroupRightBadge(scr, &a.theme, &herdBadgeDraw{
-		maxX:          d.x + d.w,
-		y:             d.y,
-		rowBg:         rowBg,
-		isCursor:      d.isCursor,
-		isGroupActive: isGroupActive,
-		alertStr:      alertStr,
-		countStr:      countStr,
-		rightW:        rightW,
+		maxX:     d.x + d.w,
+		y:        d.y,
+		rowBg:    rowBg,
+		alertStr: alertStr,
+		rightW:   rightW,
 	})
 
 	gk, key, idx := r.groupKey, r.key, d.idx
@@ -407,29 +400,37 @@ func (p *panelState) drawHerdGroupRow(scr uv.Screen, d herdRowDraw, hits *HitMap
 	})
 }
 
-func herdGroupRightStrings(r *herdRow) (alertStr, countStr string, rightW int) {
-	countStr = " " + strconv.Itoa(r.count) + " "
+func drawHerdGroupTitleAndCount(scr uv.Screen, span uv.Rectangle, r *herdRow, titleFg, countFg, rowBg uvColor) {
+	rem := span.Dx()
+	countStr := " (" + strconv.Itoa(r.count) + ")"
+	countW := ansi.StringWidth(countStr)
+	titleMax := max(1, rem-countW)
+	if rem <= countW {
+		titleMax = rem
+	}
+	titleStyle := lipgloss.NewStyle().Foreground(titleFg).Background(rowBg).Bold(true)
+	cx := span.Min.X + drawLipglossText(scr, span.Min.X, span.Min.Y, titleMax, truncateText(r.title, titleMax), &titleStyle)
+	if avail := max(0, span.Max.X-cx); avail >= countW {
+		countStyle := lipgloss.NewStyle().Foreground(countFg).Background(rowBg)
+		drawLipglossText(scr, cx, span.Min.Y, avail, countStr, &countStyle)
+	}
+}
+
+func herdGroupAlertRight(r *herdRow) (alertStr string, rightW int) {
 	if r.collapsed && r.blockedCount > 0 {
 		alertStr = "! " + strconv.Itoa(r.blockedCount) + " "
+		return alertStr, ansi.StringWidth(alertStr)
 	}
-	return alertStr, countStr, ansi.StringWidth(alertStr) + ansi.StringWidth(countStr)
+	return "", 0
 }
 
 func drawHerdGroupRightBadge(scr uv.Screen, th *themeTokens, b *herdBadgeDraw) {
+	if b.alertStr == "" {
+		return
+	}
 	rx := b.maxX - b.rightW
-	if b.alertStr != "" {
-		alertStyle := lipgloss.NewStyle().Foreground(th.RailRedFg).Background(b.rowBg).Bold(true)
-		rx += drawLipglossText(scr, rx, b.y, max(0, b.maxX-rx), b.alertStr, &alertStyle)
-	}
-	countFg := th.RailMuted
-	switch {
-	case b.isCursor:
-		countFg = th.CursorMuted
-	case b.isGroupActive:
-		countFg = th.ActiveMuted
-	}
-	countStyle := lipgloss.NewStyle().Foreground(countFg).Background(b.rowBg)
-	drawLipglossText(scr, rx, b.y, max(0, b.maxX-rx), b.countStr, &countStyle)
+	alertStyle := lipgloss.NewStyle().Foreground(th.RailRedFg).Background(b.rowBg).Bold(true)
+	drawLipglossText(scr, rx, b.y, max(0, b.maxX-rx), b.alertStr, &alertStyle)
 }
 
 func herdRowStyle(th *themeTokens, isActive, isCursor, isBlocked bool) (bg uvColor, bold bool) {

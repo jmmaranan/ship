@@ -76,7 +76,7 @@ func (a *App) dispatchPanelAction(action string, args map[string]any) (any, bool
 
 func (a *App) dispatchLayoutAction(action string, args map[string]any) (any, error) {
 	switch action {
-	case "new_space", "prev_space", "next_space", "select_space", "delete_space":
+	case "new_space", "prev_space", "next_space", "select_space", "delete_space", "toggle_pin_space":
 		a.handleSpaceAction(action, args)
 	case actNewTab, "next_tab", "prev_tab", "select_tab", "close_tab":
 		a.handleTabAction(action, args)
@@ -123,6 +123,17 @@ func (a *App) handleSpaceAction(action string, args map[string]any) {
 		a.actionSelectSpace(argString(args, "machine"), argString(args, "space_id"))
 	case "delete_space":
 		a.sync.deleteActiveSpace()
+	case "toggle_pin_space":
+		m, sID, _, _ := a.session.ActiveCursor()
+		if argS := argString(args, "space_id"); argS != "" {
+			sID = argS
+			if _, hasM := args["machine"]; hasM {
+				m = argString(args, "machine")
+			}
+		}
+		if sID != "" {
+			a.session.ToggleSpacePinned(m, sID)
+		}
 	}
 }
 
