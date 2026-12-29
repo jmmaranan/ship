@@ -445,12 +445,23 @@ func TestViewerRenderTimeoutFallbackAndSemRelease(t *testing.T) {
 	if v.cache == nil || len(v.cache.loadSem) != 0 {
 		t.Fatalf("expected loadSem released after timeout, len=%d", len(v.cache.loadSem))
 	}
+	assertRepeatedVAndWideMD(t, a, v, dir)
+}
+
+func assertRepeatedVAndWideMD(t *testing.T, a *App, v *fileViewerState, dir string) {
+	t.Helper()
 	// Repeated 'v' presses must stay in source mode without launching new renders.
 	before := v.cache.mdRenders
 	v.handleKey(uv.Key{Code: 'v'})
 	a.comp.renderFrame()
+	if v.cache.mdInFlight {
+		t.Fatal("first 'v' after timeout launched a render")
+	}
 	v.handleKey(uv.Key{Code: 'v'})
 	a.comp.renderFrame()
+	if v.cache.mdInFlight {
+		t.Fatal("second 'v' after timeout launched a render")
+	}
 	waitBG(a)
 	if !v.sourceMode || v.cache.mdInFlight || v.cache.mdRenders != before {
 		t.Fatalf("repeated 'v' after timeout escaped sourceMode or launched render (src=%v inFlight=%v renders=%d->%d)", v.sourceMode, v.cache.mdInFlight, before, v.cache.mdRenders)

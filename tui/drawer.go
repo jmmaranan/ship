@@ -36,6 +36,7 @@ type drawerState struct {
 	changes       []drawerChangeEntry
 	changesScroll listScroll
 	gitErr        string
+	filter        listFilterState
 	viewer        fileViewerState
 }
 
@@ -101,6 +102,7 @@ func (d *drawerState) maybeRefresh() {
 		d.remote = true
 		d.cwd, d.branch, d.gitPrefix, d.fileErr, d.gitErr = "", "", "", "", ""
 		d.files, d.changes = nil, nil
+		d.filter.clearAll()
 		d.filesScroll, d.changesScroll = listScroll{}, listScroll{}
 		d.loading, d.inFlight, d.loaded = false, false, false
 		d.gen++
@@ -120,6 +122,7 @@ func (d *drawerState) maybeRefresh() {
 		}
 		d.expanded = make(map[string]bool)
 		d.gitPrefix = ""
+		d.filter.clearAll()
 		d.filesScroll, d.changesScroll = listScroll{}, listScroll{}
 		d.loaded = false
 		a.panels.cursor[panelFiles], a.panels.cursor[panelChanges] = 0, 0
@@ -128,17 +131,19 @@ func (d *drawerState) maybeRefresh() {
 }
 
 func (d *drawerState) currentFileRelPath() string {
-	if len(d.files) == 0 {
+	files := d.filteredFiles()
+	if len(files) == 0 {
 		return ""
 	}
-	return d.files[d.app.panels.clampCursor(panelFiles)].relPath
+	return files[d.app.panels.clampCursor(panelFiles)].relPath
 }
 
 func (d *drawerState) currentChangePath() string {
-	if len(d.changes) == 0 {
+	changes := d.filteredChanges()
+	if len(changes) == 0 {
 		return ""
 	}
-	return d.changes[d.app.panels.clampCursor(panelChanges)].path
+	return changes[d.app.panels.clampCursor(panelChanges)].path
 }
 
 func (d *drawerState) copyExpanded() map[string]bool {
@@ -194,7 +199,7 @@ func (d *drawerState) applyFullSnapshot(snap *drawerFullSnapshot) {
 	d.branch, d.gitPrefix = snap.gitSnap.branch, snap.gitSnap.prefix
 	d.changes, d.gitErr = snap.gitSnap.changes, snap.gitSnap.errMsg
 	if snap.sameCwd && targetChange != "" {
-		if idx := findChangePath(snap.gitSnap.changes, targetChange); idx >= 0 {
+		if idx := findChangePath(d.filteredChanges(), targetChange); idx >= 0 {
 			a.panels.cursor[panelChanges] = idx
 			d.changesScroll.syncNext = true
 		}
@@ -208,7 +213,7 @@ func (d *drawerState) applyFilesRetention(sameCwd bool, prevFileRel string, file
 	targetFile := pickRetainedPath(prevFileRel, d.currentFileRelPath())
 	d.files, d.fileErr = files, fileErr
 	if sameCwd && targetFile != "" {
-		if idx := findRelPathOrAncestor(files, targetFile); idx >= 0 {
+		if idx := findRelPathOrAncestor(d.filteredFiles(), targetFile); idx >= 0 {
 			d.app.panels.cursor[panelFiles] = idx
 			d.filesScroll.syncNext = true
 		}
@@ -270,6 +275,9 @@ func (d *drawerState) applyFilesOnlySnapshot(snap *drawerFilesSnapshot) {
 	curRel := d.currentFileRelPath()
 	d.files, d.fileErr = snap.files, snap.fileErr
 	if snap.isReveal {
+		if d.filter.isActive(panelFiles) {
+			d.filter.clear(panelFiles)
+		}
 		idx := findRelPathOrAncestor(snap.files, snap.targetRel)
 		if idx < 0 {
 			a.showToastNow(snap.revealDisplay, false)
@@ -289,7 +297,7 @@ func (d *drawerState) applyFilesOnlySnapshot(snap *drawerFilesSnapshot) {
 	if curRel != "" && curRel != snap.startRel {
 		wantRel = curRel
 	}
-	if idx := findRelPathOrAncestor(snap.files, wantRel); idx >= 0 {
+	if idx := findRelPathOrAncestor(d.filteredFiles(), wantRel); idx >= 0 {
 		a.panels.cursor[panelFiles] = idx
 	} else {
 		a.panels.clampCursor(panelFiles)
@@ -456,24 +464,30 @@ func (d *drawerState) drawFilesBox(scr uv.Screen, box uv.Rectangle, hits *HitMap
 		drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.filesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
 		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) { p.filesFolded = !p.filesFolded; a.loop.markFrameDirty() })
 		if p.filesFolded {
+			d.filter.files.editing = false
 			return
 		}
 	}
 	if box.Dy() < 4 {
+		d.filter.files.editing = false
 		return
 	}
 
 	cx, cy, cw, visible := panelContentRect(box, a.comp.height < 20)
 	if visible <= 0 {
+		d.filter.files.editing = false
 		return
 	}
 	mutedSt := uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg}
 	switch {
 	case d.remote:
+		d.filter.files.editing = false
 		drawTextAt(scr, cx+1, cy, max(1, cw-2), "(remote workspace)", mutedSt)
 	case d.fileErr != "":
+		d.filter.files.editing = false
 		drawTextAt(scr, cx+1, cy, max(1, cw-2), truncateText(d.fileErr, max(1, cw-2)), mutedSt)
 	case d.loading && len(d.files) == 0:
+		d.filter.files.editing = false
 		drawTextAt(scr, cx+1, cy, max(1, cw-2), "loading…", mutedSt)
 	default:
 		d.drawFilesList(scr, box, uv.Rect(cx, cy, cw, visible), focused, hits)
@@ -484,11 +498,24 @@ func (d *drawerState) drawFilesList(scr uv.Screen, box, content uv.Rectangle, fo
 	a := d.app
 	p := &a.panels
 	x, y, w, visible := content.Min.X, content.Min.Y, content.Dx(), content.Dy()
+	files := d.filteredFiles()
+	if d.showFilterBar(panelFiles) && visible > 0 {
+		d.drawFilterBar(scr, uv.Rect(x, y, w, 1), panelFiles, len(files), len(d.files), hits)
+		y++
+		visible--
+	}
+	if visible <= 0 {
+		return
+	}
+	if len(files) == 0 && d.filter.isActive(panelFiles) {
+		drawTextAt(scr, x+1, y, max(1, w-2), "no matches", uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
+		return
+	}
 	cur := p.clampCursor(panelFiles)
-	d.filesScroll.syncCursorOnly(cur, len(d.files), visible)
-	start, itemRows, more := d.filesScroll.window(len(d.files), visible)
-	for i := start; i < len(d.files) && i < start+itemRows; i++ {
-		ent := &d.files[i]
+	d.filesScroll.syncCursorOnly(cur, len(files), visible)
+	start, itemRows, more := d.filesScroll.window(len(files), visible)
+	for i := start; i < len(files) && i < start+itemRows; i++ {
+		ent := &files[i]
 		isCur := focused && i == cur
 		rowBg := a.theme.RailBg
 		glyph, fg := "  ", a.pal.Subtext
@@ -508,7 +535,7 @@ func (d *drawerState) drawFilesList(scr uv.Screen, box, content uv.Rectangle, fo
 		drawTextAt(scr, x+1, y, max(1, w-2), truncateText(line, max(1, w-2)), rowSt)
 		idx, isDir, rel := i, ent.isDir, ent.relPath
 		hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) {
-			p.focus = panelFiles
+			p.focusPanel(panelFiles)
 			p.cursor[panelFiles] = idx
 			if isDir {
 				d.expanded[rel] = !d.expanded[rel]
@@ -525,7 +552,7 @@ func (d *drawerState) drawFilesList(scr uv.Screen, box, content uv.Rectangle, fo
 		drawTextAt(scr, x+1, y, max(1, w-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, w-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 	}
 	hits.OnWheel(box, func(_, _, delta int) {
-		d.filesScroll.wheel(delta, len(d.files), visible, false)
+		d.filesScroll.wheel(delta, len(files), visible, false)
 		a.loop.markFrameDirty()
 	})
 }
@@ -557,24 +584,34 @@ func (d *drawerState) drawChangesBox(scr uv.Screen, box uv.Rectangle, hits *HitM
 		drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.changesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
 		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) { p.changesFolded = !p.changesFolded; a.loop.markFrameDirty() })
 		if p.changesFolded {
+			d.filter.changes.editing = false
 			return
 		}
 	}
 	if box.Dy() < 4 {
+		d.filter.changes.editing = false
 		return
 	}
+	d.drawChangesBody(scr, box, focused, hits)
+}
 
+func (d *drawerState) drawChangesBody(scr uv.Screen, box uv.Rectangle, focused bool, hits *HitMap) {
+	a := d.app
 	cx, cy, cw, visible := panelContentRect(box, a.comp.height < 20)
 	if visible <= 0 {
+		d.filter.changes.editing = false
 		return
 	}
 	mutedSt := uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg}
 	switch {
 	case d.remote:
+		d.filter.changes.editing = false
 		drawTextAt(scr, cx+1, cy, max(1, cw-2), "(remote workspace)", mutedSt)
 	case d.gitErr != "":
+		d.filter.changes.editing = false
 		drawTextAt(scr, cx+1, cy, max(1, cw-2), truncateText(d.gitErr, max(1, cw-2)), mutedSt)
 	case len(d.changes) == 0:
+		d.filter.changes.editing = false
 		drawTextAt(scr, cx+1, cy, max(1, cw-2), "clean working tree", mutedSt)
 	default:
 		d.drawChangesList(scr, box, uv.Rect(cx, cy, cw, visible), focused, hits)
@@ -585,34 +622,28 @@ func (d *drawerState) drawChangesList(scr uv.Screen, box, content uv.Rectangle, 
 	a := d.app
 	p := &a.panels
 	x, y, w, visible := content.Min.X, content.Min.Y, content.Dx(), content.Dy()
+	changes := d.filteredChanges()
+	if d.showFilterBar(panelChanges) && visible > 0 {
+		d.drawFilterBar(scr, uv.Rect(x, y, w, 1), panelChanges, len(changes), len(d.changes), hits)
+		y++
+		visible--
+	}
+	if visible <= 0 {
+		return
+	}
+	if len(changes) == 0 && d.filter.isActive(panelChanges) {
+		drawTextAt(scr, x+1, y, max(1, w-2), "no matches", uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
+		return
+	}
 	cur := p.clampCursor(panelChanges)
-	d.changesScroll.syncCursorOnly(cur, len(d.changes), visible)
-	start, itemRows, more := d.changesScroll.window(len(d.changes), visible)
-	for i := start; i < len(d.changes) && i < start+itemRows; i++ {
-		ch := &d.changes[i]
-		isCur := focused && i == cur
-		rowBg := a.theme.RailBg
-		pathSt := uv.Style{Fg: a.pal.Subtext, Bg: rowBg}
-		if isCur {
-			rowBg = a.theme.CursorRowBg
-			pathSt = uv.Style{Fg: a.pal.Text, Bg: rowBg, Attrs: uv.AttrBold}
-			fillRect(scr, uv.Rect(x, y, w, 1), pathSt)
-		}
-		codeFg := a.theme.YellowOnSubtle
-		switch {
-		case strings.ContainsAny(ch.code, "A?"):
-			codeFg = a.theme.GreenOnSubtle
-		case strings.Contains(ch.code, "D"):
-			codeFg = a.theme.RailRedFg
-		}
-		codeW := ansi.StringWidth(ch.code)
-		drawTextAt(scr, x+1, y, min(3, max(1, w-2)), ch.code, uv.Style{Fg: codeFg, Bg: rowBg, Attrs: uv.AttrBold})
-		if pathX := x + 2 + max(1, codeW); pathX < x+w-1 {
-			drawTextAt(scr, pathX, y, x+w-1-pathX, truncateText(ch.path, x+w-1-pathX), pathSt)
-		}
+	d.changesScroll.syncCursorOnly(cur, len(changes), visible)
+	start, itemRows, more := d.changesScroll.window(len(changes), visible)
+	for i := start; i < len(changes) && i < start+itemRows; i++ {
+		ch := &changes[i]
+		d.drawChangeRow(scr, uv.Rect(x, y, w, 1), ch, focused && i == cur)
 		idx := i
 		hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) {
-			p.focus = panelChanges
+			p.focusPanel(panelChanges)
 			p.cursor[panelChanges] = idx
 			a.loop.markFrameDirty()
 		})
@@ -622,24 +653,49 @@ func (d *drawerState) drawChangesList(scr uv.Screen, box, content uv.Rectangle, 
 		drawTextAt(scr, x+1, y, max(1, w-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, w-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 	}
 	hits.OnWheel(box, func(_, _, delta int) {
-		d.changesScroll.wheel(delta, len(d.changes), visible, false)
+		d.changesScroll.wheel(delta, len(changes), visible, false)
 		a.loop.markFrameDirty()
 	})
 }
 
+func (d *drawerState) drawChangeRow(scr uv.Screen, row uv.Rectangle, ch *drawerChangeEntry, isCur bool) {
+	a := d.app
+	rowBg := a.theme.RailBg
+	pathSt := uv.Style{Fg: a.pal.Subtext, Bg: rowBg}
+	if isCur {
+		rowBg = a.theme.CursorRowBg
+		pathSt = uv.Style{Fg: a.pal.Text, Bg: rowBg, Attrs: uv.AttrBold}
+		fillRect(scr, row, pathSt)
+	}
+	codeFg := a.theme.YellowOnSubtle
+	switch {
+	case strings.ContainsAny(ch.code, "A?"):
+		codeFg = a.theme.GreenOnSubtle
+	case strings.Contains(ch.code, "D"):
+		codeFg = a.theme.RailRedFg
+	}
+	codeW := ansi.StringWidth(ch.code)
+	drawTextAt(scr, row.Min.X+1, row.Min.Y, min(3, max(1, row.Dx()-2)), ch.code, uv.Style{Fg: codeFg, Bg: rowBg, Attrs: uv.AttrBold})
+	if pathX := row.Min.X + 2 + max(1, codeW); pathX < row.Max.X-1 {
+		drawTextAt(scr, pathX, row.Min.Y, row.Max.X-1-pathX, truncateText(ch.path, row.Max.X-1-pathX), pathSt)
+	}
+}
+
 func (d *drawerState) sendSelectedFileRef() {
-	if len(d.files) == 0 {
+	files := d.filteredFiles()
+	if len(files) == 0 {
 		return
 	}
-	ent := d.files[d.app.panels.clampCursor(panelFiles)]
+	ent := files[d.app.panels.clampCursor(panelFiles)]
 	d.viewer.sendFileRefFromList(ent.relPath)
 }
 
 func (d *drawerState) openSelectedFileInEditor() {
-	if len(d.files) == 0 {
+	files := d.filteredFiles()
+	if len(files) == 0 {
 		return
 	}
-	ent := d.files[d.app.panels.clampCursor(panelFiles)]
+	ent := files[d.app.panels.clampCursor(panelFiles)]
 	if ent.isDir {
 		return
 	}
@@ -647,9 +703,10 @@ func (d *drawerState) openSelectedFileInEditor() {
 }
 
 func (d *drawerState) openSelectedFileExternal() {
-	if len(d.files) == 0 {
+	files := d.filteredFiles()
+	if len(files) == 0 {
 		return
 	}
-	ent := d.files[d.app.panels.clampCursor(panelFiles)]
+	ent := files[d.app.panels.clampCursor(panelFiles)]
 	d.viewer.openExternal(d.cwd, ent.relPath, ent.isDir)
 }

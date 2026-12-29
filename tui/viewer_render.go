@@ -23,7 +23,7 @@ func (v *fileViewerState) drawBox(scr uv.Screen, box uv.Rectangle, hits *HitMap)
 	}
 	drawRoundedBox(scr, box, uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg}, uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg})
 	hits.OnClick(box, func(_, _ int) {
-		a.panels.focus = panelFileViewer
+		a.panels.focusPanel(panelFileViewer)
 		a.loop.markFrameDirty()
 	})
 
@@ -172,8 +172,12 @@ func (v *fileViewerState) drawTextBody(scr uv.Screen, inner uv.Rectangle, focuse
 	bodyRows := inner.Dy()
 	if showFooter {
 		bodyRows--
+	} else if s := viewerSearchOf(v, false); s != nil {
+		s.editing = false
 	}
 	v.lastVisible = max(1, bodyRows)
+	vs := viewerSearchOf(v, false)
+	vs.ensureMatches(v, lines, wrapW)
 	for row := range bodyRows {
 		idx := v.scroll + row
 		if idx >= total {
@@ -182,7 +186,9 @@ func (v *fileViewerState) drawTextBody(scr uv.Screen, inner uv.Rectangle, focuse
 		v.drawStyledLine(scr, uv.Rect(inner.Min.X, inner.Min.Y+row, inner.Dx(), 1), &lines[idx], idx, gutterW, focused)
 	}
 	if showFooter {
-		v.drawViewerFooter(scr, inner, total)
+		if !vs.drawFooter(v, scr, inner, wrapW, lines, hits) {
+			v.drawViewerFooter(scr, inner, total)
+		}
 	}
 }
 
@@ -228,12 +234,18 @@ func (v *fileViewerState) drawStyledLine(scr uv.Screen, row uv.Rectangle, ln *pr
 		x++
 	}
 	maxX := row.Max.X - 1
+	rowMatches, activeOff := viewerSearchOf(v, false).rowMatches(visIdx)
+	hc := hlSpanCursor{scr: scr, x: x, y: row.Min.Y, maxX: maxX, activeOff: activeOff, matches: rowMatches}
 	for _, sp := range ln.Spans {
-		if x >= maxX {
+		if hc.x >= maxX {
 			break
 		}
 		st := v.spanStyle(&sp, bg, isSel || isCur)
-		x += drawTextAt(scr, x, row.Min.Y, maxX-x, sp.Text, st)
+		if len(rowMatches) > 0 {
+			drawViewerSpanWithHighlights(v, &hc, &sp, st)
+			continue
+		}
+		hc.x += drawTextAt(scr, hc.x, row.Min.Y, maxX-hc.x, sp.Text, st)
 	}
 }
 

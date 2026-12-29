@@ -29,6 +29,7 @@ type viewerCache struct {
 	wrapOn     bool
 	wrapSource bool
 	wrapLines  []preview.StyledLine
+	search     *viewerSearchState
 }
 
 type fileViewerState struct {
@@ -138,6 +139,9 @@ func (v *fileViewerState) loadPath(cwd, relPath string) {
 	v.cursor = 0
 	v.scroll = 0
 	v.selecting = false
+	if v.cache != nil {
+		v.cache.search.clear()
+	}
 	v.sourceMode = false
 	v.gen++
 	gen := v.gen
@@ -190,6 +194,7 @@ func (v *fileViewerState) applyLoadedContent(gen uint64, mdW int, mdDark bool, l
 		v.sourceMode = true
 		c := v.ensureCache()
 		c.mdGen, c.mdReady, c.mdInFlight = gen, false, false
+		viewerSearchOf(v, false).afterContentLoaded(v)
 		v.app.showToastNow("Render timed out or too complex — showing source", true)
 		v.app.loop.markFrameDirty()
 		return
@@ -203,6 +208,7 @@ func (v *fileViewerState) applyLoadedContent(gen uint64, mdW int, mdDark bool, l
 		c.mdGen, c.mdWidth, c.mdDark, c.mdLines, c.mdReady = gen, mdW, mdDark, lines, true
 		c.mdRenders++
 	}
+	viewerSearchOf(v, false).afterContentLoaded(v)
 	v.app.loop.markFrameDirty()
 }
 
@@ -226,6 +232,9 @@ func (v *fileViewerState) close() {
 	v.loading = false
 	v.selecting = false
 	v.dragging = false
+	if v.cache != nil {
+		v.cache.search.clear()
+	}
 	v.gen++
 	if v.cache != nil {
 		v.cache.mdGen, v.cache.mdLines, v.cache.mdReady, v.cache.mdInFlight = 0, nil, false, false
@@ -338,34 +347,11 @@ func (v *fileViewerState) handleKey(k uv.Key) {
 	}
 }
 
-func viewerScrollDelta(k uv.Key, page int) (delta int, ok bool) {
-	switch k.Code {
-	case 'j', uv.KeyDown:
-		return 1, true
-	case 'k', uv.KeyUp:
-		return -1, true
-	case 'd', uv.KeyPgDown:
-		return page, true
-	case 'u', uv.KeyPgUp:
-		return -page, true
-	default:
-		return 0, false
-	}
-}
-
-func isEndOrUpperG(k uv.Key) bool {
-	return k.Code == uv.KeyEnd || k.Text == "G" || k.ShiftedCode == 'G' || k.Code == 'G' || (k.Code == 'g' && k.Mod.Contains(uv.ModShift))
-}
-
-func isKeyRune(k uv.Key, ch rune) bool {
-	s := string(ch)
-	return k.Text == s || k.ShiftedCode == ch || k.Code == ch
-}
-
 func (v *fileViewerState) handleViewActionKey(k uv.Key) bool {
+	if v.handleSearchOrCloseKey(k) {
+		return true
+	}
 	switch {
-	case k.Code == uv.KeyEscape || k.Code == 'q':
-		v.close()
 	case k.Code == uv.KeyBackspace:
 		if v.app.isMobile() {
 			v.close()
@@ -384,6 +370,27 @@ func (v *fileViewerState) handleViewActionKey(k uv.Key) bool {
 		v.toggleSelectAnchor()
 	default:
 		return v.handleSimpleViewerKey(k.Code)
+	}
+	return true
+}
+
+func (v *fileViewerState) handleSearchOrCloseKey(k uv.Key) bool {
+	switch {
+	case k.Code == uv.KeyEscape || k.Code == 'q':
+		if s := viewerSearchOf(v, false); k.Code == uv.KeyEscape && (s.isActive() || s.isEditing()) {
+			s.clear()
+			v.app.loop.markFrameDirty()
+			return true
+		}
+		v.close()
+	case isSlashTriggerKey(k):
+		viewerSearchOf(v, true).begin(v)
+	case isKeyRune(k, 'N') || (k.Code == 'n' && k.Mod.Contains(uv.ModShift)):
+		viewerSearchOf(v, false).jumpMatch(v, -1)
+	case k.Code == 'n':
+		viewerSearchOf(v, false).jumpMatch(v, 1)
+	default:
+		return false
 	}
 	return true
 }
@@ -447,6 +454,9 @@ func (v *fileViewerState) toggleSourceMode() {
 		return
 	}
 	v.sourceMode = !v.sourceMode
+	if v.isRenderedMode() {
+		viewerSearchOf(v, false).clear()
+	}
 	v.cursor = 0
 	v.scroll = 0
 	v.selecting = false

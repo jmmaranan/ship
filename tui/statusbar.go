@@ -74,10 +74,11 @@ func panelModeHints(p panelID) []statusHint {
 		extra = []statusHint{{"*", "pin"}, {"u", "seen"}}
 	case panelFiles:
 		navDesc, enterDesc = "tree", "open"
-		extra = []statusHint{{"@", "ref"}, {"e", "edit"}, {"O", "sys"}, {"r", "refresh"}}
+		extra = []statusHint{{"/", "filter"}, {"@", "ref"}, {"e", "edit"}, {"O", "sys"}, {"r", "refresh"}}
 	case panelFileViewer:
 		return []statusHint{
 			{"j/k", "line"},
+			{"/", "search"},
 			{"V", "select"},
 			{"@", "ref"},
 			{"w", "wrap"},
@@ -88,7 +89,7 @@ func panelModeHints(p panelID) []statusHint {
 		}
 	case panelChanges:
 		enterDesc = "reveal"
-		extra = []statusHint{{"r", "refresh"}}
+		extra = []statusHint{{"/", "filter"}, {"r", "refresh"}}
 	default:
 		return nil
 	}

@@ -240,12 +240,12 @@ func (in *inputState) handleKeyPress(ev uv.KeyPressEvent) {
 	}
 	if len(in.modals) > 0 {
 		a.comp.uiDirty = true
-		top := in.modals[len(in.modals)-1]
-		topSeq := top.seq
-		_, closeModal := top.modal.HandleKey(ev)
-		if closeModal {
-			in.popModalBySeq(topSeq)
-		}
+		in.handleModalKey(ev)
+		return
+	}
+	if a.panels.isInlineFilterEditing() {
+		a.comp.uiDirty = true
+		a.panels.handleInlineEditKey(ev)
 		return
 	}
 	if in.prefixArmed {
@@ -280,6 +280,15 @@ func (in *inputState) handleKeyPress(ev uv.KeyPressEvent) {
 		return
 	}
 	in.forwardKeyToActivePane(ev)
+}
+
+func (in *inputState) handleModalKey(ev uv.KeyPressEvent) {
+	top := in.modals[len(in.modals)-1]
+	topSeq := top.seq
+	_, closeModal := top.modal.HandleKey(ev)
+	if closeModal {
+		in.popModalBySeq(topSeq)
+	}
 }
 
 func isModifierOnlyKey(code rune) bool {
@@ -427,6 +436,11 @@ func (in *inputState) handlePaste(ev uv.PasteEvent) {
 		_ = in.modals[len(in.modals)-1].modal.HandlePaste(ev)
 		return
 	}
+	if a.panels.isInlineFilterEditing() {
+		a.comp.uiDirty = true
+		a.panels.handleInlineEditPaste(ev)
+		return
+	}
 	if a.panels.focus != panelNone {
 		// Never forward pasted bytes/newlines into an unfocused or hidden pane.
 		return
@@ -509,6 +523,7 @@ func (in *inputState) handleMouseClick(ev uv.MouseClickEvent) {
 		return
 	}
 	if a.panels.focus != panelNone {
+		a.panels.stopInlineEditing()
 		a.panels.focus = panelNone
 		a.comp.uiDirty = true
 	}

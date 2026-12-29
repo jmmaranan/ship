@@ -121,6 +121,7 @@ func (p *panelState) reconcileFocus() {
 	layout := p.app.currentBentoLayout()
 	wasMobile := p.lastMobile
 	p.lastMobile = layout.mobile
+	defer p.reconcileInlineEditing()
 	if p.focus == panelNone {
 		return
 	}
@@ -166,6 +167,9 @@ func reconcileDesktopFocus(cur panelID, layout *bentoLayout, wasMobile bool) pan
 }
 
 func (p *panelState) focusPanel(id panelID) {
+	if id != p.focus {
+		p.stopInlineEditing()
+	}
 	p.focus = id
 	if id == panelNone {
 		return
@@ -428,9 +432,9 @@ func (p *panelState) itemCount(id panelID) int {
 	case panelHerd:
 		return len(p.buildHerdRows())
 	case panelFiles:
-		return len(p.drawer.files)
+		return len(p.drawer.filteredFiles())
 	case panelChanges:
-		return len(p.drawer.changes)
+		return len(p.drawer.filteredChanges())
 	default:
 		return 0
 	}
@@ -478,8 +482,8 @@ func (p *panelState) setCursor(id panelID, idx int) {
 		p.spacesScroll.syncNext = true
 	case panelFiles:
 		p.drawer.filesScroll.syncNext = true
-		if p.drawer.viewer.open && len(p.drawer.files) > 0 {
-			p.drawer.viewer.previewIfOpen(p.drawer.cwd, p.drawer.files[p.cursor[panelFiles]].relPath)
+		if files := p.drawer.filteredFiles(); p.drawer.viewer.open && len(files) > 0 {
+			p.drawer.viewer.previewIfOpen(p.drawer.cwd, files[p.cursor[panelFiles]].relPath)
 		}
 	case panelChanges:
 		p.drawer.changesScroll.syncNext = true
@@ -506,7 +510,7 @@ func (p *panelState) handleKey(ev uv.KeyPressEvent) {
 		return
 	}
 	if k.Code == uv.KeyEscape || k.Code == 'q' {
-		p.focus = panelNone
+		p.handleEscapeOrQuitKey(k)
 		return
 	}
 	if p.handleFoldedKey(k) {
@@ -653,6 +657,12 @@ func (p *panelState) handleHerdGroupKey(k uv.Key, rows []herdRow, cur int) {
 
 func (p *panelState) handleFilesKey(k uv.Key) {
 	switch {
+	case isSlashTriggerKey(k):
+		if ok, reason := p.drawer.canEditFilter(panelFiles); ok {
+			p.drawer.filter.begin(panelFiles, p.drawer.currentFileRelPath())
+		} else if reason != "" {
+			p.app.showToastNow(reason, false)
+		}
 	case k.Code == 'l' || k.Code == uv.KeyRight:
 		p.filesStepRight()
 	case k.Code == 'h' || k.Code == uv.KeyLeft:
@@ -671,20 +681,21 @@ func (p *panelState) handleFilesKey(k uv.Key) {
 }
 
 func (p *panelState) filesStepRight() {
-	if len(p.drawer.files) == 0 {
+	files := p.drawer.filteredFiles()
+	if len(files) == 0 {
 		return
 	}
 	cur := p.clampCursor(panelFiles)
-	ent := p.drawer.files[cur]
+	ent := files[cur]
 	switch {
 	case ent.isDir && !p.drawer.expanded[ent.relPath]:
 		p.drawer.expanded[ent.relPath] = true
 		p.drawer.refreshFilesOnly(ent.relPath)
 		p.drawer.viewer.previewIfOpen(p.drawer.cwd, ent.relPath)
-	case ent.isDir && cur+1 < len(p.drawer.files) && p.drawer.files[cur+1].depth > ent.depth:
+	case ent.isDir && cur+1 < len(files) && files[cur+1].depth > ent.depth:
 		p.setCursor(panelFiles, cur+1)
-		if next := p.drawer.files[p.clampCursor(panelFiles)]; p.drawer.viewer.open {
-			p.drawer.viewer.previewIfOpen(p.drawer.cwd, next.relPath)
+		if curFiles := p.drawer.filteredFiles(); p.drawer.viewer.open && len(curFiles) > 0 {
+			p.drawer.viewer.previewIfOpen(p.drawer.cwd, curFiles[p.clampCursor(panelFiles)].relPath)
 		}
 	case !ent.isDir:
 		p.drawer.viewer.openPath(p.drawer.cwd, ent.relPath, true)
@@ -692,14 +703,15 @@ func (p *panelState) filesStepRight() {
 }
 
 func (p *panelState) filesStepLeft() {
-	if len(p.drawer.files) == 0 {
+	files := p.drawer.filteredFiles()
+	if len(files) == 0 {
 		if !p.app.isMobile() {
 			p.filesFolded = true
 		}
 		return
 	}
 	cur := p.clampCursor(panelFiles)
-	ent := p.drawer.files[cur]
+	ent := files[cur]
 	if ent.isDir && p.drawer.expanded[ent.relPath] {
 		p.drawer.expanded[ent.relPath] = false
 		p.drawer.refreshFilesOnly(ent.relPath)
@@ -707,7 +719,7 @@ func (p *panelState) filesStepLeft() {
 	}
 	if ent.depth > 0 {
 		for i := cur - 1; i >= 0; i-- {
-			if p.drawer.files[i].isDir && p.drawer.files[i].depth == ent.depth-1 {
+			if files[i].isDir && files[i].depth == ent.depth-1 {
 				p.setCursor(panelFiles, i)
 				return
 			}
@@ -719,10 +731,11 @@ func (p *panelState) filesStepLeft() {
 }
 
 func (p *panelState) filesToggleOrToast() {
-	if len(p.drawer.files) == 0 {
+	files := p.drawer.filteredFiles()
+	if len(files) == 0 {
 		return
 	}
-	ent := p.drawer.files[p.clampCursor(panelFiles)]
+	ent := files[p.clampCursor(panelFiles)]
 	if ent.isDir {
 		p.drawer.expanded[ent.relPath] = !p.drawer.expanded[ent.relPath]
 		p.drawer.refreshFilesOnly(ent.relPath)
@@ -733,23 +746,30 @@ func (p *panelState) filesToggleOrToast() {
 }
 
 func (p *panelState) handleChangesKey(k uv.Key) {
-	switch k.Code {
-	case 'h', uv.KeyLeft:
+	switch {
+	case isSlashTriggerKey(k):
+		if ok, reason := p.drawer.canEditFilter(panelChanges); ok {
+			p.drawer.filter.begin(panelChanges, p.drawer.currentChangePath())
+		} else if reason != "" {
+			p.app.showToastNow(reason, false)
+		}
+	case k.Code == 'h' || k.Code == uv.KeyLeft:
 		if !p.app.isMobile() {
 			p.changesFolded = true
 		}
-	case 'l', uv.KeyRight, uv.KeyEnter:
+	case k.Code == 'l' || k.Code == uv.KeyRight || k.Code == uv.KeyEnter:
 		p.revealHighlightedChangeInFiles()
-	case 'r':
+	case k.Code == 'r':
 		p.refreshDrawerForce()
 	}
 }
 
 func (p *panelState) revealHighlightedChangeInFiles() {
-	if len(p.drawer.changes) == 0 {
+	changes := p.drawer.filteredChanges()
+	if len(changes) == 0 {
 		return
 	}
-	ch := p.drawer.changes[p.clampCursor(panelChanges)]
+	ch := changes[p.clampCursor(panelChanges)]
 	repoPath := path.Clean(strings.TrimPrefix(ch.path, "./"))
 	if repoPath == "." || repoPath == "" {
 		return
