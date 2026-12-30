@@ -747,3 +747,27 @@ func TestTerminalCloneIsolation(t *testing.T) {
 		t.Fatal("Foreground or FirstMessage mutated on original after Clone")
 	}
 }
+
+func TestTerminalDisplayNamePrefersLabelTitle(t *testing.T) {
+	name := "proc-name"
+	tmpl := "claude"
+	term := ship.Terminal{
+		Address:  "t1",
+		Name:     &name,
+		Template: &tmpl,
+		Labels:   map[string]string{ship.LabelTitle: "  My Custom Pane  "},
+		Argv:     []string{"/bin/bash"},
+	}
+	if got := term.DisplayName(); got != "My Custom Pane" {
+		t.Fatalf("DisplayName() = %q, want %q", got, "My Custom Pane")
+	}
+	term.Labels[ship.LabelTitle] = "   "
+	if got := term.DisplayName(); got != "proc-name" {
+		t.Fatalf("DisplayName() with blank LabelTitle = %q, want %q", got, "proc-name")
+	}
+	delete(term.Labels, ship.LabelTitle)
+	term.Name = nil
+	if got := term.DisplayName(); got != "claude" {
+		t.Fatalf("DisplayName() fallback = %q, want %q", got, "claude")
+	}
+}

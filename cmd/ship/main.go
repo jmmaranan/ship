@@ -155,11 +155,26 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	}
 	defer func() { _ = client.Close() }()
 
+	app, err := tui.New(newTUIOptions(client, &f, &cfg, &pal, cfgPath, caller))
+	if err != nil {
+		printError(stderr, err)
+		return 1
+	}
+	return runAppWithWatch(app.Run, app, &f, cfgPath, stderr)
+}
+
+func newTUIOptions(
+	client ship.CoreClient,
+	f *cliFlags,
+	cfg *ship.Config,
+	pal *ship.Palette,
+	cfgPath, caller string,
+) tui.Options {
 	docName := f.doc
 	if docName == "" {
 		docName = ship.DocHerdrApp
 	}
-	app, err := tui.New(tui.Options{
+	return tui.Options{
 		Client: client,
 		Reconnect: func(ctx context.Context) (ship.CoreClient, error) {
 			return hc.Connect(ctx, hc.ConnectOptions{
@@ -167,20 +182,23 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 				Session: f.session,
 			})
 		},
-		Config:  cfg,
-		Palette: pal,
+		Config:  *cfg,
+		Palette: *pal,
 		DocName: docName,
 		Caller:  caller,
 		OnReload: func() (ship.Config, ship.Palette, error) {
-			_, nc, np, loadErr := loadConfigAndPalette(&f)
+			_, nc, np, loadErr := loadConfigAndPalette(f)
 			return nc, np, loadErr
 		},
-	})
-	if err != nil {
-		printError(stderr, err)
-		return 1
+		OnSaveConfig: func(nc ship.Config) error {
+			return toml.Save(cfgPath, nc)
+		},
+		ThemeNames:      toml.BuiltinThemes,
+		ResolveTheme:    toml.ResolvePalette,
+		DefaultKeybinds: toml.DefaultKeybinds,
+		NormalizeKey:    toml.NormalizeKeySpec,
+		ValidActions:    toml.ValidActions,
 	}
-	return runAppWithWatch(app.Run, app, &f, cfgPath, stderr)
 }
 
 func runAppWithWatch(runFn func(context.Context) error, app *tui.App, f *cliFlags, cfgPath string, stderr io.Writer) int {

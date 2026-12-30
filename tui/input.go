@@ -30,6 +30,8 @@ type inputState struct {
 	hitmap             HitMap
 	drag               dragLatch
 	sel                selectionState
+	lastSaveAt         time.Time
+	renameTracks       map[string]*paneRenameTrack
 }
 
 func (in *inputState) pushModalNow(m Modal) {
@@ -43,6 +45,7 @@ func (in *inputState) popModalNow(id string) bool {
 	for i := len(in.modals) - 1; i >= 0; i-- {
 		if id == "" || in.modals[i].modal.ID() == id {
 			in.modals = append(in.modals[:i], in.modals[i+1:]...)
+			in.drag = dragLatch{}
 			in.app.loop.markFrameDirty()
 			return true
 		}
@@ -54,6 +57,7 @@ func (in *inputState) popModalBySeq(seq uint64) {
 	for i := len(in.modals) - 1; i >= 0; i-- {
 		if in.modals[i].seq == seq {
 			in.modals = append(in.modals[:i], in.modals[i+1:]...)
+			in.drag = dragLatch{}
 			in.app.loop.markFrameDirty()
 			return
 		}

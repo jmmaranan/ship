@@ -377,7 +377,7 @@ func (s *viewerSearchState) drawFooter(v *fileViewerState, scr uv.Screen, inner 
 		}
 		return true
 	}
-	clearLbl := " × "
+	clearLbl := modalClearLabel
 	clearW := ansi.StringWidth(clearLbl)
 	info := "/" + s.query + "  " + countTxt + " · n/N · Esc clear"
 	drawTextAt(scr, row.Min.X+1, row.Min.Y, max(1, row.Dx()-clearW-2), truncateText(info, max(1, row.Dx()-clearW-2)), uv.Style{Fg: fg, Bg: bg})

@@ -147,6 +147,8 @@ func (c *outerCompositor) resolvePaneCardMeta(addr string) paneCardMeta {
 
 	_, _, shortName := detectProgram(&term, a.cfg.IconStyle, &a.theme, &a.pal)
 	switch {
+	case term.Labels != nil && strings.TrimSpace(term.Labels[ship.LabelTitle]) != "":
+		m.name = strings.TrimSpace(term.Labels[ship.LabelTitle])
 	case term.Name != nil && strings.TrimSpace(*term.Name) != "":
 		m.name = strings.TrimSpace(*term.Name)
 	case shortName != "":

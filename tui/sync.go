@@ -41,6 +41,7 @@ type coreSync struct {
 	localDocLoaded      bool
 	autoSpawned         bool
 	machineRefreshRun   bool
+	machineRefreshAgain bool
 	reconnecting        bool
 	remoteSizeYielded   bool
 }
@@ -192,7 +193,7 @@ func (s *coreSync) finishReconnect(newClient ship.CoreClient) {
 
 func (s *coreSync) applyCoreEvent(ev *ship.Event) {
 	a := s.app
-	checkLayout := ev.Method == "missed" || (ev.Method == "event" && (ev.Type == "removed" || ev.Type == "created" || ev.Type == "labels"))
+	checkLayout := ev.Method == "missed" || (ev.Method == eventMethodEvent && (ev.Type == eventTypeRemoved || ev.Type == "created" || ev.Type == eventTypeLabels))
 	var beforeLayout string
 	if checkLayout {
 		beforeLayout = activeTileLayoutKey(a)
@@ -224,6 +225,9 @@ func (s *coreSync) applyCoreEvent(ev *ship.Event) {
 }
 
 func (s *coreSync) maybeFetchLatePeer(ev *ship.Event) {
+	if ev.Type == eventTypeRemoved {
+		return
+	}
 	peer := ev.Machine
 	if peer == "" && ev.Terminal != "" {
 		peer, _ = ship.SplitAddr(ev.Terminal)
@@ -252,7 +256,7 @@ func (s *coreSync) handleCoreTerminalEvent(ev *ship.Event) {
 		}
 	case "finished":
 		s.handleTerminalFinished(ev.Terminal)
-	case "removed":
+	case eventTypeRemoved:
 		s.dropPendingSpawn(ev.Terminal)
 		if m, _ := ship.SplitAddr(ev.Terminal); m != "" {
 			s.fetchMachines()
@@ -273,6 +277,7 @@ func (s *coreSync) handleCoreTerminalEvent(ev *ship.Event) {
 
 func (s *coreSync) fetchMachines() {
 	if s.machineRefreshRun {
+		s.machineRefreshAgain = true
 		return
 	}
 	s.machineRefreshRun = true
@@ -281,24 +286,34 @@ func (s *coreSync) fetchMachines() {
 	a.loop.spawnBG(func(ctx context.Context) {
 		machines, err := client.ListMachines(ctx)
 		a.loop.post(func() { //nolint:contextcheck // single-writer loop dispatches RPCs on App's bgCtx
-			s.machineRefreshRun = false
-			if err != nil {
-				return
-			}
-			s.reconcilePeerVersions(machines)
-			a.session.ApplyMachines(machines)
-			for i := range machines {
-				if machines[i].State == "connected" {
-					if md, ok := a.session.Doc(machines[i].Name); !ok || !md.Loaded {
-						s.fetchDoc(machines[i].Name)
-					}
-				}
-			}
-			s.reconcileAttachments()
-			a.syncTimers()
-			a.loop.markFrameDirty()
+			s.finishFetchMachines(machines, err)
 		})
 	})
+}
+
+func (s *coreSync) finishFetchMachines(machines []ship.Machine, err error) {
+	s.machineRefreshRun = false
+	if s.machineRefreshAgain {
+		s.machineRefreshAgain = false
+		s.fetchMachines()
+		return
+	}
+	if err != nil {
+		return
+	}
+	a := s.app
+	s.reconcilePeerVersions(machines)
+	a.session.ApplyMachines(machines)
+	for i := range machines {
+		if machines[i].State == machineStateConn {
+			if md, ok := a.session.Doc(machines[i].Name); !ok || !md.Loaded {
+				s.fetchDoc(machines[i].Name)
+			}
+		}
+	}
+	s.reconcileAttachments()
+	a.syncTimers()
+	a.loop.markFrameDirty()
 }
 
 func (s *coreSync) reconcilePeerVersions(machines []ship.Machine) {
@@ -347,7 +362,22 @@ func (s *coreSync) fetchDoc(machine string) {
 	})
 }
 
+func (s *coreSync) clearMachineDocState(machine string) {
+	delete(s.docGetBackoff, machine)
+	delete(s.docGetRetryAt, machine)
+	delete(s.docGetToasted, machine)
+	delete(s.docSaveBackoff, machine)
+	delete(s.docSaveRetryAt, machine)
+	delete(s.docSaveToasted, machine)
+	delete(s.docFollowupTries, machine)
+	delete(s.docConflictTries, machine)
+}
+
 func (s *coreSync) handleDocGetFailure(machine string, err error) {
+	if ship.IsErrorKind(err, ship.ErrMachineUnknown) {
+		s.clearMachineDocState(machine)
+		return
+	}
 	delay := s.docGetBackoff[machine]
 	if delay <= 0 {
 		delay = docBackoffMinDelay

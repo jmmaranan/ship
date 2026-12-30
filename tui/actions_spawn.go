@@ -33,6 +33,7 @@ type spawnTarget struct {
 	tabName    string
 	kind       spawnKind
 	argv       []string
+	line       string
 }
 
 type pendingSpawn struct {
@@ -187,6 +188,9 @@ func (s *coreSync) spawnTerminalForAction(target *spawnTarget) {
 	}
 	if len(target.argv) > 0 {
 		req.Argv = append([]string(nil), target.argv...)
+	}
+	if target.line != "" {
+		req.Line = target.line
 	}
 	if target.spaceID != "" {
 		s.inFlightSpaceSpawns[target.spaceID]++

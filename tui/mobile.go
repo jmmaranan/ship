@@ -30,7 +30,7 @@ type mobileMenuItem struct {
 var mobileMenuItems = [...]mobileMenuItem{
 	{id: panelSpaces, fullLabel: "SPACES", shortLabel: "SPC"},
 	{id: panelHerd, fullLabel: "HERD", shortLabel: "HRD"},
-	{id: panelNone, fullLabel: "SHIP", shortLabel: "SHP"},
+	{id: panelNone, fullLabel: "SEARCH", shortLabel: "SRC"},
 	{id: panelFiles, fullLabel: "FILES", shortLabel: "FIL"},
 	{id: panelChanges, fullLabel: "CHANGES", shortLabel: "CHG"},
 }
@@ -85,9 +85,32 @@ func (a *App) actionSetLayoutMode(args map[string]any) (any, error) {
 	return map[string]any{"layout_mode": a.cfg.LayoutMode}, nil
 }
 
+func (p *panelState) handleMobileMenuTap(target panelID) {
+	a := p.app
+	if a.input.isHubCapturing() {
+		return
+	}
+	a.input.dismissNonHubModals()
+	if target == panelNone {
+		a.input.openHubModal(hubTabSearch)
+		return
+	}
+	if a.input.hasHubModal() {
+		a.input.popModalNow(modalHubID)
+		p.focusMobilePanel(target)
+		return
+	}
+	p.toggleMobilePanel(target)
+}
+
 func (p *panelState) toggleMobilePanel(target panelID) {
 	a := p.app
-	if p.focus == target {
+	same := p.focus == target ||
+		(target == panelFiles && p.focus == panelFileViewer) ||
+		(target == panelChanges && p.focus == panelDiffViewer)
+	if same {
+		p.closeOpenDrawerViewer()
+		p.stopInlineEditing()
 		p.focus = panelNone
 		a.syncPaneSizes()
 		a.loop.markFrameDirty()
@@ -256,11 +279,28 @@ func mobileButtonLabel(item mobileMenuItem, availW int, focus panelID, blocked i
 	return lbl
 }
 
+func isMobileMenuActive(id, focus panelID, hubOpen bool) bool {
+	switch id {
+	case panelNone:
+		return hubOpen
+	case panelFiles:
+		return focus == panelFiles || focus == panelFileViewer
+	case panelChanges:
+		return focus == panelChanges || focus == panelDiffViewer
+	default:
+		return focus == id
+	}
+}
+
 func buildMobileButtons(availW int, focus panelID, blocked int) (btns []mobileBtnRender, gap int) {
+	return buildMobileButtonsWithHub(availW, focus, blocked, false)
+}
+
+func buildMobileButtonsWithHub(availW int, focus panelID, blocked int, hubOpen bool) (btns []mobileBtnRender, gap int) {
 	btns = make([]mobileBtnRender, len(mobileMenuItems))
 	gap = 1
-	pad := availW >= 42
-	allowAlert := availW >= 46 && blocked > 0
+	pad := availW >= 44
+	allowAlert := availW >= 48 && blocked > 0
 	total := fillMobileButtons(btns, availW, focus, blocked, pad, allowAlert)
 	if allowAlert && total > availW {
 		total = fillMobileButtons(btns, availW, focus, blocked, pad, false)
@@ -269,10 +309,21 @@ func buildMobileButtons(availW int, focus panelID, blocked int) (btns []mobileBt
 		gap = 0
 	}
 	for i := range btns {
-		btns[i].active = mobileMenuItems[i].id == focus
+		btns[i].active = isMobileMenuActive(mobileMenuItems[i].id, focus, hubOpen)
 		btns[i].alerted = blocked > 0 && mobileMenuItems[i].id == panelHerd && !btns[i].active
 	}
 	return btns, gap
+}
+
+func mobileButtonsTotalWidth(btns []mobileBtnRender, gap int) int {
+	total := 0
+	for i := range btns {
+		total += btns[i].width
+		if i > 0 {
+			total += gap
+		}
+	}
+	return total
 }
 
 func fillMobileButtons(btns []mobileBtnRender, availW int, focus panelID, blocked int, pad, allowAlert bool) int {
@@ -295,18 +346,13 @@ func (c *outerCompositor) drawMobileMenuBar(scr uv.Screen, area uv.Rectangle, hi
 	}
 	a := c.app
 	fillRect(scr, area, uv.Style{Bg: a.theme.BarBg})
+	// Absorb clicks on side margins and gaps so they never fall through to a modal backdrop.
+	hits.OnClick(area, func(_, _ int) {})
 
 	blocked := a.panels.countBlockedHerd()
-	btns, gap := buildMobileButtons(area.Dx(), a.panels.focus, blocked)
-	totalW := 0
-	for i := range btns {
-		totalW += btns[i].width
-		if i > 0 {
-			totalW += gap
-		}
-	}
+	btns, gap := buildMobileButtonsWithHub(area.Dx(), a.panels.focus, blocked, a.input.hasHubModal())
 	x := area.Min.X
-	if totalW < area.Dx() {
+	if totalW := mobileButtonsTotalWidth(btns, gap); totalW < area.Dx() {
 		x += (area.Dx() - totalW) / 2
 	}
 	y := area.Min.Y
@@ -340,7 +386,7 @@ func (c *outerCompositor) drawMobileMenuBar(scr uv.Screen, area uv.Rectangle, hi
 
 		target := b.id
 		hits.OnClick(btnRect, func(_, _ int) {
-			a.panels.focusMobilePanel(target)
+			a.panels.handleMobileMenuTap(target)
 		})
 		x += w + gap
 	}

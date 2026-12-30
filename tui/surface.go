@@ -325,7 +325,14 @@ func badgeStyle(fg, bg color.Color, bold bool) lipgloss.Style {
 
 func (c *outerCompositor) drawModals(scr uv.Screen, full uv.Rectangle, hits *HitMap) []uv.Rectangle {
 	a := c.app
-	dimScreen(scr, full)
+	top := a.input.modals[len(a.input.modals)-1].modal
+	shouldDim := true
+	if dm, ok := top.(interface{ DimBackdrop() bool }); ok {
+		shouldDim = dm.DimBackdrop()
+	}
+	if shouldDim {
+		dimScreen(scr, full)
+	}
 	rects := make([]uv.Rectangle, 0, len(a.input.modals))
 	for _, entry := range a.input.modals {
 		m := entry.modal

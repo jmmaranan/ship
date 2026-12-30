@@ -2,6 +2,7 @@ package toml
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -82,6 +83,7 @@ var validActions = map[string]struct{}{
 	"mark_seen":  {},
 	// Reserved 006-modals-and-board actions
 	"command_palette":   {},
+	"open_settings":     {},
 	"open_launcher":     {},
 	"open_machines":     {},
 	"toggle_board":      {},
@@ -123,6 +125,16 @@ var keyAliases = map[string]string{
 func ValidateAction(action string) bool {
 	_, ok := validActions[strings.TrimSpace(action)]
 	return ok
+}
+
+// ValidActions returns a sorted slice of all recognized multiplexer actions.
+func ValidActions() []string {
+	out := make([]string, 0, len(validActions))
+	for a := range validActions {
+		out = append(out, a)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // DefaultKeybinds returns the canonical default multiplexer keybindings.
@@ -177,6 +189,7 @@ func DefaultKeybinds() []ship.Keybind {
 		{Key: "prefix+u", Action: "mark_seen"},
 		// Reserved 006 actions
 		{Key: "prefix+ctrl+p", Action: "command_palette"},
+		{Key: "prefix+,", Action: "open_settings"},
 		{Key: "prefix+t", Action: "open_launcher"},
 		{Key: "prefix+m", Action: "open_machines"},
 		{Key: "prefix+i", Action: "toggle_board"},

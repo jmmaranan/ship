@@ -113,6 +113,7 @@ func assertMobileButtonsClickable(t *testing.T, a *App, hits *HitMap, w int) {
 		x = (w - totalW) / 2
 	}
 	for i, b := range btns {
+		a.input.popModalNow(modalHubID)
 		a.panels.focus = panelSpaces
 		if i == 0 {
 			a.panels.focus = panelNone
@@ -121,7 +122,11 @@ func assertMobileButtonsClickable(t *testing.T, a *App, hits *HitMap, w int) {
 		if _, _, ok := hits.dispatchClick(clickX, 0); !ok {
 			t.Fatalf("width %d button %d (%q) at x=%d not clickable", w, i, b.label, clickX)
 		}
-		if a.panels.focus != wantOrder[i] {
+		if wantOrder[i] == panelNone {
+			if !a.input.hasHubModal() {
+				t.Fatalf("width %d SEARCH button did not open hub modal", w)
+			}
+		} else if a.panels.focus != wantOrder[i] {
 			t.Fatalf("width %d button %d (%q) set focus=%v, want %v", w, i, b.label, a.panels.focus, wantOrder[i])
 		}
 		x += b.width + gap
@@ -133,11 +138,11 @@ func TestMobileMenuBarButtonsClicksAndResponsiveTiers(t *testing.T) {
 		w          int
 		wantLabels []string
 	}{
-		{20, []string{"SPC", "HRD", "SHP", "FIL", "CHG"}},
-		{35, []string{"SPACES", "HERD", "SHIP", "FILES", "CHANGES"}},
-		{44, []string{"SPACES", "HERD", "SHIP", "FILES", "CHANGES"}},
-		{60, []string{"SPACES", "HERD", "!1", "SHIP", "FILES", "CHANGES"}},
-		{79, []string{"SPACES", "HERD", "!1", "SHIP", "FILES", "CHANGES"}},
+		{20, []string{"SPC", "HRD", "SRC", "FIL", "CHG"}},
+		{35, []string{"SPACES", "HERD", "SEARCH", "FILES", "CHANGES"}},
+		{44, []string{"SPACES", "HERD", "SEARCH", "FILES", "CHANGES"}},
+		{60, []string{"SPACES", "HERD", "!1", "SEARCH", "FILES", "CHANGES"}},
+		{79, []string{"SPACES", "HERD", "!1", "SEARCH", "FILES", "CHANGES"}},
 	}
 	for _, tc := range widths {
 		a := seedMobileTwoPaneApp(t, tc.w, 10)
@@ -319,7 +324,7 @@ func TestMobileSplitProjectionCycleAndDesktopRestore(t *testing.T) {
 	}
 	a.input.prefixArmed = false
 	a.comp.renderFrame()
-	if row := strings.Split(dumpScreen(a.comp.scr), "\n")[19]; !strings.Contains(row, "SHIP") {
+	if row := strings.Split(dumpScreen(a.comp.scr), "\n")[19]; !strings.Contains(row, "SEARCH") {
 		t.Fatalf("expected mobile menu bar restored after prefix cleared, got %q", row)
 	}
 

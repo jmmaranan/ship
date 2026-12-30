@@ -87,7 +87,7 @@ func panelModeHints(p panelID) []statusHint {
 	case panelFileViewer:
 		return []statusHint{
 			{hintKeyJK, hintDescLine},
-			{"/", "search"},
+			{"/", tabNameSearch},
 			{"V", "select"},
 			{"@", hintDescRef},
 			{"w", "wrap"},
@@ -106,7 +106,7 @@ func panelModeHints(p panelID) []statusHint {
 			{"s", "staged"},
 			{"c", "comment"},
 			{"S", "send"},
-			{"/", "search"},
+			{"/", tabNameSearch},
 			{"@", hintDescRef},
 			{hintKeyEsc, hintDescCls},
 		}
@@ -173,7 +173,7 @@ func prefixModeHints(cfg *ship.Config) []statusHint {
 }
 
 func focusChordHint(cfg *ship.Config) string {
-	actions := []string{"focus_left", "focus_down", "focus_up", "focus_right"}
+	actions := []string{actFocusLeft, actFocusDown, actFocusUp, actFocusRight}
 	var keys []string
 	allSingle := true
 	seen := make(map[string]bool, 4)
@@ -291,9 +291,9 @@ func (c *outerCompositor) drawIdleStatusBar(scr uv.Screen, area uv.Rectangle, hi
 		}
 	}
 	addIdle([]string{actNewTab}, hintLabelTab)
-	addIdle([]string{"split_right"}, "split")
+	addIdle([]string{actSplitRight}, "split")
 	addIdle([]string{actToggleSpaces, actToggleSidebar}, "sidebar")
-	addIdle([]string{"toggle_files", "toggle_drawer"}, "files")
+	addIdle([]string{actToggleFiles, actToggleDrawer}, "files")
 	addIdle([]string{hintLabelDetach}, hintLabelDetach)
 
 	triageReserved := c.drawStatusTriageBadges(scr, area, hits)
@@ -402,7 +402,7 @@ func statusMachineDot(sess *ship.Session, th *themeTokens, machine string) uvCol
 	}
 	machines := sess.Machines()
 	for i := range machines {
-		if machines[i].Name == machine && machines[i].State != "connected" {
+		if machines[i].Name == machine && machines[i].State != machineStateConn {
 			return th.YellowOnSubtle
 		}
 	}
@@ -420,7 +420,7 @@ func (c *outerCompositor) drawIdleStatusLeft(scr uv.Screen, x, y, leftMax int) {
 	machine, spaceID, _, _ := a.session.ActiveCursor()
 	mName := machine
 	if mName == "" {
-		mName = "local"
+		mName = hostLabelLocal
 	}
 	x += drawTextAt(scr, x, y, leftMax-x, "● ", uv.Style{Fg: statusMachineDot(a.session, &a.theme, machine), Bg: a.theme.BarBg})
 	x += drawTextAt(scr, x, y, leftMax-x, truncateText(mName, 14), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg})

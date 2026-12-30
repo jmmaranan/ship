@@ -365,10 +365,21 @@ func (p *PaneVT) EnsureRowVisible(absRow int) {
 	p.renderGen.Add(1)
 }
 
+// ScrollbackTrimmed returns the cumulative count of top scrollback rows evicted
+// since creation (monotonic, safe for anchoring live search matches).
+func (p *PaneVT) ScrollbackTrimmed() uint64 {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.freeze.sb.sbTrimmed
+}
+
 // Clear clears scrollback and active screen content.
 func (p *PaneVT) Clear() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if sbLen := p.emu.ScrollbackLen(); sbLen > 0 {
+		p.freeze.sb.sbTrimmed += uint64(sbLen)
+	}
 	_, _ = p.emu.WriteString("\x1b[2J\x1b[H")
 	p.emu.ClearScrollback()
 	p.emu.SetScrollOffset(0)

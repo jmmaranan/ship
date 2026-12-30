@@ -42,6 +42,7 @@ type sbGuardState struct {
 	lastCheckHasScr   bool
 	lastCheckSBPushed int
 	unprovenPushed    int
+	sbTrimmed         uint64
 }
 
 type freezeState struct {

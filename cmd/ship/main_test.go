@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jmmaranan/ship"
+	"github.com/jmmaranan/ship/toml"
 	"github.com/jmmaranan/ship/tui"
 )
 
@@ -261,5 +262,37 @@ func TestMainRunVersionAndErrorsCoverage(t *testing.T) {
 	}
 	if code := runAppWithWatch(func(context.Context) error { return errors.New("boom") }, app, &f, cfgPath, &errBuf); code != 1 {
 		t.Fatalf("runAppWithWatch err exit = %d, want 1", code)
+	}
+	// Verify 006a injected callbacks round-trip cleanly.
+	var saved ship.Config
+	opts := tui.Options{
+		Client: &stubCallerClient{valid: map[string]bool{}},
+		Config: ship.DefaultConfig(),
+		OnSaveConfig: func(nc ship.Config) error {
+			saved = nc
+			return toml.Save(cfgPath, nc)
+		},
+		ThemeNames:      toml.BuiltinThemes,
+		ResolveTheme:    toml.ResolvePalette,
+		DefaultKeybinds: toml.DefaultKeybinds,
+		NormalizeKey:    toml.NormalizeKeySpec,
+		ValidActions:    toml.ValidActions,
+	}
+	if _, err := tui.New(opts); err != nil {
+		t.Fatalf("tui.New with 006a callbacks: %v", err)
+	}
+	nc := ship.DefaultConfig()
+	nc.Theme = "dracula"
+	if err := opts.OnSaveConfig(nc); err != nil {
+		t.Fatalf("OnSaveConfig: %v", err)
+	}
+	if saved.Theme != "dracula" {
+		t.Fatalf("saved.Theme = %q, want dracula", saved.Theme)
+	}
+	if _, _, err := opts.NormalizeKey("prefix+R"); err != nil {
+		t.Fatalf("NormalizeKey: %v", err)
+	}
+	if len(opts.ValidActions()) == 0 || len(opts.ThemeNames()) == 0 || len(opts.DefaultKeybinds()) == 0 {
+		t.Fatal("expected non-empty injected action/theme/keybind providers")
 	}
 }

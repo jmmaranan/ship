@@ -610,6 +610,9 @@ func (p *PaneVT) liveNonEmptyRowsLocked() []string {
 
 func (p *PaneVT) trimScrollbackPrefixLocked(dropCount int) {
 	p.sbTrimmedInChunk = true
+	if dropCount > 0 {
+		p.freeze.sb.sbTrimmed += uint64(dropCount)
+	}
 	sbLen := p.emu.ScrollbackLen()
 	keep := sbLen - dropCount
 	if keep <= 0 {

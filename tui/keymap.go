@@ -26,7 +26,7 @@ func compileKeymap(prefixKey string, binds []ship.Keybind) *compiledKeymap {
 		km.prefixKey = "ctrl+b"
 	}
 	for _, kb := range binds {
-		if kb.Action == "" || kb.Action == "none" {
+		if kb.Action == "" || kb.Action == actionNone {
 			continue
 		}
 		raw := strings.TrimSpace(kb.Key)
@@ -107,7 +107,7 @@ func normBindKeyToken(k string) (key string, shift bool) {
 	case "escape":
 		return "esc", false
 	case "return":
-		return "enter", false
+		return keyNameEnter, false
 	case "pageup":
 		return "pgup", false
 	case "pagedown":

@@ -71,7 +71,9 @@ func (a *App) ReloadConfig(cfg ship.Config, pal ship.Palette) {
 	p := normalizePalette(&pal)
 	a.loop.post(func() {
 		a.applyConfig(&cp, &p)
-		a.ShowToast("Config reloaded", false)
+		if time.Since(a.input.lastSaveAt) > toastDuration {
+			a.ShowToast("Config reloaded", false)
+		}
 		a.loop.markFrameDirty()
 	})
 }

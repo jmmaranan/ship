@@ -554,3 +554,101 @@ func TestBuiltinThemesMobileMenuContrast(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenSettingsAndValidActionsSorted(t *testing.T) {
+	if !toml.ValidateAction("open_settings") {
+		t.Fatal("expected open_settings to be valid")
+	}
+	foundChord := false
+	for _, kb := range toml.DefaultKeybinds() {
+		if kb.Action == "open_settings" && kb.Key == "prefix+," {
+			foundChord = true
+			break
+		}
+	}
+	if !foundChord {
+		t.Fatal("expected DefaultKeybinds to bind prefix+, -> open_settings")
+	}
+	actions := toml.ValidActions()
+	if len(actions) < 30 {
+		t.Fatalf("expected full ValidActions list, got %d", len(actions))
+	}
+	for i := 1; i < len(actions); i++ {
+		if actions[i] <= actions[i-1] {
+			t.Fatalf("ValidActions not strictly sorted at %d: %q <= %q", i, actions[i], actions[i-1])
+		}
+	}
+	for _, want := range []string{"command_palette", "open_help", "open_settings", "open_launcher", "open_machines", "rename_pane", "search_scrollback"} {
+		found := false
+		for _, a := range actions {
+			if a == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("ValidActions missing %q", want)
+		}
+	}
+}
+
+func TestSaveLoadTombstoneRoundTripAndSymlink(t *testing.T) {
+	dir := t.TempDir()
+	realCfg := filepath.Join(dir, "real-config.toml")
+	linkCfg := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(realCfg, []byte("theme = \"catppuccin\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realCfg, linkCfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := toml.Load(linkCfg)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	// Replace prefix+z with tombstone "none" and rebind split_right to prefix+f9.
+	var out []ship.Keybind
+	for _, kb := range cfg.Keybinds {
+		switch kb.Key {
+		case "prefix+z":
+			out = append(out, ship.Keybind{Key: "prefix+z", Action: "none"})
+		case "prefix+v":
+			out = append(out, ship.Keybind{Key: "prefix+v", Action: "none"})
+		default:
+			out = append(out, kb)
+		}
+	}
+	out = append(out, ship.Keybind{Key: "prefix+f9", Action: "split_right"})
+	cfg.Keybinds = out
+	if err = toml.Save(linkCfg, cfg); err != nil {
+		t.Fatalf("Save through symlink: %v", err)
+	}
+	assertSymlinkAndReloadedTombstones(t, linkCfg)
+}
+
+func assertSymlinkAndReloadedTombstones(t *testing.T, linkCfg string) {
+	t.Helper()
+	fi, err := os.Lstat(linkCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("toml.Save replaced symlink with regular file")
+	}
+	reloaded, err := toml.Load(linkCfg)
+	if err != nil {
+		t.Fatalf("reload Load: %v", err)
+	}
+	foundRebind := false
+	for _, kb := range reloaded.Keybinds {
+		if kb.Key == "prefix+z" || kb.Key == "prefix+v" {
+			t.Fatalf("default key %q resurrected after Save+Load: %+v", kb.Key, kb)
+		}
+		if kb.Key == "prefix+f9" && kb.Action == "split_right" {
+			foundRebind = true
+		}
+	}
+	if !foundRebind {
+		t.Fatal("rebind prefix+f9 -> split_right lost after Save+Load")
+	}
+}

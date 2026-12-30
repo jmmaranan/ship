@@ -259,7 +259,7 @@ func (c *outerCompositor) renderFrame() {
 	} else {
 		visPanes, cur = c.drawDesktopBody(&layout, &a.input.hitmap)
 	}
-	if !layout.bottom.Empty() {
+	if !layout.mobile && !layout.bottom.Empty() {
 		c.drawStatusBar(c.scr, layout.bottom, &a.input.hitmap)
 	}
 
@@ -267,6 +267,9 @@ func (c *outerCompositor) renderFrame() {
 	if len(a.input.modals) > 0 {
 		cur = nil
 		occluders = c.drawModals(c.scr, full, &a.input.hitmap)
+	}
+	if layout.mobile && !layout.bottom.Empty() {
+		c.drawStatusBar(c.scr, layout.bottom, &a.input.hitmap)
 	}
 	if toastRect := c.drawToast(c.scr, full, layout.bottom, &a.input.hitmap); !toastRect.Empty() {
 		occluders = append(occluders, toastRect)

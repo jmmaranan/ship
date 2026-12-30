@@ -73,7 +73,7 @@ func panelName(p panelID) string {
 
 func parsePanelArg(raw string) (panelID, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "none":
+	case actionNone:
 		return panelNone, true
 	case "spaces":
 		return panelSpaces, true

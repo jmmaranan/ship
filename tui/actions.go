@@ -10,7 +10,25 @@ import (
 const (
 	actToggleSidebar   = "toggle_sidebar"
 	actToggleSpaces    = "toggle_spaces"
+	actToggleDrawer    = "toggle_drawer"
+	actToggleFiles     = "toggle_files"
+	actNewSpace        = "new_space"
+	actPrevSpace       = "prev_space"
+	actNextSpace       = "next_space"
+	actSelectSpace     = "select_space"
+	actDeleteSpace     = "delete_space"
+	actTogglePinSpace  = "toggle_pin_space"
 	actNewTab          = "new_tab"
+	actNextTab         = "next_tab"
+	actPrevTab         = "prev_tab"
+	actSelectTab       = "select_tab"
+	actCloseTab        = "close_tab"
+	actSplitRight      = "split_right"
+	actFocusLeft       = "focus_left"
+	actFocusDown       = "focus_down"
+	actFocusUp         = "focus_up"
+	actFocusRight      = "focus_right"
+	actFocusTerminal   = "focus_terminal"
 	respSidebarVisible = "sidebar_visible"
 	respDrawerOpen     = "drawer_open"
 	opTuiDo            = "tui.do"
@@ -19,6 +37,9 @@ const (
 func (a *App) dispatchAction(action string, args map[string]any) (any, error) {
 	if action == "set_layout_mode" {
 		return a.actionSetLayoutMode(args)
+	}
+	if res, ok := a.input.dispatchModalAction(action, args); ok {
+		return res, nil
 	}
 	if res, ok := a.dispatchPanelAction(action, args); ok {
 		return res, nil
@@ -51,7 +72,7 @@ func (a *App) dispatchPanelAction(action string, args map[string]any) (any, bool
 	case "focus_sidebar":
 		a.panels.actionFocusSidebar(args)
 		return map[string]any{"ok": true}, true
-	case "toggle_drawer":
+	case actToggleDrawer:
 		a.actionToggleDrawer()
 		return map[string]any{respDrawerOpen: a.panels.drawerOpen}, true
 	case "focus_drawer":
@@ -63,7 +84,7 @@ func (a *App) dispatchPanelAction(action string, args map[string]any) (any, bool
 	case "toggle_herd":
 		a.panels.actionTogglePanel(panelHerd)
 		return map[string]any{respSidebarVisible: a.cfg.SidebarVisible}, true
-	case "toggle_files":
+	case actToggleFiles:
 		a.panels.actionTogglePanel(panelFiles)
 		return map[string]any{respDrawerOpen: a.panels.drawerOpen}, true
 	case "toggle_changes":
@@ -76,11 +97,11 @@ func (a *App) dispatchPanelAction(action string, args map[string]any) (any, bool
 
 func (a *App) dispatchLayoutAction(action string, args map[string]any) (any, error) {
 	switch action {
-	case "new_space", "prev_space", "next_space", "select_space", "delete_space", "toggle_pin_space":
+	case actNewSpace, actPrevSpace, actNextSpace, actSelectSpace, actDeleteSpace, actTogglePinSpace:
 		a.handleSpaceAction(action, args)
-	case actNewTab, "next_tab", "prev_tab", "select_tab", "close_tab":
+	case actNewTab, actNextTab, actPrevTab, actSelectTab, actCloseTab:
 		a.handleTabAction(action, args)
-	case "split_right":
+	case actSplitRight:
 		a.panels.focus = panelNone
 		a.sync.actionSplit(ship.NodeRow)
 	case "split_down":
@@ -110,20 +131,20 @@ func (a *App) dispatchLayoutAction(action string, args map[string]any) (any, err
 
 func (a *App) handleSpaceAction(action string, args map[string]any) {
 	switch action {
-	case "new_space":
+	case actNewSpace:
 		a.sync.actionNewSpace()
-	case "prev_space":
+	case actPrevSpace:
 		a.panels.focus = panelNone
 		a.cycleSpace(-1)
-	case "next_space":
+	case actNextSpace:
 		a.panels.focus = panelNone
 		a.cycleSpace(1)
-	case "select_space":
+	case actSelectSpace:
 		a.panels.focus = panelNone
 		a.actionSelectSpace(argString(args, "machine"), argString(args, "space_id"))
-	case "delete_space":
+	case actDeleteSpace:
 		a.sync.deleteActiveSpace()
-	case "toggle_pin_space":
+	case actTogglePinSpace:
 		m, sID, _, _ := a.session.ActiveCursor()
 		if argS := argString(args, "space_id"); argS != "" {
 			sID = argS
@@ -141,16 +162,16 @@ func (a *App) handleTabAction(action string, args map[string]any) {
 	switch action {
 	case actNewTab:
 		a.sync.actionNewTab()
-	case "next_tab":
+	case actNextTab:
 		a.panels.focus = panelNone
 		a.cycleTab(1)
-	case "prev_tab":
+	case actPrevTab:
 		a.panels.focus = panelNone
 		a.cycleTab(-1)
-	case "select_tab":
+	case actSelectTab:
 		a.panels.focus = panelNone
 		a.actionSelectTabByArg(args)
-	case "close_tab":
+	case actCloseTab:
 		if a.isMobile() && a.panels.focus != panelNone {
 			a.panels.focus = panelNone
 			a.syncPaneSizes()
@@ -213,35 +234,35 @@ func handleClosePaneAction(a *App) {
 
 func (a *App) handleFocusOrSwapAction(action string, args map[string]any) (bool, error) {
 	switch action {
-	case "focus_left":
+	case actFocusLeft:
 		a.panels.focus = panelNone
 		if a.isMobile() {
 			a.comp.cycleMobilePane(-1)
 		} else {
 			a.moveFocusDir(ship.NavLeft)
 		}
-	case "focus_down":
+	case actFocusDown:
 		a.panels.focus = panelNone
 		if a.isMobile() {
 			a.comp.cycleMobilePane(1)
 		} else {
 			a.moveFocusDir(ship.NavDown)
 		}
-	case "focus_up":
+	case actFocusUp:
 		a.panels.focus = panelNone
 		if a.isMobile() {
 			a.comp.cycleMobilePane(-1)
 		} else {
 			a.moveFocusDir(ship.NavUp)
 		}
-	case "focus_right":
+	case actFocusRight:
 		a.panels.focus = panelNone
 		if a.isMobile() {
 			a.comp.cycleMobilePane(1)
 		} else {
 			a.moveFocusDir(ship.NavRight)
 		}
-	case "focus_terminal":
+	case actFocusTerminal:
 		addr := argString(args, "terminal")
 		if addr == "" {
 			return false, &ship.Error{Kind: ship.ErrInvalid, Op: opTuiDo, Message: "terminal arg is required"}

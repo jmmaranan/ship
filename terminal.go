@@ -15,6 +15,7 @@ const (
 	LabelWhere  = "where"
 	LabelSeen   = "herdr.seen"
 	LabelPinned = "herdr.pinned"
+	LabelTitle  = "herdr.title"
 )
 
 const (
@@ -203,11 +204,16 @@ func (t *Terminal) EffectiveCwd() string {
 	return t.Cwd
 }
 
-// DisplayName returns the first non-empty trimmed label among Name, Template,
-// Foreground.Name, basename of Argv[0], and Address.
+// DisplayName returns the first non-empty trimmed label among Labels[LabelTitle],
+// Name, Template, Foreground.Name, basename of Argv[0], and Address.
 func (t *Terminal) DisplayName() string {
 	if t == nil {
 		return ""
+	}
+	if t.Labels != nil {
+		if s := strings.TrimSpace(t.Labels[LabelTitle]); s != "" {
+			return s
+		}
 	}
 	if s := trimmedPtr(t.Name); s != "" {
 		return s

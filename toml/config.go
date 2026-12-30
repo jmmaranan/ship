@@ -218,7 +218,8 @@ func Save(path string, cfg ship.Config) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
+	target := resolveSaveTarget(path)
+	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return &ship.Error{
 			Kind:    ship.ErrIO,
@@ -228,7 +229,19 @@ func Save(path string, cfg ship.Config) error {
 			Err:     err,
 		}
 	}
-	return writeFileAtomic(dir, path, data)
+	return writeFileAtomic(dir, target, data)
+}
+
+func resolveSaveTarget(path string) string {
+	fi, err := os.Lstat(path)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return path
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved == "" {
+		return path
+	}
+	return resolved
 }
 
 func writeFileAtomic(dir, path string, data []byte) error {

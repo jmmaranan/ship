@@ -393,6 +393,7 @@ func (p *PaneVT) applyMainScreenScrollDeltasLocked(beforeLen, afterLen, userOffs
 	if !p.sbTrimmedInChunk && afterLen >= p.sbMax && beforeLen+pushed > p.sbMax {
 		evicted = beforeLen + pushed - p.sbMax
 	}
+	p.freeze.sb.recordEviction(p.sbTrimmedInChunk, beforeLen, afterLen, hookScrolled, evicted)
 	if userOffset == 0 {
 		p.emu.SetScrollOffset(0)
 	} else {
@@ -410,6 +411,14 @@ func (p *PaneVT) applyMainScreenScrollDeltasLocked(beforeLen, afterLen, userOffs
 	}
 	if extra := pushed - hookScrolled; extra > 0 && fullRegion && len(p.gfx.direct) > 0 {
 		p.gfx.scrollDirectInRegion(0, 0, p.emu.Height(), 0, p.emu.Width(), -extra)
+	}
+}
+
+func (sb *sbGuardState) recordEviction(trimmedInChunk bool, beforeLen, afterLen, hookScrolled, evicted int) {
+	if !trimmedInChunk && hookScrolled > 0 && beforeLen+hookScrolled > afterLen {
+		sb.sbTrimmed += uint64(beforeLen + hookScrolled - afterLen) //nolint:gosec // positive by guard
+	} else if evicted > 0 {
+		sb.sbTrimmed += uint64(evicted)
 	}
 }
 
