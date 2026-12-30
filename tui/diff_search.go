@@ -23,6 +23,7 @@ func (d *diffReviewState) beginSearch() {
 	s.editing = true
 	s.originRow = d.cursor
 	s.originScroll = d.scroll
+	s.originHOffset = d.hScrollState(true).offset
 	d.app.loop.markFrameDirty()
 }
 
@@ -30,10 +31,14 @@ func (d *diffReviewState) handleSearchEditKey(k uv.Key) {
 	s := d.searchState(true)
 	if k.Code == uv.KeyEscape {
 		d.cursor, d.scroll = s.originRow, s.originScroll
+		hOff := s.originHOffset
 		s.clear()
 		if rows := d.displayRows(d.contentWrapWidth()); len(rows) > 0 {
 			d.cursor = max(0, min(d.cursor, len(rows)-1))
 			d.scroll = clampScroll(d.scroll, len(rows), max(1, d.lastVisible))
+		}
+		if d.canHScroll() {
+			d.hScrollState(true).setOffset(hOff)
 		}
 		d.app.loop.markFrameDirty()
 		return
@@ -79,6 +84,9 @@ func (d *diffReviewState) onSearchChanged() {
 	s.current = firstMatchAtOrAfter(matches, s.originRow)
 	d.cursor = matches[s.current].visIdx
 	d.ensureVisible(len(rows))
+	if d.canHScroll() {
+		d.hScrollState(true).ensureVisibleCols(matches[s.current].startCol, matches[s.current].endCol)
+	}
 }
 
 func (d *diffReviewState) jumpSearch(delta int) {
@@ -100,6 +108,9 @@ func (d *diffReviewState) jumpSearch(delta int) {
 	}
 	d.cursor = matches[s.current].visIdx
 	d.ensureVisible(len(rows))
+	if d.canHScroll() {
+		d.hScrollState(true).ensureVisibleCols(matches[s.current].startCol, matches[s.current].endCol)
+	}
 	d.app.loop.markFrameDirty()
 }
 

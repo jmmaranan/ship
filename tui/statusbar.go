@@ -48,12 +48,12 @@ func (c *outerCompositor) drawStatusBar(scr uv.Screen, area uv.Rectangle, hits *
 			{"d/u", "half-page"},
 			{"g/G", "top/end"},
 			{"drag", "copy"},
-			{"Esc/q", "exit"},
+			{hintKeyEscQ, "exit"},
 		})
 	case a.isMobileModeBar():
 		c.drawMobileMenuBar(scr, area, hits)
 	case a.panels.focus != panelNone:
-		c.drawModeStatusBar(scr, area, panelName(a.panels.focus), a.pal.AccentFg, a.pal.Focus, panelModeHints(a.panels.focus))
+		c.drawModeStatusBar(scr, area, panelName(a.panels.focus), a.pal.AccentFg, a.pal.Focus, a.panels.modeHints(a.panels.focus))
 	default:
 		c.drawIdleStatusBar(scr, area, hits)
 	}
@@ -67,7 +67,9 @@ const (
 	hintKeyJK    = "j/k"
 	hintDescLine = "line"
 	hintKeyEsc   = "Esc"
+	hintKeyEscQ  = "Esc/q"
 	hintDescRef  = "ref"
+	hintDescCls  = "close"
 )
 
 func panelModeHints(p panelID) []statusHint {
@@ -92,7 +94,7 @@ func panelModeHints(p panelID) []statusHint {
 			{"v", "mode"},
 			{"e", "edit"},
 			{"O", "sys"},
-			{hintKeyEsc, "close"},
+			{hintKeyEsc, hintDescCls},
 		}
 	case panelChanges:
 		enterDesc = "diff"
@@ -106,7 +108,7 @@ func panelModeHints(p panelID) []statusHint {
 			{"S", "send"},
 			{"/", "search"},
 			{"@", hintDescRef},
-			{hintKeyEsc, "close"},
+			{hintKeyEsc, hintDescCls},
 		}
 	default:
 		return nil
@@ -118,7 +120,23 @@ func panelModeHints(p panelID) []statusHint {
 		statusHint{"Enter", enterDesc},
 	)
 	hints = append(hints, extra...)
-	hints = append(hints, statusHint{"Esc", "pane"})
+	hints = append(hints, statusHint{hintKeyEscQ, "hide"})
+	return hints
+}
+
+func (p *panelState) modeHints(id panelID) []statusHint {
+	hints := panelModeHints(id)
+	if len(hints) == 0 || (id != panelFiles && id != panelChanges) {
+		return hints
+	}
+	last := statusHint{hintKeyEscQ, "hide"}
+	switch {
+	case p.drawer.filter.isActive(id):
+		last = statusHint{hintKeyEsc, "clear"}
+	case !p.app.isMobile() && (p.drawer.viewer.open || p.drawer.diff.open):
+		last = statusHint{hintKeyEsc, hintDescCls}
+	}
+	hints[len(hints)-1] = last
 	return hints
 }
 

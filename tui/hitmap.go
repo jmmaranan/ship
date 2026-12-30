@@ -7,6 +7,7 @@ type hitKind uint8
 const (
 	hitClick hitKind = iota + 1
 	hitWheel
+	hitHWheel
 	hitDrag
 	hitPaneBody
 )
@@ -45,6 +46,14 @@ func (h *HitMap) OnWheel(rect uv.Rectangle, fn func(x, y, delta int)) {
 		return
 	}
 	h.regions = append(h.regions, hitRegion{rect: rect, kind: hitWheel, onWheel: fn})
+}
+
+// OnHWheel registers a horizontal wheel handler over rect (delta > 0 scrolls right, < 0 scrolls left).
+func (h *HitMap) OnHWheel(rect uv.Rectangle, fn func(x, y, delta int)) {
+	if rect.Empty() || fn == nil {
+		return
+	}
+	h.regions = append(h.regions, hitRegion{rect: rect, kind: hitHWheel, onWheel: fn})
 }
 
 // OnDrag registers a pointer-drag factory invoked when a left press lands inside rect.
@@ -118,6 +127,24 @@ func (h *HitMap) dispatchWheel(x, y, delta int) (paneAddr string, inner uv.Recta
 		}
 	}
 	return "", uv.Rectangle{}, false
+}
+
+func (h *HitMap) dispatchHWheel(x, y, delta int) bool {
+	pos := uv.Pos(x, y)
+	for i := len(h.regions) - 1; i >= 0; i-- {
+		r := h.regions[i]
+		if !pos.In(r.rect) {
+			continue
+		}
+		if r.kind == hitHWheel {
+			r.onWheel(x, y, delta)
+			return true
+		}
+		if r.kind == hitPaneBody || r.kind == hitClick {
+			return false
+		}
+	}
+	return false
 }
 
 func (h *HitMap) paneAt(x, y int) (paneAddr string, inner uv.Rectangle, ok bool) {

@@ -371,13 +371,63 @@ func (p *panelState) handleInlineEditPaste(ev uv.PasteEvent) {
 	}
 }
 
+func isPlainQ(k uv.Key) bool {
+	return k.Code == 'q' && k.Mod&^(uv.ModCapsLock|uv.ModNumLock|uv.ModScrollLock) == 0
+}
+
 func (p *panelState) handleEscapeOrQuitKey(k uv.Key) {
-	if k.Code == uv.KeyEscape && (p.focus == panelFiles || p.focus == panelChanges) && p.drawer.filter.isActive(p.focus) {
-		p.drawer.clearFilterPreservingSelection(p.focus)
-		return
+	if k.Code == uv.KeyEscape && (p.focus == panelFiles || p.focus == panelChanges) {
+		if p.drawer.filter.isActive(p.focus) {
+			p.drawer.clearFilterPreservingSelection(p.focus)
+			return
+		}
+		if !p.app.isMobile() && p.closeOpenDrawerViewer() {
+			return
+		}
 	}
+	p.dismissFocusedPanel()
+}
+
+func (p *panelState) closeOpenDrawerViewer() bool {
+	if p.drawer.viewer.open {
+		p.drawer.viewer.close()
+		return true
+	}
+	if p.drawer.diff.open {
+		p.drawer.diff.close()
+		return true
+	}
+	return false
+}
+
+func (p *panelState) dismissFocusedPanel() {
+	a := p.app
 	p.stopInlineEditing()
+	prev := p.focus
+	if !a.isMobile() {
+		switch prev {
+		case panelSpaces, panelHerd:
+			a.cfg.SidebarVisible = false
+		case panelFiles, panelChanges:
+			p.drawerOpen = false
+		}
+	}
 	p.focus = panelNone
+	closed := false
+	if a.isMobile() || prev == panelFiles || prev == panelChanges {
+		if p.drawer.viewer.open {
+			p.drawer.viewer.close()
+			closed = true
+		}
+		if p.drawer.diff.open {
+			p.drawer.diff.close()
+			closed = true
+		}
+	}
+	if !closed {
+		a.syncPaneSizes()
+		a.loop.markFrameDirty()
+	}
 }
 
 func (p *panelState) onListFilterChanged(id panelID) {

@@ -30,6 +30,7 @@ type viewerCache struct {
 	wrapSource bool
 	wrapLines  []preview.StyledLine
 	search     *viewerSearchState
+	hscroll    hScrollState
 }
 
 type fileViewerState struct {
@@ -151,6 +152,7 @@ func (v *fileViewerState) loadPath(cwd, relPath string) {
 	cache := v.ensureCache()
 	cache.mdGen, cache.mdLines, cache.mdReady, cache.mdInFlight = 0, nil, false, false
 	cache.wrapGen, cache.wrapLines = 0, nil
+	cache.hscroll.reset()
 
 	maxPxW, maxPxH := v.targetImagePixels()
 	mdW := max(20, v.contentWrapWidth())
@@ -241,7 +243,7 @@ func (v *fileViewerState) close() {
 	v.gen++
 	if v.cache != nil {
 		v.cache.mdGen, v.cache.mdLines, v.cache.mdReady, v.cache.mdInFlight = 0, nil, false, false
-		v.cache.wrapGen, v.cache.wrapLines = 0, nil
+		v.cache.wrapGen, v.cache.wrapLines, v.cache.hscroll.offset = 0, nil, 0
 	}
 	a := v.app
 	if a.panels.focus == panelFileViewer {
@@ -359,12 +361,7 @@ func (v *fileViewerState) handleViewActionKey(k uv.Key) bool {
 		if v.app.isMobile() {
 			v.close()
 		}
-	case k.Code == 'h' || k.Code == uv.KeyLeft:
-		if v.app.isMobile() {
-			v.close()
-		} else {
-			v.app.panels.focus = panelFiles
-		}
+	case v.handleHScrollKey(k):
 	case isKeyRune(k, 'O') || (k.Code == 'o' && k.Mod.Contains(uv.ModShift)):
 		v.openExternalCurrent()
 	case isKeyRune(k, '@'):
@@ -379,7 +376,7 @@ func (v *fileViewerState) handleViewActionKey(k uv.Key) bool {
 
 func (v *fileViewerState) handleSearchOrCloseKey(k uv.Key) bool {
 	switch {
-	case k.Code == uv.KeyEscape || k.Code == 'q':
+	case k.Code == uv.KeyEscape || isPlainQ(k):
 		if s := viewerSearchOf(v, false); k.Code == uv.KeyEscape && (s.isActive() || s.isEditing()) {
 			s.clear()
 			v.app.loop.markFrameDirty()
@@ -441,9 +438,8 @@ func (v *fileViewerState) ensureVisible(total int) {
 func (v *fileViewerState) toggleWrap() {
 	v.wrap = !v.effectiveWrap()
 	v.wrapSet = true
-	v.cursor = 0
-	v.scroll = 0
-	v.selecting = false
+	v.cursor, v.scroll, v.selecting = 0, 0, false
+	v.hScrollState(false).reset()
 	v.app.loop.markFrameDirty()
 }
 
@@ -460,9 +456,8 @@ func (v *fileViewerState) toggleSourceMode() {
 	if v.isRenderedMode() {
 		viewerSearchOf(v, false).clear()
 	}
-	v.cursor = 0
-	v.scroll = 0
-	v.selecting = false
+	v.cursor, v.scroll, v.selecting = 0, 0, false
+	v.hScrollState(false).reset()
 	v.app.loop.markFrameDirty()
 }
 

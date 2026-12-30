@@ -672,10 +672,34 @@ func (in *inputState) handleMouseRelease(ev uv.MouseReleaseEvent) {
 	in.forwardPaneMouse(ev, mp, m.Mod)
 }
 
+func (in *inputState) tryHWheel(mp mousePos, button uv.MouseButton, mod uv.KeyMod) bool {
+	var hdelta int
+	switch {
+	case button == uv.MouseWheelLeft:
+		hdelta = -hScrollStepCols
+	case button == uv.MouseWheelRight:
+		hdelta = hScrollStepCols
+	case mod.Contains(uv.ModShift) && button == uv.MouseWheelUp:
+		hdelta = -hScrollStepCols
+	case mod.Contains(uv.ModShift) && button == uv.MouseWheelDown:
+		hdelta = hScrollStepCols
+	default:
+		return false
+	}
+	if in.hitmap.dispatchHWheel(mp.cellX, mp.cellY, hdelta) {
+		in.app.comp.uiDirty = true
+		return true
+	}
+	return false
+}
+
 func (in *inputState) handleMouseWheel(ev uv.MouseWheelEvent) {
 	a := in.app
 	m := ev.Mouse()
 	mp := in.mouseCoords(m)
+	if in.tryHWheel(mp, m.Button, m.Mod) {
+		return
+	}
 	if m.Button == uv.MouseWheelLeft || m.Button == uv.MouseWheelRight {
 		in.forwardPaneMouse(ev, mp, m.Mod)
 		return

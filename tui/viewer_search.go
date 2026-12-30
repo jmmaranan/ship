@@ -22,18 +22,19 @@ type matchRange struct {
 }
 
 type viewerSearchState struct {
-	query        string
-	editing      bool
-	originRow    int
-	originScroll int
-	current      int
-	matches      []viewerSearchMatch
-	rowSpans     []matchRange
-	cacheGen     uint64
-	cacheWrapW   int
-	cacheWrapOn  bool
-	cacheSource  bool
-	cacheQuery   string
+	query         string
+	editing       bool
+	originRow     int
+	originScroll  int
+	originHOffset int
+	current       int
+	matches       []viewerSearchMatch
+	rowSpans      []matchRange
+	cacheGen      uint64
+	cacheWrapW    int
+	cacheWrapOn   bool
+	cacheSource   bool
+	cacheQuery    string
 }
 
 func (s *viewerSearchState) isEditing() bool {
@@ -71,6 +72,7 @@ func (s *viewerSearchState) begin(v *fileViewerState) {
 	s.editing = true
 	s.originRow = v.cursor
 	s.originScroll = v.scroll
+	s.originHOffset = v.hScrollState(true).offset
 	if !v.loading && s.query != "" {
 		wrapW := v.contentWrapWidth()
 		s.ensureMatches(v, v.activeLines(wrapW), wrapW)
@@ -92,23 +94,30 @@ func (s *viewerSearchState) afterContentLoaded(v *fileViewerState) {
 		v.app.showToastNow("Press v for Source mode to search", false)
 		return
 	}
-	if s.query != "" {
-		lines := v.content.StyledLines
-		if v.content.HasRendered && v.sourceMode {
-			lines = v.content.SourceLines
-		}
-		wrapW := v.contentWrapWidth()
-		if v.effectiveWrap() && wrapW > 0 {
-			lines = preview.WrapLines(lines, wrapW)
-		}
-		matches := s.ensureMatches(v, lines, wrapW)
-		if len(matches) == 0 {
-			s.current = 0
-			return
-		}
-		s.current = firstMatchAtOrAfter(matches, s.originRow)
-		v.cursor = matches[s.current].visIdx
-		v.ensureVisible(len(lines))
+	if s.query == "" {
+		return
+	}
+	lines := v.content.StyledLines
+	if v.content.HasRendered && v.sourceMode {
+		lines = v.content.SourceLines
+	}
+	wrapW := v.contentWrapWidth()
+	if v.effectiveWrap() && wrapW > 0 {
+		lines = preview.WrapLines(lines, wrapW)
+	}
+	s.cacheQuery = ""
+	matches := s.ensureMatches(v, lines, wrapW)
+	if len(matches) == 0 {
+		s.current = 0
+		return
+	}
+	s.current = firstMatchAtOrAfter(matches, s.originRow)
+	v.cursor = matches[s.current].visIdx
+	v.ensureVisible(len(lines))
+	if v.canHScroll() {
+		hs := v.hScrollState(true)
+		measureViewerMaxWidth(hs, v, lines, max(1, v.lastRect.Dx()-v.gutterWidth()-2))
+		hs.ensureVisibleCols(matches[s.current].startCol, matches[s.current].endCol)
 	}
 }
 
@@ -125,11 +134,15 @@ func (s *viewerSearchState) handleEditKey(v *fileViewerState, k uv.Key) {
 	if k.Code == uv.KeyEscape {
 		v.cursor = s.originRow
 		v.scroll = s.originScroll
+		hOff := s.originHOffset
 		s.clear()
 		if v.content != nil {
 			lines := v.activeLines(v.contentWrapWidth())
 			v.cursor = max(0, min(v.cursor, max(0, len(lines)-1)))
 			v.scroll = clampScroll(v.scroll, len(lines), max(1, v.lastVisible))
+		}
+		if v.canHScroll() {
+			v.hScrollState(true).setOffset(hOff)
 		}
 		v.app.loop.markFrameDirty()
 		return
@@ -183,6 +196,9 @@ func (s *viewerSearchState) onQueryChanged(v *fileViewerState) {
 	s.current = idx
 	v.cursor = matches[idx].visIdx
 	v.ensureVisible(len(lines))
+	if v.canHScroll() {
+		v.hScrollState(true).ensureVisibleCols(matches[idx].startCol, matches[idx].endCol)
+	}
 }
 
 func (s *viewerSearchState) jumpMatch(v *fileViewerState, delta int) {
@@ -203,6 +219,11 @@ func (s *viewerSearchState) jumpMatch(v *fileViewerState, delta int) {
 	}
 	v.cursor = matches[s.current].visIdx
 	v.ensureVisible(len(lines))
+	if v.canHScroll() {
+		hs := v.hScrollState(true)
+		measureViewerMaxWidth(hs, v, lines, max(1, v.lastRect.Dx()-v.gutterWidth()-2))
+		hs.ensureVisibleCols(matches[s.current].startCol, matches[s.current].endCol)
+	}
 	v.app.loop.markFrameDirty()
 }
 
@@ -417,39 +438,6 @@ func (hc *hlSpanCursor) classify(col, endCol int) int {
 		return 1
 	}
 	return 0
-}
-
-func drawViewerSpanWithHighlights(v *fileViewerState, cur *hlSpanCursor, sp *preview.Span, baseSt uv.Style) {
-	var seg strings.Builder
-	curKind := 0 // 0=base, 1=other match, 2=active match
-	flush := func() {
-		if seg.Len() == 0 || cur.x >= cur.maxX {
-			seg.Reset()
-			return
-		}
-		st := baseSt
-		if curKind > 0 {
-			st = viewerMatchStyle(v, curKind == 2)
-		}
-		cur.x += drawTextAt(cur.scr, cur.x, cur.y, cur.maxX-cur.x, seg.String(), st)
-		seg.Reset()
-	}
-	s := sp.Text
-	for i := 0; i < len(s) && cur.x < cur.maxX; {
-		cluster, w := nextGraphemeFast(s, i)
-		if cluster == "" {
-			break
-		}
-		kind := cur.classify(cur.col, cur.col+max(1, w))
-		if kind != curKind {
-			flush()
-			curKind = kind
-		}
-		seg.WriteString(cluster)
-		cur.col += max(0, w)
-		i += len(cluster)
-	}
-	flush()
 }
 
 func nextGraphemeFast(s string, i int) (cluster string, width int) {

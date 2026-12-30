@@ -157,25 +157,36 @@ func (v *fileViewerState) headerPills() []viewerPill {
 func (v *fileViewerState) drawTextBody(scr uv.Screen, inner uv.Rectangle, focused bool, hits *HitMap) {
 	a := v.app
 	gutterW := v.gutterWidth()
-	wrapW := max(10, inner.Dx()-gutterW-2)
+	viewW := max(1, inner.Dx()-gutterW-2)
+	wrapW := max(10, viewW)
 	lines := v.activeLines(wrapW)
 	total := len(lines)
 	if total == 0 {
+		v.hScrollState(false).reset()
 		drawTextAt(scr, inner.Min.X+1, inner.Min.Y, max(1, inner.Dx()-2), "(empty file)", uv.Style{Fg: a.theme.CanvasMuted, Bg: a.theme.CanvasBg})
 		return
 	}
-	v.cursor = max(0, min(v.cursor, total-1))
-	v.scroll = clampScroll(v.scroll, total, inner.Dy())
-	v.registerViewerBodyMouse(inner, total, hits)
-
+	hs := v.hScrollState(true)
+	measureViewerMaxWidth(hs, v, lines, viewW)
 	showFooter := inner.Dy() >= 4
+	showHScroll := shouldShowHScroll(v.canHScroll(), hs, inner.Dy())
 	bodyRows := inner.Dy()
 	if showFooter {
 		bodyRows--
 	} else if s := viewerSearchOf(v, false); s != nil {
 		s.editing = false
 	}
+	if showHScroll {
+		bodyRows--
+	}
 	v.lastVisible = max(1, bodyRows)
+	v.cursor = max(0, min(v.cursor, total-1))
+	v.scroll = clampScroll(v.scroll, total, v.lastVisible)
+	bodyRect := uv.Rect(inner.Min.X, inner.Min.Y, inner.Dx(), bodyRows)
+	v.registerViewerBodyMouse(bodyRect, total, hits)
+	if v.canHScroll() && hs.active() {
+		registerHWheelArea(hits, inner, bodyRows+btoi(showHScroll), hs, a.loop.markFrameDirty)
+	}
 	vs := viewerSearchOf(v, false)
 	vs.ensureMatches(v, lines, wrapW)
 	for row := range bodyRows {
@@ -184,6 +195,10 @@ func (v *fileViewerState) drawTextBody(scr uv.Screen, inner uv.Rectangle, focuse
 			break
 		}
 		v.drawStyledLine(scr, uv.Rect(inner.Min.X, inner.Min.Y+row, inner.Dx(), 1), &lines[idx], idx, gutterW, focused)
+	}
+	if showHScroll {
+		barRect := uv.Rect(inner.Min.X+gutterW, inner.Max.Y-2, max(1, inner.Dx()-gutterW), 1)
+		hs.drawBar(&a.pal, &a.theme, scr, barRect, hits, a.loop.markFrameDirty)
 	}
 	if showFooter {
 		if !vs.drawFooter(v, scr, inner, wrapW, lines, hits) {
@@ -202,6 +217,7 @@ func (v *fileViewerState) drawViewerFooter(scr uv.Screen, inner uv.Rectangle, to
 			info += fmt.Sprintf(" · sel L%d-L%d", start, end)
 		}
 	}
+	info += v.hScrollState(false).footerTag()
 	drawTextAt(scr, inner.Min.X+1, inner.Max.Y-1, max(1, inner.Dx()-2), truncateText(info, max(1, inner.Dx()-2)), uv.Style{Fg: v.app.theme.CanvasMuted, Bg: v.app.theme.CanvasBg})
 }
 
@@ -234,6 +250,10 @@ func (v *fileViewerState) drawStyledLine(scr uv.Screen, row uv.Rectangle, ln *pr
 		x++
 	}
 	maxX := row.Max.X - 1
+	skipCols := 0
+	if v.canHScroll() {
+		skipCols = v.hScrollState(false).offset
+	}
 	rowMatches, activeOff := viewerSearchOf(v, false).rowMatches(visIdx)
 	hc := hlSpanCursor{scr: scr, x: x, y: row.Min.Y, maxX: maxX, activeOff: activeOff, matches: rowMatches}
 	for _, sp := range ln.Spans {
@@ -241,11 +261,7 @@ func (v *fileViewerState) drawStyledLine(scr uv.Screen, row uv.Rectangle, ln *pr
 			break
 		}
 		st := v.spanStyle(&sp, bg, isSel || isCur)
-		if len(rowMatches) > 0 {
-			drawViewerSpanWithHighlights(v, &hc, &sp, st)
-			continue
-		}
-		hc.x += drawTextAt(scr, hc.x, row.Min.Y, maxX-hc.x, sp.Text, st)
+		drawViewerSpanSliced(v, &hc, &sp, st, skipCols, len(rowMatches) > 0)
 	}
 }
 

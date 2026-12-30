@@ -117,11 +117,12 @@ func assertChangesIndependentAndClear(t *testing.T, a *App, dir string) {
 		t.Fatalf("first Esc should clear filter and stay in CHANGES (active=%v focus=%v)", d.filter.isActive(panelChanges), a.panels.focus)
 	}
 	a.input.handleKeyPress(uv.KeyPressEvent{Code: uv.KeyEscape})
-	if a.panels.focus != panelNone {
-		t.Fatalf("second Esc should exit CHANGES, got focus=%v", a.panels.focus)
+	if a.panels.focus != panelNone || a.panels.drawerOpen {
+		t.Fatalf("second Esc should hide CHANGES drawer and exit, got focus=%v drawer=%v", a.panels.focus, a.panels.drawerOpen)
 	}
 
-	// Render FILES filter bar and click '×' to clear.
+	// Reopen drawer, render FILES filter bar and click '×' to clear.
+	a.panels.drawerOpen = true
 	a.panels.focus = panelFiles
 	a.comp.renderFrame()
 	if x, y, ok := findTextCellOnRowContaining(a.comp.scr, "/main", "×"); ok {

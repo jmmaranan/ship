@@ -251,15 +251,20 @@ func (d *diffReviewState) headerPills(mode diffPillMode) []viewerPill {
 
 func (d *diffReviewState) drawBody(scr uv.Screen, inner uv.Rectangle, focused bool, hits *HitMap) {
 	gutterW := d.gutterWidth()
-	wrapW := max(10, inner.Dx()-gutterW-2)
+	viewW := max(1, inner.Dx()-gutterW-2)
+	wrapW := max(10, viewW)
 	rows := d.displayRows(wrapW)
 	total := len(rows)
 	if total == 0 {
+		d.hScrollState(false).reset()
 		mutedFg := ensureContrast(d.app.theme.CanvasMuted, d.app.theme.CanvasBg, d.app.pal.Subtext, contrastInk(d.app.theme.CanvasBg), minMutedContrast)
 		drawTextAt(scr, inner.Min.X+1, inner.Min.Y, max(1, inner.Dx()-2), "(empty diff)", uv.Style{Fg: mutedFg, Bg: d.app.theme.CanvasBg})
 		return
 	}
+	hs := d.hScrollState(true)
+	measureDiffMaxWidth(hs, d, rows, viewW)
 	showFooter := inner.Dy() >= 4
+	showHScroll := shouldShowHScroll(d.canHScroll(), hs, inner.Dy())
 	bodyRows := inner.Dy()
 	if showFooter {
 		bodyRows--
@@ -269,11 +274,18 @@ func (d *diffReviewState) drawBody(scr uv.Screen, inner uv.Rectangle, focused bo
 			s.editing = false
 		}
 	}
+	if showHScroll {
+		bodyRows--
+	}
 	d.lastVisible = max(1, bodyRows)
 	d.cursor = max(0, min(d.cursor, total-1))
 	d.scroll = clampScroll(d.scroll, total, d.lastVisible)
 	d.ensureSearchMatches(rows, wrapW)
-	d.registerDiffBodyMouse(uv.Rect(inner.Min.X, inner.Min.Y, inner.Dx(), bodyRows), total, hits)
+	bodyRect := uv.Rect(inner.Min.X, inner.Min.Y, inner.Dx(), bodyRows)
+	d.registerDiffBodyMouse(bodyRect, total, hits)
+	if d.canHScroll() && hs.active() {
+		registerHWheelArea(hits, inner, bodyRows+btoi(showHScroll), hs, d.app.loop.markFrameDirty)
+	}
 
 	for row := range bodyRows {
 		idx := d.scroll + row
@@ -282,6 +294,10 @@ func (d *diffReviewState) drawBody(scr uv.Screen, inner uv.Rectangle, focused bo
 		}
 		rowRect := uv.Rect(inner.Min.X, inner.Min.Y+row, inner.Dx(), 1)
 		d.drawRow(scr, rowRect, &rows[idx], idx, gutterW, focused)
+	}
+	if showHScroll {
+		barRect := uv.Rect(inner.Min.X+gutterW, inner.Max.Y-2, max(1, inner.Dx()-gutterW), 1)
+		hs.drawBar(&d.app.pal, &d.app.theme, scr, barRect, hits, d.app.loop.markFrameDirty)
 	}
 	if showFooter {
 		d.drawFooter(scr, inner, wrapW, rows, hits)
@@ -338,13 +354,17 @@ func (d *diffReviewState) drawRow(scr uv.Screen, row uv.Rectangle, r *diffDispla
 		x++
 	}
 	maxX := row.Max.X - 1
+	skipCols := 0
+	if d.canHScroll() {
+		skipCols = d.hScrollState(false).offset
+	}
 	rowMatches, activeOff := d.searchState(false).rowMatches(visIdx)
 	hc := hlSpanCursor{scr: scr, x: x, y: row.Min.Y, maxX: maxX, activeOff: activeOff, matches: rowMatches}
 	for i := range r.spans {
 		if hc.x >= maxX {
 			break
 		}
-		d.drawDiffSpan(&hc, &r.spans[i], r.kind, bg)
+		d.drawDiffSpan(&hc, &r.spans[i], r.kind, bg, skipCols)
 	}
 }
 
@@ -360,7 +380,7 @@ func (d *diffReviewState) gutterColor(kind preview.DiffLineKind, bg uvColor) uvC
 	}
 }
 
-func (d *diffReviewState) drawDiffSpan(hc *hlSpanCursor, sp *preview.Span, kind preview.DiffLineKind, bg uvColor) {
+func (d *diffReviewState) drawDiffSpan(hc *hlSpanCursor, sp *preview.Span, kind preview.DiffLineKind, bg uvColor, skipCols int) {
 	a := d.app
 	fg := d.app.panels.drawer.viewer.roleColor(sp.Role)
 	if sp.Fg != nil {
@@ -374,11 +394,7 @@ func (d *diffReviewState) drawDiffSpan(hc *hlSpanCursor, sp *preview.Span, kind 
 	if sp.Italic {
 		st.Attrs |= uv.AttrItalic
 	}
-	if len(hc.matches) > 0 {
-		drawViewerSpanWithHighlights(&d.app.panels.drawer.viewer, hc, sp, st)
-		return
-	}
-	hc.x += drawTextAt(hc.scr, hc.x, hc.y, hc.maxX-hc.x, sp.Text, st)
+	drawViewerSpanSliced(&d.app.panels.drawer.viewer, hc, sp, st, skipCols, len(hc.matches) > 0)
 }
 
 func (d *diffReviewState) rowBg(kind preview.DiffLineKind, isCur, isSel bool) uvColor {
@@ -491,6 +507,7 @@ func (d *diffReviewState) drawFooter(scr uv.Screen, inner uv.Rectangle, wrapW in
 	if total := d.commentStore().total(); total > 0 {
 		info += fmt.Sprintf(" · %d comment(s)", total)
 	}
+	info += d.hScrollState(false).footerTag()
 	footerFg := ensureContrast(a.theme.CanvasMuted, a.theme.CanvasBg, a.pal.Subtext, contrastInk(a.theme.CanvasBg), minMutedContrast)
 	drawTextAt(scr, row.Min.X+1, row.Min.Y, max(1, row.Dx()-2), truncateText(info, max(1, row.Dx()-2)), uv.Style{Fg: footerFg, Bg: a.theme.CanvasBg})
 }

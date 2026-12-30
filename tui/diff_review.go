@@ -33,6 +33,7 @@ type diffCache struct {
 	rowsDirty  bool
 	rows       []diffDisplayRow
 	comments   *diffCommentStore
+	hscroll    hScrollState
 }
 
 type diffReviewState struct {
@@ -67,7 +68,8 @@ type diffReviewState struct {
 }
 
 func hasNonShiftMod(k uv.Key) bool {
-	return k.Mod.Contains(uv.ModCtrl) || k.Mod.Contains(uv.ModAlt) || k.Mod.Contains(uv.ModMeta) || k.Mod.Contains(uv.ModSuper)
+	return k.Mod.Contains(uv.ModCtrl) || k.Mod.Contains(uv.ModAlt) ||
+		k.Mod.Contains(uv.ModMeta) || k.Mod.Contains(uv.ModSuper) || k.Mod.Contains(uv.ModHyper)
 }
 
 func isShiftSKey(k uv.Key) bool {
@@ -149,6 +151,7 @@ func (d *diffReviewState) openChange(ch *drawerChangeEntry, repoRoot, gitPrefix 
 	d.hasUnstaged = ch.hasUnstaged
 	d.staged = !ch.hasUnstaged && ch.hasStaged
 	d.keepCursorOnLoad = false
+	d.hScrollState(false).reset()
 	if focusViewer {
 		d.app.panels.focusPanel(panelDiffViewer)
 	}
@@ -179,6 +182,7 @@ func (d *diffReviewState) openFolderSummary(dirPath string, dirFiles []string, r
 	d.hasUnstaged = false
 	d.staged = false
 	d.keepCursorOnLoad = false
+	d.hScrollState(false).reset()
 	if focusViewer {
 		d.app.panels.focusPanel(panelDiffViewer)
 	}
@@ -300,16 +304,29 @@ func (d *diffReviewState) applyLoadedDiff(gen uint64, loaded *preview.DiffConten
 	if !d.isDir && loaded != nil && !loaded.Binary && loaded.Err == "" {
 		d.placeCursorAfterLoad(loaded, keepCursor)
 	}
-	s := d.searchState(false)
-	if s != nil && (s.editing || s.query != "") {
-		if loaded.Binary || loaded.Err != "" {
-			s.clear()
-			d.app.showToastNow("Search unavailable for this diff", false)
-		} else if s.query != "" {
-			d.onSearchChanged()
-		}
-	}
+	d.reconcileSearchAfterLoad(loaded)
 	d.app.loop.markFrameDirty()
+}
+
+func (d *diffReviewState) reconcileSearchAfterLoad(loaded *preview.DiffContent) {
+	s := d.searchState(false)
+	if s == nil || (!s.editing && s.query == "") {
+		return
+	}
+	if loaded.Binary || loaded.Err != "" {
+		s.clear()
+		d.app.showToastNow("Search unavailable for this diff", false)
+		return
+	}
+	if s.query == "" {
+		return
+	}
+	if d.canHScroll() {
+		rows := d.displayRows(d.contentWrapWidth())
+		measureDiffMaxWidth(d.hScrollState(true), d, rows, max(1, d.lastRect.Dx()-d.gutterWidth()-2))
+	}
+	s.cacheQuery = ""
+	d.onSearchChanged()
 }
 
 func (d *diffReviewState) placeCursorAfterLoad(loaded *preview.DiffContent, keepCursor bool) {
@@ -367,6 +384,7 @@ func (d *diffReviewState) close() {
 		d.cache.search.clear()
 		d.cache.rowsDirty = true
 		d.cache.comments.stopEditing()
+		d.cache.hscroll.reset()
 	}
 	a := d.app
 	if a.panels.focus == panelDiffViewer {
@@ -442,6 +460,9 @@ func (d *diffReviewState) handleActionKey(k uv.Key) bool {
 	if d.handleDiffEditOrJumpKey(k) {
 		return true
 	}
+	if d.handleHScrollKey(k) {
+		return true
+	}
 	switch {
 	case isKeyRune(k, 'V') || k.Code == uv.KeySpace:
 		d.toggleSelect()
@@ -488,10 +509,8 @@ func (d *diffReviewState) handleNavOrSearchKey(k uv.Key) bool {
 		return false
 	}
 	switch {
-	case k.Code == 'q':
+	case isPlainQ(k):
 		d.handleEscOrQuit(false)
-	case k.Code == 'h' || k.Code == uv.KeyLeft:
-		d.handleLeftKey()
 	case isSlashTriggerKey(k):
 		d.beginSearch()
 	case isKeyRune(k, 'N') || (k.Code == 'n' && k.Mod.Contains(uv.ModShift)):
@@ -545,6 +564,7 @@ func (d *diffReviewState) toggleWrap() {
 	d.wrapSet = true
 	d.cursor, d.scroll = 0, 0
 	d.selecting = false
+	d.hScrollState(false).reset()
 	d.invalidateRows()
 	d.app.loop.markFrameDirty()
 }
@@ -566,6 +586,7 @@ func (d *diffReviewState) toggleStaged() {
 		return
 	}
 	d.staged = !d.staged
+	d.hScrollState(false).reset()
 	d.loadDiff(nil)
 }
 

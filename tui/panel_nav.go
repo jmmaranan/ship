@@ -538,7 +538,7 @@ func (p *panelState) handleKey(ev uv.KeyPressEvent) {
 		p.drawer.diff.handleKey(k)
 		return
 	}
-	if k.Code == uv.KeyEscape || k.Code == 'q' {
+	if k.Code == uv.KeyEscape || isPlainQ(k) {
 		p.handleEscapeOrQuitKey(k)
 		return
 	}
