@@ -191,8 +191,8 @@ func TestVScrollNitsSidewaysThumbPageDownMinThumbAndClearBtns(t *testing.T) {
 	}
 	// Page-down track click below thumb advances scroll.
 	a.comp.renderFrame()
-	a.input.handleMouseClick(uv.MouseClickEvent{X: barX, Y: body.Max.Y - 2, Button: uv.MouseLeft})
-	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: barX, Y: body.Max.Y - 2, Button: uv.MouseLeft})
+	a.input.handleMouseClick(uv.MouseClickEvent{X: barX, Y: body.Max.Y - 3, Button: uv.MouseLeft})
+	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: barX, Y: body.Max.Y - 3, Button: uv.MouseLeft})
 	if h.keybinds.scroll <= 0 {
 		t.Fatalf("page-down track click did not advance scroll: %d", h.keybinds.scroll)
 	}

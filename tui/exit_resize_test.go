@@ -270,7 +270,7 @@ func TestLiveExitShellResizesSiblingIsolatedHC(t *testing.T) {
 	if _, sErr := client.Send(context.Background(), ship.SendRequest{Terminal: t2, Text: "exit"}); sErr != nil {
 		t.Fatalf("send exit to %s: %v", t2, sErr)
 	}
-	if _, kErr := client.SendKeys(context.Background(), t2, []string{"Enter"}); kErr != nil {
+	if _, kErr := client.SendKeys(context.Background(), t2, []string{"Enter"}); kErr != nil && !ship.IsErrorKind(kErr, ship.ErrFinished) {
 		t.Fatalf("send Enter to %s: %v", t2, kErr)
 	}
 

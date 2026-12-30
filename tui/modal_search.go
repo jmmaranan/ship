@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"sort"
+	"strconv"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -40,6 +41,7 @@ type hubSearchTab struct {
 	totalCount    int
 	cursor        int
 	scroll        int
+	lastVisible   int
 	keepTopHeader bool
 }
 
@@ -142,10 +144,13 @@ func (s *hubSearchTab) refresh(a *App) {
 		allS, allA := s.buildSections(a, "")
 		s.totalCount = len(allS) + len(allA)
 	}
-	out := make([]hubSearchItem, 0, len(sessions)+len(actions)+2)
+	out := make([]hubSearchItem, 0, len(sessions)+len(actions)+3)
 	if len(sessions) > 0 {
 		out = append(out, hubSearchItem{kind: searchKindHeader, title: "SESSIONS", count: len(sessions)})
 		out = append(out, sessions...)
+	}
+	if len(sessions) > 0 && len(actions) > 0 {
+		out = append(out, hubSearchItem{kind: searchKindHeader})
 	}
 	if len(actions) > 0 {
 		out = append(out, hubSearchItem{kind: searchKindHeader, title: "ACTIONS", count: len(actions)})
@@ -188,7 +193,7 @@ func (s *hubSearchTab) buildSessionTree(a *App) []hubSearchItem {
 		}
 	}
 	for _, it := range a.panels.sidebarSpacesList() {
-		out = appendSpaceTreeRows(out, &it, termMap, mounted)
+		out = appendSpaceTreeRows(out, &a.comp, &it, termMap, mounted)
 	}
 	for i := range terms {
 		t := &terms[i]
@@ -199,28 +204,34 @@ func (s *hubSearchTab) buildSessionTree(a *App) []hubSearchItem {
 	return out
 }
 
-func appendSpaceTreeRows(out []hubSearchItem, it *sidebarSpaceItem, termMap map[string]*ship.Terminal, mounted map[string]bool) []hubSearchItem {
-	name := spaceDisplayName(&it.space)
-	loc := hostLabelLocal
+func spaceSearchSubtitle(it *sidebarSpaceItem) string {
+	cnt := strconv.Itoa(len(it.space.Tabs))
 	if it.machine != "" {
-		loc = it.machine
+		return it.machine + " · " + cnt
 	}
+	return cnt
+}
+
+func appendSpaceTreeRows(out []hubSearchItem, comp *outerCompositor, it *sidebarSpaceItem, termMap map[string]*ship.Terminal, mounted map[string]bool) []hubSearchItem {
+	name := spaceDisplayName(&it.space)
 	out = append(out, hubSearchItem{
-		kind: searchKindSpace, title: name, subtitle: loc, indent: 1,
+		kind: searchKindSpace, title: name, subtitle: spaceSearchSubtitle(it), indent: 1,
 		machine: it.machine, spaceID: it.space.ID,
 	})
 	for i := range it.space.Tabs {
 		tb := &it.space.Tabs[i]
-		tn := tb.Name
-		if tn == "" {
-			tn = tb.ID
-		}
-		out = append(out, hubSearchItem{
-			kind: searchKindTab, title: tn, subtitle: name, indent: 2,
-			machine: it.machine, spaceID: it.space.ID, tabID: tb.ID,
-		})
+		num := strconv.Itoa(i + 1)
+		tn := comp.resolvedTabName(it.machine, tb, num)
 		var leaves []ship.TilePlacement
 		collectLeafTiles(tb.Root, it.machine, &leaves)
+		tabSub := ""
+		if len(leaves) > 1 {
+			tabSub = strconv.Itoa(len(leaves))
+		}
+		out = append(out, hubSearchItem{
+			kind: searchKindTab, title: tn, subtitle: tabSub, indent: 2,
+			machine: it.machine, spaceID: it.space.ID, tabID: tb.ID,
+		})
 		for _, lf := range leaves {
 			mounted[lf.TerminalAddr] = true
 			if t, ok := termMap[lf.TerminalAddr]; ok {
@@ -256,27 +267,22 @@ func makePaneSearchItem(t *ship.Terminal, indent, score int) hubSearchItem {
 func (s *hubSearchTab) appendSpaceAndTabItems(out []hubSearchItem, a *App, q string) []hubSearchItem {
 	for _, it := range a.panels.sidebarSpacesList() {
 		name := spaceDisplayName(&it.space)
-		loc := hostLabelLocal
-		if it.machine != "" {
-			loc = it.machine
-		}
 		if sc, ok := fuzzyMatch(q, name+" "+it.machine+" space"); ok {
 			out = append(out, hubSearchItem{
 				kind:     searchKindSpace,
 				title:    name,
-				subtitle: loc,
+				subtitle: spaceSearchSubtitle(&it),
 				indent:   1,
 				score:    sc + 12,
 				machine:  it.machine,
 				spaceID:  it.space.ID,
 			})
 		}
-		for _, tb := range it.space.Tabs {
-			tn := tb.Name
-			if tn == "" {
-				tn = tb.ID
-			}
-			if sc, ok := fuzzyMatch(q, tn+" "+name+" "+it.machine+" tab"); ok {
+		for i := range it.space.Tabs {
+			tb := &it.space.Tabs[i]
+			num := strconv.Itoa(i + 1)
+			tn := a.comp.resolvedTabName(it.machine, tb, num)
+			if sc, ok := fuzzyMatch(q, tn+" "+num+" "+name+" "+it.machine+" tab"); ok {
 				out = append(out, hubSearchItem{
 					kind:     searchKindTab,
 					title:    tn,
@@ -472,7 +478,7 @@ func (s *hubSearchTab) draw(scr uv.Screen, body uv.Rectangle, mp *modalPalette, 
 	if body.Dy() <= 3 {
 		listTop = body.Min.Y + 1
 	}
-	visible := max(1, body.Max.Y-listTop-1)
+	visible := modalListVisibleRows(body.Max.Y, listTop)
 	s.drawList(scr, uv.Rect(body.Min.X, listTop, body.Dx(), visible), mp, a, hits)
 	drawModalStatusBar(scr, body, modalBadgeSearch, "↑/↓ move · Enter run/jump · Esc clear/close", mp)
 }
@@ -489,6 +495,7 @@ func (s *hubSearchTab) selectableCount() int {
 
 func (s *hubSearchTab) drawList(scr uv.Screen, fullList uv.Rectangle, mp *modalPalette, a *App, hits *HitMap) {
 	visible := fullList.Dy()
+	s.lastVisible = visible
 	contentRect, vscrollRect, hasBar := splitModalListRect(fullList, len(s.items), visible)
 	s.ensureScroll(visible)
 	if len(s.items) == 0 {
@@ -550,6 +557,9 @@ func (s *hubSearchTab) drawItemRow(scr uv.Screen, r uv.Rectangle, idx int, mp *m
 	it := &s.items[idx]
 	if it.kind == searchKindHeader {
 		fillRect(scr, r, uv.Style{Bg: mp.boxBg})
+		if it.title == "" {
+			return
+		}
 		titleFg := ensureContrast(mp.headerAccentFg, mp.boxBg, mp.primaryFg, mp.primaryFg, minModalTextContrast)
 		cntFg := ensureContrast(mp.mutedFg, mp.boxBg, mp.primaryFg, mp.primaryFg, minModalMutedContrast)
 		used := drawTextAt(scr, r.Min.X+2, r.Min.Y, max(1, r.Dx()-4), it.title, uv.Style{Fg: titleFg, Bg: mp.boxBg, Attrs: uv.AttrBold})
@@ -560,50 +570,90 @@ func (s *hubSearchTab) drawItemRow(scr uv.Screen, r uv.Rectangle, idx int, mp *m
 		return
 	}
 	sel := idx == s.cursor
-	bg, fg := mp.rowBg, mp.primaryFg
-	if sel {
-		bg, fg = mp.cursorBg, mp.cursorFg
-	}
-	fillRect(scr, r, uv.Style{Fg: fg, Bg: bg})
+	hiMin, hiMax := drawModalRowBG(scr, r, sel, mp)
 	x := r.Min.X + 2 + it.indent*2
 	maxX := r.Max.X - 2
 	if it.subtitle != "" && maxX-x > 14 {
 		subTxt := truncateText(it.subtitle, max(6, min(28, (maxX-x)/2)))
 		sw := ansi.StringWidth(subTxt)
 		sx := maxX - sw
-		subFg := ensureContrast(mp.mutedFg, bg, fg, fg, minModalMutedContrast)
+		rowSubBase, hlSubBase := mp.mutedFg, mp.mutedFg
 		if it.kind == searchKindAction {
-			subFg = ensureContrast(mp.accentFg, bg, fg, fg, minModalMutedContrast)
+			rowSubBase, hlSubBase = mp.accentFg, mp.accentFg
 		}
-		drawTextAt(scr, sx, r.Min.Y, sw, subTxt, uv.Style{Fg: subFg, Bg: bg})
+		rowSubFg := ensureContrast(rowSubBase, mp.rowBg, mp.primaryFg, mp.primaryFg, minModalMutedContrast)
+		hlSubFg := ensureContrast(hlSubBase, mp.cursorBg, mp.cursorFg, mp.cursorFg, minModalMutedContrast)
+		subSt := mp.splitStyle(sel, hiMin, hiMax, rowSubFg, hlSubFg, 0)
+		drawSplitRowText(scr, r, sx, sw, subTxt, &subSt)
 		maxX = sx - 2
 	}
-	st := uv.Style{Fg: fg, Bg: bg}
+	var attrs uint8
 	if it.kind == searchKindSpace {
-		st.Attrs = uv.AttrBold
+		attrs = uv.AttrBold
 	}
-	drawTextAt(scr, x, r.Min.Y, max(1, maxX-x), truncateText(it.title, max(1, maxX-x)), st)
+	rowFg := ensureContrast(mp.primaryFg, mp.rowBg, mp.primaryFg, mp.primaryFg, minModalTextContrast)
+	hlFg := ensureContrast(mp.cursorFg, mp.cursorBg, mp.cursorFg, mp.cursorFg, minModalTextContrast)
+	titleSt := mp.splitStyle(sel, hiMin, hiMax, rowFg, hlFg, attrs)
+	drawSplitRowText(scr, r, x, max(1, maxX-x), it.title, &titleSt)
 }
 
-func searchNavDelta(k uv.Key) int {
+func (s *hubSearchTab) pageCursor(delta int) {
+	if len(s.items) == 0 || delta == 0 {
+		return
+	}
+	target := max(0, min(len(s.items)-1, s.cursor+delta))
+	step := 1
+	if delta < 0 {
+		step = -1
+	}
+	cur := target
+	for cur != s.cursor && s.items[cur].kind == searchKindHeader {
+		cur -= step
+	}
+	if cur == s.cursor || s.items[cur].kind == searchKindHeader {
+		cur = s.nextSelectable(s.cursor, step)
+	}
+	if s.items[cur].kind != searchKindHeader {
+		s.cursor = cur
+		s.keepTopHeader = cur == 1
+	}
+}
+
+func searchNavDelta(k uv.Key, page int) (delta int, isPage bool) {
 	switch {
 	case k.Code == uv.KeyUp || (k.Code == 'p' && k.Mod.Contains(uv.ModCtrl)):
-		return -1
+		return -1, false
 	case k.Code == uv.KeyDown || (k.Code == 'n' && k.Mod.Contains(uv.ModCtrl)):
-		return 1
+		return 1, false
 	case k.Code == uv.KeyPgUp:
-		return -6
+		return -max(1, page), true
 	case k.Code == uv.KeyPgDown:
-		return 6
+		return max(1, page), true
 	default:
-		return 0
+		return 0, false
 	}
 }
 
 func (s *hubSearchTab) handleKey(a *App, ev uv.KeyPressEvent) (handled, closeModal bool) {
 	k := ev.Key()
-	if delta := searchNavDelta(k); delta != 0 {
-		s.moveCursor(delta)
+	if delta, isPage := searchNavDelta(k, s.lastVisible-1); delta != 0 {
+		if isPage {
+			s.pageCursor(delta)
+		} else {
+			s.moveCursor(delta)
+		}
+		return true, false
+	}
+	if s.input.text == "" && k.Code == uv.KeyHome {
+		s.cursor = 0
+		s.snapCursor()
+		s.keepTopHeader = s.cursor == 1
+		return true, false
+	}
+	if s.input.text == "" && k.Code == uv.KeyEnd {
+		s.cursor = max(0, len(s.items)-1)
+		s.snapCursor()
+		s.keepTopHeader = false
 		return true, false
 	}
 	changed, isEnter, isEsc := s.input.handleKey(k)

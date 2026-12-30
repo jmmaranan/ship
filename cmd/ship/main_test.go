@@ -296,3 +296,28 @@ func TestMainRunVersionAndErrorsCoverage(t *testing.T) {
 		t.Fatal("expected non-empty injected action/theme/keybind providers")
 	}
 }
+
+func TestKeybindAlternateShortcutPersistsThroughTOML(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	cfg := ship.DefaultConfig()
+	cfg.Keybinds = append(toml.DefaultKeybinds(), ship.Keybind{Key: "prefix+f", Action: "toggle_zoom"})
+	if err := toml.Save(cfgPath, cfg); err != nil {
+		t.Fatalf("toml.Save: %v", err)
+	}
+	reloaded, err := toml.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("toml.Load: %v", err)
+	}
+	var gotOrig, gotAlt bool
+	for _, kb := range reloaded.Keybinds {
+		if kb.Action == "toggle_zoom" && kb.Key == "prefix+z" {
+			gotOrig = true
+		}
+		if kb.Action == "toggle_zoom" && kb.Key == "prefix+f" {
+			gotAlt = true
+		}
+	}
+	if !gotOrig || !gotAlt {
+		t.Fatalf("alternate shortcut did not survive toml.Save+Load: orig=%v alt=%v binds=%+v", gotOrig, gotAlt, reloaded.Keybinds)
+	}
+}

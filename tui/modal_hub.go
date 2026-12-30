@@ -92,6 +92,7 @@ func (h *hubModal) switchTab(tab hubTab) {
 	h.tab = tab
 	h.app.input.drag = dragLatch{}
 	h.keybinds.capturing = false
+	h.keybinds.captureAdd = false
 	h.keybinds.filtering = false
 	h.keybinds.confirmResetAll = false
 	h.keybinds.pendingConflict = ""
@@ -120,7 +121,12 @@ func (h *hubModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv.Curs
 		return nil
 	}
 	h.drawHeaderTabs(scr, inner, &mp, hits)
-	body := uv.Rect(inner.Min.X, inner.Min.Y+2, inner.Dx(), max(1, inner.Dy()-2))
+	mp.hlMinX, mp.hlMaxX = hubTabsSpan(inner)
+	bodyY := inner.Min.Y + 1
+	if inner.Dy() >= 7 {
+		bodyY = inner.Min.Y + 2
+	}
+	body := uv.Rect(inner.Min.X, bodyY, inner.Dx(), max(1, inner.Max.Y-bodyY))
 	switch h.tab {
 	case hubTabSearch:
 		h.search.draw(scr, body, &mp, h.app, hits)
@@ -172,10 +178,12 @@ func (h *hubModal) drawHeaderTabs(scr uv.Screen, inner uv.Rectangle, mp *modalPa
 			})
 		}
 	}
-	// Thin separator under header tab row.
-	if inner.Dy() >= 2 {
-		drawTextAt(scr, inner.Min.X, inner.Min.Y+1, inner.Dx(), repeatChar('─', inner.Dx()), uv.Style{Fg: mp.borderFg, Bg: mp.boxBg})
-	}
+}
+
+func hubTabsSpan(inner uv.Rectangle) (minX, maxX int) {
+	minX = inner.Min.X + 1
+	maxX = max(minX, inner.Max.X-1)
+	return minX, maxX
 }
 
 func (h *hubModal) HandleKey(ev uv.KeyPressEvent) (handled, closeModal bool) {

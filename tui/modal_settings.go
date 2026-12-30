@@ -60,6 +60,7 @@ type hubSettingsTab struct {
 	rows            []settingRow
 	cursor          int
 	scroll          int
+	lastVisible     int
 	capturingPrefix bool
 }
 
@@ -170,7 +171,7 @@ func (st *hubSettingsTab) draw(scr uv.Screen, body uv.Rectangle, mp *modalPalett
 	if body.Dy() <= 3 {
 		listTop = top + 1
 	}
-	visible := max(1, body.Max.Y-listTop-1)
+	visible := modalListVisibleRows(body.Max.Y, listTop)
 	st.drawList(scr, uv.Rect(body.Min.X, listTop, body.Dx(), visible), mp, a, hits)
 	badge, hints := st.statusBar()
 	drawModalStatusBar(scr, body, badge, hints, mp)
@@ -178,6 +179,7 @@ func (st *hubSettingsTab) draw(scr uv.Screen, body uv.Rectangle, mp *modalPalett
 
 func (st *hubSettingsTab) drawList(scr uv.Screen, fullList uv.Rectangle, mp *modalPalette, a *App, hits *HitMap) {
 	visible := fullList.Dy()
+	st.lastVisible = visible
 	contentRect, vscrollRect, hasBar := splitModalListRect(fullList, len(st.rows), visible)
 	st.scroll = clampListScroll(st.cursor, st.scroll, len(st.rows), visible)
 	if len(st.rows) == 0 {
@@ -241,13 +243,7 @@ func (st *hubSettingsTab) statusBar() (badge modalBadgeKind, hints string) {
 func (st *hubSettingsTab) drawRow(scr uv.Screen, r uv.Rectangle, idx int, mp *modalPalette, a *App) {
 	item := &st.rows[idx]
 	sel := idx == st.cursor
-	bg := mp.rowBg
-	fg := mp.primaryFg
-	if sel {
-		bg = mp.cursorBg
-		fg = mp.cursorFg
-	}
-	fillRect(scr, r, uv.Style{Fg: fg, Bg: bg})
+	hiMin, hiMax := drawModalRowBG(scr, r, sel, mp)
 	x := r.Min.X + 2
 	maxX := r.Max.X - 2
 	val := "‹ " + st.valueLabel(a, item.id) + " ›"
@@ -256,15 +252,20 @@ func (st *hubSettingsTab) drawRow(scr uv.Screen, r uv.Rectangle, idx int, mp *mo
 	}
 	vw := min(max(10, maxX-x-12), len([]rune(val)))
 	if vw > 0 {
-		vFg := ensureContrast(mp.accentFg, bg, fg, fg, minModalTextContrast)
-		drawTextAt(scr, maxX-vw, r.Min.Y, vw, truncateText(val, vw), uv.Style{Fg: vFg, Bg: bg, Attrs: uv.AttrBold})
+		rowVFg := ensureContrast(mp.accentFg, mp.rowBg, mp.primaryFg, mp.primaryFg, minModalTextContrast)
+		hlVFg := ensureContrast(mp.accentFg, mp.cursorBg, mp.cursorFg, mp.cursorFg, minModalTextContrast)
+		vSt := mp.splitStyle(sel, hiMin, hiMax, rowVFg, hlVFg, uv.AttrBold)
+		drawSplitRowText(scr, r, maxX-vw, vw, val, &vSt)
 	}
 	avail := max(1, maxX-x-vw-2)
 	title := item.label
 	if avail > len(title)+10 {
 		title += "  " + item.desc
 	}
-	drawTextAt(scr, x, r.Min.Y, avail, truncateText(title, avail), uv.Style{Fg: fg, Bg: bg})
+	rowFg := ensureContrast(mp.primaryFg, mp.rowBg, mp.primaryFg, mp.primaryFg, minModalTextContrast)
+	hlFg := ensureContrast(mp.cursorFg, mp.cursorBg, mp.cursorFg, mp.cursorFg, minModalTextContrast)
+	tSt := mp.splitStyle(sel, hiMin, hiMax, rowFg, hlFg, 0)
+	drawSplitRowText(scr, r, x, avail, title, &tSt)
 }
 
 func (st *hubSettingsTab) handleKey(a *App, ev uv.KeyPressEvent) (handled, closeModal bool) {
@@ -281,6 +282,10 @@ func (st *hubSettingsTab) handleKey(a *App, ev uv.KeyPressEvent) (handled, close
 }
 
 func (st *hubSettingsTab) handleNavKey(a *App, k uv.Key) (handled, closeModal bool) {
+	if next, ok := modalPageNavKey(k, st.cursor, len(st.rows), st.lastVisible, true); ok {
+		st.cursor = next
+		return true, false
+	}
 	switch {
 	case k.Code == uv.KeyEscape:
 		if st.filter.text != "" {

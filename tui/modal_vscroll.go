@@ -82,6 +82,89 @@ func modalListScrollCursor(cursor, nextScroll, total, visible int) int {
 	return max(lo, min(hi, cursor))
 }
 
+func modalPageNavKey(k uv.Key, cur, total, visible int, allowHomeEnd bool) (int, bool) {
+	page := max(1, visible-1)
+	switch {
+	case k.Code == uv.KeyPgUp:
+		return max(0, cur-page), true
+	case k.Code == uv.KeyPgDown:
+		return min(max(0, total-1), cur+page), true
+	case allowHomeEnd && k.Code == uv.KeyHome:
+		return 0, true
+	case allowHomeEnd && k.Code == uv.KeyEnd:
+		return max(0, total-1), true
+	default:
+		return cur, false
+	}
+}
+
+func modalListVisibleRows(areaMaxY, listTop int) int {
+	rem := areaMaxY - listTop
+	if rem >= 3 {
+		return rem - 2
+	}
+	return max(1, rem-1)
+}
+
+type modalSplitStyle struct {
+	sel   bool
+	hiMin int
+	hiMax int
+	onRow uv.Style
+	onHL  uv.Style
+}
+
+func drawModalRowBG(scr uv.Screen, r uv.Rectangle, sel bool, mp *modalPalette) (hiMin, hiMax int) {
+	fillRect(scr, r, uv.Style{Fg: mp.primaryFg, Bg: mp.rowBg})
+	if !sel {
+		return r.Min.X, r.Min.X
+	}
+	hiMin = r.Min.X
+	hiMax = r.Max.X
+	if mp.hlMaxX > mp.hlMinX {
+		hiMin = max(r.Min.X, mp.hlMinX)
+		hiMax = min(r.Max.X, mp.hlMaxX)
+	}
+	if hiMax > hiMin {
+		fillRect(scr, uv.Rect(hiMin, r.Min.Y, hiMax-hiMin, 1), uv.Style{Fg: mp.cursorFg, Bg: mp.cursorBg})
+	}
+	return hiMin, hiMax
+}
+
+func (mp *modalPalette) splitStyle(sel bool, hiMin, hiMax int, rowFg, hlFg color.Color, attrs uint8) modalSplitStyle {
+	return modalSplitStyle{
+		sel:   sel,
+		hiMin: hiMin,
+		hiMax: hiMax,
+		onRow: uv.Style{Fg: rowFg, Bg: mp.rowBg, Attrs: attrs},
+		onHL:  uv.Style{Fg: hlFg, Bg: mp.cursorBg, Attrs: attrs},
+	}
+}
+
+func drawSplitRowText(scr uv.Screen, r uv.Rectangle, x, maxW int, text string, st *modalSplitStyle) {
+	if maxW <= 0 || text == "" {
+		return
+	}
+	clipped := truncateText(text, maxW)
+	drawTextAt(scr, x, r.Min.Y, maxW, clipped, st.onRow)
+	limit := min(r.Max.X, x+maxW)
+	for cx := x; cx < limit; {
+		c := scr.CellAt(cx, r.Min.Y)
+		if c == nil || c.Content == "" {
+			cx++
+			continue
+		}
+		w := max(1, c.Width)
+		if st.sel && cx >= st.hiMin && cx < st.hiMax {
+			c.Style = st.onHL
+		} else {
+			c.Style = st.onRow
+		}
+		scr.SetCell(cx, r.Min.Y, c)
+		cx += w
+	}
+}
+
 const modalClearLabel = " × "
 
 type modalListControls struct {

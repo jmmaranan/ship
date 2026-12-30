@@ -32,7 +32,7 @@ func TestModalVScrollVisibilityThumbDragAndTrackPaging(t *testing.T) {
 	inner := modalInnerRect(uv.Rect(0, 0, 100, 18), box)
 	body := uv.Rect(inner.Min.X, inner.Min.Y+2, inner.Dx(), max(1, inner.Dy()-2))
 	listTop := body.Min.Y + 2
-	visible := max(1, body.Max.Y-listTop-1)
+	visible := modalListVisibleRows(body.Max.Y, listTop)
 	if len(h.keybinds.rows) <= visible {
 		t.Fatalf("expected keybinds overflow: total=%d visible=%d", len(h.keybinds.rows), visible)
 	}

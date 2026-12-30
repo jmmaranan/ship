@@ -16,7 +16,7 @@ const (
 	maxMachineTargetRunes = 128
 	maxMachineNameRunes   = 32
 	machineAddTimeout     = 30 * time.Second
-	machinesListFooter    = "Enter switch · c conn · a add · R ren · d rm · r ref · Esc"
+	machinesListFooter    = "Enter switch · c connect · r refresh · Esc close"
 	msgCannotRenameLocal  = "Cannot rename local machine"
 	msgCannotRemoveLocal  = "Cannot remove local machine"
 	msgTargetRequired     = "Target is required"
@@ -72,6 +72,7 @@ type machinesModal struct {
 	selectedName string
 	hasSelected  bool
 	scroll       int
+	lastVisible  int
 	loading      bool
 	mutating     bool
 	gen          uint64
@@ -308,7 +309,10 @@ func (m *machinesModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv
 	case machineModeRemove:
 		listTop, footer = m.drawRemovePrompt(scr, inner, listTop, &mp)
 	}
-	visible := max(0, inner.Max.Y-listTop-1)
+	visible := 0
+	if inner.Max.Y-listTop >= 2 {
+		visible = modalListVisibleRows(inner.Max.Y, listTop)
+	}
 	if visible > 0 {
 		m.drawList(scr, inner, listTop, visible, &mp, hits)
 	}
@@ -317,6 +321,7 @@ func (m *machinesModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv
 }
 
 func (m *machinesModal) drawList(scr uv.Screen, inner uv.Rectangle, listTop, visible int, mp *modalPalette, hits *HitMap) {
+	m.lastVisible = visible
 	fullList := uv.Rect(inner.Min.X, listTop, inner.Dx(), visible)
 	contentRect, vscrollRect, hasBar := splitModalListRect(fullList, len(m.rows), visible)
 	m.scroll = clampListScroll(m.cursor, m.scroll, len(m.rows), visible)
@@ -397,7 +402,7 @@ func (m *machinesModal) drawHeader(scr uv.Screen, bar uv.Rectangle, mp *modalPal
 		label string
 		fn    func()
 	}{
-		{"[+ Add]", m.openAdd},
+		{"[a Add]", m.openAdd},
 		{"[R Rename]", m.openRename},
 		{"[d Remove]", m.openRemove},
 	}
@@ -478,6 +483,10 @@ func (m *machinesModal) HandleKey(ev uv.KeyPressEvent) (handled, closeModal bool
 }
 
 func (m *machinesModal) handleListKey(k uv.Key) (handled, closeModal bool) {
+	if next, ok := modalPageNavKey(k, m.cursor, len(m.rows), m.lastVisible, true); ok {
+		m.setCursor(next)
+		return true, false
+	}
 	switch {
 	case k.Code == uv.KeyEscape:
 		return true, true

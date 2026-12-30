@@ -133,16 +133,16 @@ func TestMachinesAddFlowValidationSanitizeAndEsc(t *testing.T) {
 		t.Fatalf("Esc in Add: mode=%v modals=%d, want list & 1 modal", mm.mode, len(a.input.modals))
 	}
 
-	// Re-open Add via clickable [+ Add] header pill.
+	// Re-open Add via clickable [a Add] header pill.
 	box := mm.Bounds(uv.Rect(0, 0, 120, 30))
 	a.comp.renderFrame()
-	pillX := findTextInRow(a, box.Min.Y+1, box.Min.X+1, box.Max.X-1, "[+ Add]")
+	pillX := findTextInRow(a, box.Min.Y+1, box.Min.X+1, box.Max.X-1, "[a Add]")
 	if pillX < 0 {
-		t.Fatalf("header missing [+ Add] pill: %q", drawnRowSlice(a, box.Min.Y+1, box.Min.X, box.Max.X))
+		t.Fatalf("header missing [a Add] pill: %q", drawnRowSlice(a, box.Min.Y+1, box.Min.X, box.Max.X))
 	}
 	a.input.handleMouseClick(uv.MouseClickEvent{X: pillX + 1, Y: box.Min.Y + 1, Button: uv.MouseLeft})
 	if mm.mode != machineModeAdd {
-		t.Fatalf("clicking [+ Add] did not enter Add mode: %v", mm.mode)
+		t.Fatalf("clicking [a Add] did not enter Add mode: %v", mm.mode)
 	}
 
 	// Duplicate name error keeps Add form open with error text.

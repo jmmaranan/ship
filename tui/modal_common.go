@@ -96,6 +96,8 @@ type modalPalette struct {
 	errFg          color.Color
 	okFg           color.Color
 	cursorFg       color.Color
+	hlMinX         int
+	hlMaxX         int
 }
 
 func modalTextStyles(pal *ship.Palette, th *themeTokens) modalPalette {
@@ -186,6 +188,9 @@ func drawModalBackdropAndBox(scr uv.Screen, full, box uv.Rectangle, mp *modalPal
 
 func modalInnerRect(full, box uv.Rectangle) uv.Rectangle {
 	if isEdgeToEdgeModal(full, box) {
+		if box.Max.Y < full.Max.Y && box.Dy() >= 7 {
+			return uv.Rect(box.Min.X, box.Min.Y, box.Dx(), box.Dy()-1)
+		}
 		return box
 	}
 	if box.Dx() < 4 || box.Dy() < 3 {

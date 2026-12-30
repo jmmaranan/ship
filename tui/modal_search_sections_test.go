@@ -192,9 +192,9 @@ func recordSearchRowCol(cols map[string]int, line string) {
 	switch {
 	case strings.Contains(line, "SESSIONS ("):
 		cols["hdr"] = findColInRow(line, "SESSIONS")
-	case strings.Contains(line, "日本語スペース") && strings.Contains(line, "local"):
+	case strings.Contains(line, "日本語スペース") && !strings.Contains(line, "api"):
 		cols["sp"] = findColInRow(line, "日本語スペース")
-	case strings.Contains(line, "日本語スペース"):
+	case strings.Contains(line, "api"):
 		cols["tb"] = findColInRow(line, "api")
 	case strings.Contains(line, "t1"):
 		cols["p"] = findColInRow(line, "bash")
@@ -213,7 +213,7 @@ func assertSearchHeaderSkipAndScroll(t *testing.T, a *App, h *hubModal) {
 	if s.pressItem(a, 0) != nil {
 		t.Fatal("header row pressItem must return nil")
 	}
-	if s.selectableCount() != len(s.items)-2 || s.totalCount != len(s.items)-2 {
+	if s.selectableCount() != len(s.items)-3 || s.totalCount != len(s.items)-3 {
 		t.Fatalf("N/M mismatch: sel=%d total=%d items=%d", s.selectableCount(), s.totalCount, len(s.items))
 	}
 	t1Count := 0

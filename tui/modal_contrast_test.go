@@ -76,6 +76,7 @@ func assertPaletteModalContrast(t *testing.T, pal *ship.Palette) {
 			t.Fatalf("theme %s header cell %q contrast %.2f < 3.0", pal.Name, cell.Content, r)
 		}
 	}
+	assertHubSelectedRowContrast(t, a, pal, box)
 	a.input.popModalNow(modalHubID)
 	activeAddr := a.activeTerminalAddr()
 	rt := newPaneRuntime(a, activeAddr, 60, 20)
@@ -97,6 +98,34 @@ func assertPaletteModalContrast(t *testing.T, pal *ship.Palette) {
 		}
 	}
 	assertMachinesModalContrast(t, a, pal)
+}
+
+func assertHubSelectedRowContrast(t *testing.T, a *App, pal *ship.Palette, box uv.Rectangle) {
+	t.Helper()
+	hm := a.input.modals[0].modal.(*hubModal)
+	inner := modalInnerRect(uv.Rect(0, 0, 120, 32), box)
+	_, hlMaxX := hubTabsSpan(inner)
+	for _, tab := range []hubTab{hubTabSearch, hubTabKeybinds, hubTabSettings} {
+		hm.switchTab(tab)
+		a.comp.renderFrame()
+		rowY := inner.Min.Y + 4
+		if tab == hubTabSearch {
+			rowY = inner.Min.Y + 5
+		}
+		for x := inner.Min.X + 2; x < inner.Max.X-2; x++ {
+			cell := a.comp.scr.CellAt(x, rowY)
+			if cell == nil || cell.Content == "" || cell.Content == " " {
+				continue
+			}
+			minR := 3.0
+			if x < inner.Min.X+24 && x < hlMaxX {
+				minR = 4.5
+			}
+			if r := contrastRatio(cell.Style.Fg, cell.Style.Bg); r < minR {
+				t.Fatalf("theme %s tab %v cell (%d,%d) %q contrast %.2f < %.1f (hlMaxX=%d)", pal.Name, tab, x, rowY, cell.Content, r, minR, hlMaxX)
+			}
+		}
+	}
 }
 
 func assertMachinesModalContrast(t *testing.T, a *App, pal *ship.Palette) {

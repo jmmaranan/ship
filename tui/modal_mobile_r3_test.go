@@ -128,3 +128,32 @@ func TestMobileEdgeToEdge60x6BarGapAbsorbAndActiveToggle(t *testing.T) {
 		t.Fatalf("2nd [FILES] tap focus=%v, want panelNone", a.panels.focus)
 	}
 }
+
+func TestMobileDialogBottomSpacerAboveMenuBar(t *testing.T) {
+	a := seedMobileTwoPaneApp(t, 60, 24)
+	initTestBG(t, &a.loop)
+	a.sync.client = &modalOpsMockClient{}
+	_, _ = a.dispatchAction("command_palette", nil)
+	a.comp.renderFrame()
+
+	full := uv.Rect(0, 0, 60, 24)
+	box := a.input.modals[0].modal.(*hubModal).Bounds(full)
+	if box.Max.Y != 23 {
+		t.Fatalf("expected mobile modal box Max.Y=23, got %v", box)
+	}
+	if status := drawnRowSlice(a, 21, 0, 60); !strings.Contains(status, "SEARCH") {
+		t.Fatalf("expected dialog status bar at y=21, got %q", status)
+	}
+	if spacer := drawnRowSlice(a, 22, 0, 60); strings.TrimSpace(spacer) != "" {
+		t.Fatalf("expected blank 1-row spacer at y=22 above mobile bar, got %q", spacer)
+	}
+	if menu := drawnRowSlice(a, 23, 0, 60); !strings.Contains(menu, "SPACES") || !strings.Contains(menu, "SEARCH") {
+		t.Fatalf("expected mobile menu bar at y=23, got %q", menu)
+	}
+	// Tapping the spacer row (y=22) MUST NOT dismiss the modal.
+	a.input.handleMouseClick(uv.MouseClickEvent{X: 30, Y: 22, Button: uv.MouseLeft})
+	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: 30, Y: 22, Button: uv.MouseLeft})
+	if !a.input.hasHubModal() {
+		t.Fatal("tapping mobile bottom spacer row dismissed the modal")
+	}
+}

@@ -345,7 +345,7 @@ func buildStackGroups(tiles []ship.TilePlacement) (groups []stackGroup, headerOw
 	byID := make(map[string]*stackGroup)
 	headerOwned = make(map[string]bool)
 	for _, tp := range tiles {
-		if tp.StackNodeID == "" {
+		if tp.StackNodeID == "" || len(tp.StackMembers) <= 1 {
 			continue
 		}
 		r := toUVRect(tp.Rect)

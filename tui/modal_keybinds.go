@@ -25,7 +25,9 @@ type hubKeybindsTab struct {
 	totalCount      int
 	cursor          int
 	scroll          int
+	lastVisible     int
 	capturing       bool
+	captureAdd      bool
 	capturePrefix   bool
 	awaitPrefixKey  bool
 	confirmResetAll bool
@@ -158,7 +160,7 @@ func (kb *hubKeybindsTab) draw(scr uv.Screen, body uv.Rectangle, mp *modalPalett
 	if body.Dy() <= 3 {
 		listTop = top + 1
 	}
-	visible := max(1, body.Max.Y-listTop-1)
+	visible := modalListVisibleRows(body.Max.Y, listTop)
 	kb.drawList(scr, uv.Rect(body.Min.X, listTop, body.Dx(), visible), mp, a, hits)
 	badge, hints := kb.statusBar()
 	drawModalStatusBar(scr, body, badge, hints, mp)
@@ -166,6 +168,7 @@ func (kb *hubKeybindsTab) draw(scr uv.Screen, body uv.Rectangle, mp *modalPalett
 
 func (kb *hubKeybindsTab) drawList(scr uv.Screen, fullList uv.Rectangle, mp *modalPalette, a *App, hits *HitMap) {
 	visible := fullList.Dy()
+	kb.lastVisible = visible
 	contentRect, vscrollRect, hasBar := splitModalListRect(fullList, len(kb.rows), visible)
 	kb.scroll = clampListScroll(kb.cursor, kb.scroll, len(kb.rows), visible)
 	if len(kb.rows) == 0 {
@@ -232,9 +235,9 @@ func (kb *hubKeybindsTab) statusBar() (badge modalBadgeKind, hints string) {
 	case kb.confirmResetAll:
 		return modalBadgeConfirm, "Press Shift+R again to reset ALL keybinds to defaults"
 	case kb.filter.text != "":
-		return modalBadgeFiltered, "Enter capture · / search · x unbind · r reset · Esc clear"
+		return modalBadgeFiltered, "Enter edit · a add · / search · x unbind · r reset · Esc clear"
 	default:
-		return modalBadgeNone, "Enter capture · / search · x unbind · r reset · R reset all"
+		return modalBadgeNone, "Enter edit · a add · / search · x unbind · r reset · R all"
 	}
 }
 
@@ -245,6 +248,9 @@ func (kb *hubKeybindsTab) drawCaptureBanner(scr uv.Screen, r uv.Rectangle, mp *m
 		target += " (" + kb.captureRow.argsText + ")"
 	}
 	msg := fmt.Sprintf(" Press chord for %s (prefix+: %v)", target, kb.capturePrefix)
+	if kb.captureAdd {
+		msg = fmt.Sprintf(" Add chord for %s (prefix+: %v)", target, kb.capturePrefix)
+	}
 	if kb.pendingConflict != "" {
 		msg = fmt.Sprintf(" %s already bound to %s — Enter replace / Esc cancel", kb.pendingChord, kb.pendingConflict)
 	}
@@ -261,11 +267,7 @@ func (kb *hubKeybindsTab) drawCaptureBanner(scr uv.Screen, r uv.Rectangle, mp *m
 func (kb *hubKeybindsTab) drawRow(scr uv.Screen, r uv.Rectangle, idx int, mp *modalPalette) {
 	item := &kb.rows[idx]
 	sel := idx == kb.cursor
-	bg, fg := mp.rowBg, mp.primaryFg
-	if sel {
-		bg, fg = mp.cursorBg, mp.cursorFg
-	}
-	fillRect(scr, r, uv.Style{Fg: fg, Bg: bg})
+	hiMin, hiMax := drawModalRowBG(scr, r, sel, mp)
 	x, maxX := r.Min.X+2, r.Max.X-2
 	chord := "(unbound)"
 	if item.chord != "" {
@@ -276,11 +278,14 @@ func (kb *hubKeybindsTab) drawRow(scr uv.Screen, r uv.Rectangle, idx int, mp *mo
 	}
 	cw := min(max(0, maxX-x-10), len([]rune(chord)))
 	if cw > 0 {
-		cFg := ensureContrast(mp.accentFg, bg, fg, fg, minModalMutedContrast)
+		baseFg := mp.accentFg
 		if item.chord == "" {
-			cFg = ensureContrast(mp.mutedFg, bg, fg, fg, minModalMutedContrast)
+			baseFg = mp.mutedFg
 		}
-		drawTextAt(scr, maxX-cw, r.Min.Y, cw, truncateText(chord, cw), uv.Style{Fg: cFg, Bg: bg})
+		rowCFg := ensureContrast(baseFg, mp.rowBg, mp.primaryFg, mp.primaryFg, minModalMutedContrast)
+		hlCFg := ensureContrast(baseFg, mp.cursorBg, mp.cursorFg, mp.cursorFg, minModalMutedContrast)
+		cSt := mp.splitStyle(sel, hiMin, hiMax, rowCFg, hlCFg, 0)
+		drawSplitRowText(scr, r, maxX-cw, cw, chord, &cSt)
 	}
 	avail := max(1, maxX-x-cw-2)
 	label := item.action
@@ -290,11 +295,15 @@ func (kb *hubKeybindsTab) drawRow(scr uv.Screen, r uv.Rectangle, idx int, mp *mo
 	if item.category != "" {
 		label += "  " + item.category
 	}
-	drawTextAt(scr, x, r.Min.Y, avail, truncateText(label, avail), uv.Style{Fg: fg, Bg: bg})
+	rowFg := ensureContrast(mp.primaryFg, mp.rowBg, mp.primaryFg, mp.primaryFg, minModalTextContrast)
+	hlFg := ensureContrast(mp.cursorFg, mp.cursorBg, mp.cursorFg, mp.cursorFg, minModalTextContrast)
+	lSt := mp.splitStyle(sel, hiMin, hiMax, rowFg, hlFg, 0)
+	drawSplitRowText(scr, r, x, avail, label, &lSt)
 }
 
 func (kb *hubKeybindsTab) beginCapture(row *keybindRow) {
 	kb.capturing = true
+	kb.captureAdd = false
 	kb.confirmResetAll = false
 	kb.awaitPrefixKey = false
 	kb.captureRow = keybindRow{
@@ -307,6 +316,11 @@ func (kb *hubKeybindsTab) beginCapture(row *keybindRow) {
 	}
 	kb.pendingChord = ""
 	kb.pendingConflict = ""
+}
+
+func (kb *hubKeybindsTab) beginAddCapture(row *keybindRow) {
+	kb.beginCapture(row)
+	kb.captureAdd = true
 }
 
 func (kb *hubKeybindsTab) handleKey(a *App, ev uv.KeyPressEvent) (handled, closeModal bool) {
@@ -356,6 +370,10 @@ func (kb *hubKeybindsTab) handleNavKey(a *App, k uv.Key) (handled, closeModal bo
 		}
 		return true, true
 	}
+	if next, ok := modalPageNavKey(k, kb.cursor, len(kb.rows), kb.lastVisible, true); ok {
+		kb.cursor = next
+		return true, false
+	}
 	switch {
 	case k.Code == uv.KeyUp || isLockFreePlain(k, 'k'):
 		kb.cursor = max(0, kb.cursor-1)
@@ -375,6 +393,10 @@ func (kb *hubKeybindsTab) handleNavKey(a *App, k uv.Key) (handled, closeModal bo
 
 func (kb *hubKeybindsTab) handleNavActionKey(a *App, k uv.Key) {
 	switch {
+	case isLockFreePlain(k, 'a'):
+		if kb.cursor >= 0 && kb.cursor < len(kb.rows) {
+			kb.beginAddCapture(&kb.rows[kb.cursor])
+		}
 	case k.Code == uv.KeyDelete || isLockFreePlain(k, 'x'):
 		kb.unbindSelected(a)
 	case isLockFreePlain(k, 'r'):
@@ -397,6 +419,7 @@ func (kb *hubKeybindsTab) handleCaptureKey(a *App, ev uv.KeyPressEvent) {
 	}
 	if k.Code == uv.KeyEscape && k.Mod&^(uv.ModCapsLock|uv.ModNumLock|uv.ModScrollLock) == 0 {
 		kb.capturing = false
+		kb.captureAdd = false
 		kb.pendingChord = ""
 		kb.pendingConflict = ""
 		return
@@ -421,6 +444,7 @@ func (kb *hubKeybindsTab) confirmConflictKey(a *App, k uv.Key) {
 	if isEnterKey(k) {
 		kb.applyChord(a, &kb.captureRow, kb.pendingChord)
 		kb.capturing = false
+		kb.captureAdd = false
 		kb.pendingChord = ""
 		kb.pendingConflict = ""
 	}
@@ -440,7 +464,11 @@ func (kb *hubKeybindsTab) commitCapturedChord(a *App, ev uv.KeyPressEvent) {
 		a.showToastNow("Invalid key chord", true)
 		return
 	}
-	if owner := chordOwnerForEvent(a.cfg.Keybinds, chord, ev, withPrefix, &kb.captureRow); owner != "" {
+	if owner, sameTarget := chordOwnerForEvent(a.cfg.Keybinds, chord, ev, withPrefix, &kb.captureRow, kb.captureAdd); owner != "" {
+		if kb.captureAdd && sameTarget {
+			a.showToastNow(fmt.Sprintf("Already bound to %s", owner), true)
+			return
+		}
 		kb.pendingChord = chord
 		kb.pendingConflict = owner
 		a.showToastNow(fmt.Sprintf("Conflict: %s is bound to %s", chord, owner), true)
@@ -448,9 +476,10 @@ func (kb *hubKeybindsTab) commitCapturedChord(a *App, ev uv.KeyPressEvent) {
 	}
 	kb.applyChord(a, &kb.captureRow, chord)
 	kb.capturing = false
+	kb.captureAdd = false
 }
 
-func chordOwnerForEvent(binds []ship.Keybind, chord string, ev uv.KeyPressEvent, withPrefix bool, target *keybindRow) string {
+func chordOwnerForEvent(binds []ship.Keybind, chord string, ev uv.KeyPressEvent, withPrefix bool, target *keybindRow, adding bool) (owner string, sameTarget bool) {
 	cands := make(map[string]bool)
 	cands[chord] = true
 	// Normalize CapsLock-without-Shift events so uppercased Text/ShiftedCode never
@@ -469,13 +498,14 @@ func chordOwnerForEvent(binds []ship.Keybind, chord string, ev uv.KeyPressEvent,
 		if b.Action == "" || b.Action == actionNone || !cands[b.Key] {
 			continue
 		}
-		// Skip the exact row currently being rebound.
-		if b.Action == target.action && b.Key == target.chord && maps.Equal(b.Args, target.args) {
+		// Skip the exact row currently being rebound (unless adding an alternate chord).
+		if !adding && b.Action == target.action && b.Key == target.chord && maps.Equal(b.Args, target.args) {
 			continue
 		}
-		return b.Action
+		same := b.Action == target.action && maps.Equal(b.Args, target.args)
+		return b.Action, same
 	}
-	return ""
+	return "", false
 }
 
 func (kb *hubKeybindsTab) applyChord(a *App, row *keybindRow, chord string) {
@@ -485,11 +515,11 @@ func (kb *hubKeybindsTab) applyChord(a *App, row *keybindRow, chord string) {
 		if b.Action == actionNone {
 			continue
 		}
-		// Remove ONLY the specific row being edited and any conflicting chord.
+		// Remove ONLY the specific row being edited (unless adding) and any conflicting chord.
 		if b.Key == chord {
 			continue
 		}
-		if row.chord != "" && b.Action == row.action && b.Key == row.chord && maps.Equal(b.Args, row.args) {
+		if !kb.captureAdd && row.chord != "" && b.Action == row.action && b.Key == row.chord && maps.Equal(b.Args, row.args) {
 			continue
 		}
 		kept = append(kept, b)

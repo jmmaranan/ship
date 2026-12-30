@@ -24,15 +24,16 @@ type launcherEntry struct {
 }
 
 type launcherModal struct {
-	app       *App
-	input     modalLineInput
-	templates []ship.Template
-	entries   []launcherEntry
-	cursor    int
-	scroll    int
-	loading   bool
-	errText   string
-	gen       uint64
+	app         *App
+	input       modalLineInput
+	templates   []ship.Template
+	entries     []launcherEntry
+	cursor      int
+	scroll      int
+	lastVisible int
+	loading     bool
+	errText     string
+	gen         uint64
 }
 
 func (in *inputState) openLauncherModal() {
@@ -143,7 +144,7 @@ func (m *launcherModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv
 	})
 
 	listTop := inner.Min.Y + 4
-	visible := max(1, inner.Max.Y-listTop-1)
+	visible := modalListVisibleRows(inner.Max.Y, listTop)
 	m.drawList(scr, uv.Rect(inner.Min.X, listTop, inner.Dx(), visible), &mp, hits)
 	footer := "↑/↓ move · Enter spawn · Ctrl+R refresh · Esc close"
 	if m.errText != "" {
@@ -155,6 +156,7 @@ func (m *launcherModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv
 
 func (m *launcherModal) drawList(scr uv.Screen, fullList uv.Rectangle, mp *modalPalette, hits *HitMap) {
 	visible := fullList.Dy()
+	m.lastVisible = visible
 	contentRect, vscrollRect, hasBar := splitModalListRect(fullList, len(m.entries), visible)
 	m.scroll = clampListScroll(m.cursor, m.scroll, len(m.entries), visible)
 	for row := range visible {
@@ -259,15 +261,7 @@ func (m *launcherModal) launch(e *launcherEntry) {
 
 func (m *launcherModal) HandleKey(ev uv.KeyPressEvent) (handled, closeModal bool) {
 	k := ev.Key()
-	switch {
-	case k.Code == uv.KeyUp || (k.Code == 'p' && k.Mod.Contains(uv.ModCtrl)):
-		m.cursor = max(0, m.cursor-1)
-		return true, false
-	case k.Code == uv.KeyDown || (k.Code == 'n' && k.Mod.Contains(uv.ModCtrl)):
-		m.cursor = min(max(0, len(m.entries)-1), m.cursor+1)
-		return true, false
-	case k.Code == 'r' && k.Mod.Contains(uv.ModCtrl):
-		m.fetchTemplates()
+	if m.handleNavKey(k) {
 		return true, false
 	}
 	changed, isEnter, isEsc := m.input.handleKey(k)
@@ -292,6 +286,26 @@ func (m *launcherModal) HandleKey(ev uv.KeyPressEvent) (handled, closeModal bool
 		m.rebuildEntries()
 	}
 	return true, false
+}
+
+func (m *launcherModal) handleNavKey(k uv.Key) bool {
+	if next, ok := modalPageNavKey(k, m.cursor, len(m.entries), m.lastVisible, m.input.text == ""); ok {
+		m.cursor = next
+		return true
+	}
+	switch {
+	case k.Code == uv.KeyUp || (k.Code == 'p' && k.Mod.Contains(uv.ModCtrl)):
+		m.cursor = max(0, m.cursor-1)
+		return true
+	case k.Code == uv.KeyDown || (k.Code == 'n' && k.Mod.Contains(uv.ModCtrl)):
+		m.cursor = min(max(0, len(m.entries)-1), m.cursor+1)
+		return true
+	case k.Code == 'r' && k.Mod.Contains(uv.ModCtrl):
+		m.fetchTemplates()
+		return true
+	default:
+		return false
+	}
 }
 
 func (m *launcherModal) HandlePaste(ev uv.PasteEvent) bool {
