@@ -64,7 +64,7 @@ func (s *viewerSearchState) begin(v *fileViewerState) {
 			return
 		}
 	}
-	if v.lastRect.Dy() < 4 || v.lastRect.Dx() < 8 {
+	if !v.loading && (v.lastRect.Dy() < 4 || v.lastRect.Dx() < 8) {
 		v.app.showToastNow("Viewer too short to search", false)
 		return
 	}

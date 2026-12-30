@@ -212,7 +212,7 @@ func computeBentoLayout(
 
 func (a *App) currentBentoLayout() bentoLayout {
 	full := uv.Rect(0, 0, a.comp.width, a.comp.height)
-	viewerOpen := a.panels.drawer.viewer.open
+	viewerOpen := a.panels.drawer.viewer.open || a.panels.drawer.diff.open
 	return computeLayoutWithViewer(full, &a.cfg, a.panels.drawerOpen, a.panels.drawerWidth, viewerOpen)
 }
 

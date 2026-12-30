@@ -106,10 +106,10 @@ func TestBentoR2B3GitPorcelainZAndCappedBuffer(t *testing.T) {
 		t.Fatalf("parseGitPorcelain header = (%q, %q)", branch, errMsg)
 	}
 	want := []drawerChangeEntry{
-		{code: "M", path: "日本語ファイル.txt"},
-		{code: "R", path: "new-name.go"},
-		{code: "C", path: "copy-dst.go"},
-		{code: "??", path: "untrack space.md"},
+		{xy: " M", code: "M", path: "日本語ファイル.txt", hasUnstaged: true},
+		{xy: "R ", code: "R", path: "new-name.go", oldPath: "old-name.go", hasStaged: true},
+		{xy: "C ", code: "C", path: "copy-dst.go", oldPath: "copy-src.go", hasStaged: true},
+		{xy: "??", code: "??", path: "untrack space.md", hasUnstaged: true},
 	}
 	if len(changes) != len(want) {
 		t.Fatalf("changes len=%d want=%d (%+v)", len(changes), len(want), changes)

@@ -15,8 +15,8 @@ import (
 const (
 	maxDrawerFiles    = 200
 	maxDirScan        = 5000
-	maxDrawerChanges  = 100
-	maxGitStatusBytes = 64 << 10
+	maxDrawerChanges  = 200
+	maxGitStatusBytes = 128 << 10
 	gitStatusTimeout  = 2 * time.Second
 )
 
@@ -28,8 +28,12 @@ type drawerFileEntry struct {
 }
 
 type drawerChangeEntry struct {
-	code string
-	path string
+	xy          string
+	code        string
+	path        string
+	oldPath     string
+	hasStaged   bool
+	hasUnstaged bool
 }
 
 func readDrawerFiles(cwd string, expanded map[string]bool) (files []drawerFileEntry, errMsg string) {
@@ -85,19 +89,20 @@ func appendDirEntries(root *os.Root, relDir string, depth int, expanded map[stri
 }
 
 type drawerGitSnapshot struct {
-	branch  string
-	prefix  string
-	changes []drawerChangeEntry
-	errMsg  string
+	branch   string
+	repoRoot string
+	prefix   string
+	changes  []drawerChangeEntry
+	errMsg   string
 }
 
 func readDrawerGitStatus(ctx context.Context, cwd string) drawerGitSnapshot {
 	gitCtx, cancel := context.WithTimeout(ctx, gitStatusTimeout)
 	defer cancel()
 	// Never let a repository's own config start programs, never take index.lock, and use
-	// NUL-separated names so non-ASCII paths arrive unquoted.
-	cmd := exec.CommandContext(gitCtx, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", cwd, "status", "--porcelain=v1", "-b", "-z") //nolint:gosec // G204: fixed git binary with local workspace cwd
-	cmd.WaitDelay = 200 * time.Millisecond                                                                                                            // a grandchild holding the pipe must not block quit
+	// NUL-separated names with -uall so untracked files inside new folders are discovered.
+	cmd := exec.CommandContext(gitCtx, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", cwd, "status", "--porcelain=v1", "-b", "-z", "-uall") //nolint:gosec // G204: fixed git binary with local workspace cwd
+	cmd.WaitDelay = 200 * time.Millisecond                                                                                                                     // a grandchild holding the pipe must not block quit
 	out := &cappedBuffer{limit: maxGitStatusBytes}
 	cmd.Stdout = out
 	err := cmd.Run()
@@ -111,15 +116,16 @@ func readDrawerGitStatus(ctx context.Context, cwd string) drawerGitSnapshot {
 	}
 	branch, changes, errMsg := parseGitPorcelain(out.whole())
 	return drawerGitSnapshot{
-		branch:  branch,
-		prefix:  readDrawerGitPrefix(gitCtx, cwd),
-		changes: changes,
-		errMsg:  errMsg,
+		branch:   branch,
+		repoRoot: readDrawerGitRevParse(gitCtx, cwd, "--show-toplevel"),
+		prefix:   readDrawerGitRevParse(gitCtx, cwd, "--show-prefix"),
+		changes:  changes,
+		errMsg:   errMsg,
 	}
 }
 
-func readDrawerGitPrefix(ctx context.Context, cwd string) string {
-	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", cwd, "rev-parse", "--show-prefix") //nolint:gosec // G204: fixed git binary with local workspace cwd
+func readDrawerGitRevParse(ctx context.Context, cwd, flag string) string {
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", cwd, "rev-parse", flag) //nolint:gosec // G204: fixed git binary with local workspace cwd
 	cmd.WaitDelay = 200 * time.Millisecond
 	out := &cappedBuffer{limit: 4096}
 	cmd.Stdout = out
@@ -164,12 +170,24 @@ func parseGitPorcelain(raw []byte) (branch string, changes []drawerChangeEntry, 
 		if len(line) < 4 {
 			continue
 		}
-		code := strings.TrimSpace(line[:2])
+		xy := line[:2]
+		code := strings.TrimSpace(xy)
+		oldPath := ""
 		if strings.ContainsAny(code, "RC") {
+			if i+1 < len(recs) {
+				oldPath = recs[i+1]
+			}
 			i++ // the next record is the old name
 		}
 		if len(changes) < maxDrawerChanges {
-			changes = append(changes, drawerChangeEntry{code: code, path: line[3:]})
+			changes = append(changes, drawerChangeEntry{
+				xy:          xy,
+				code:        code,
+				path:        line[3:],
+				oldPath:     oldPath,
+				hasStaged:   xy[0] != ' ' && xy[0] != '?',
+				hasUnstaged: xy[1] != ' ',
+			})
 		}
 	}
 	return branch, changes, ""

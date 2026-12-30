@@ -106,6 +106,9 @@ func (v *fileViewerState) openPath(cwd, relPath string, focusViewer bool) {
 	if cwd == "" || relPath == "" {
 		return
 	}
+	if v.app.panels.drawer.diff.open {
+		v.app.panels.drawer.diff.close()
+	}
 	wasOpen := v.open
 	v.open = true
 	if focusViewer {
@@ -606,8 +609,10 @@ func (v *fileViewerState) openFileInEditor(cwd, relPath string, line int) {
 	}
 	if a.isMobile() || a.comp.width < desktopViewerMinCols {
 		v.close()
+		a.panels.drawer.diff.close()
 	}
 	a.panels.focus = panelNone
+	a.syncPaneSizes()
 	if v.spawnEditorFn != nil {
 		v.spawnEditorFn(argv, cwd)
 		return

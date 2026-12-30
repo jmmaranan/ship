@@ -4,10 +4,8 @@ import (
 	"context"
 	"path"
 	"strconv"
-	"strings"
 
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jmmaranan/ship"
 )
@@ -32,12 +30,14 @@ type drawerState struct {
 	filesScroll   listScroll
 	fileErr       string
 	branch        string
+	repoRoot      string
 	gitPrefix     string
 	changes       []drawerChangeEntry
 	changesScroll listScroll
 	gitErr        string
 	filter        listFilterState
 	viewer        fileViewerState
+	diff          diffReviewState
 }
 
 type drawerFullSnapshot struct {
@@ -64,6 +64,14 @@ func newDrawerState(app *App) drawerState {
 		app:      app,
 		expanded: make(map[string]bool),
 		viewer:   fileViewerState{app: app},
+		diff: diffReviewState{
+			app:              app,
+			changesCollapsed: make(map[string]bool),
+			cache: &diffCache{
+				loadSem:  make(chan struct{}, 1),
+				comments: newDiffCommentStore(),
+			},
+		},
 	}
 }
 
@@ -96,17 +104,7 @@ func (d *drawerState) maybeRefresh() {
 	}
 	machine, cwd := d.activeContext()
 	if machine != "" {
-		if d.viewer.open {
-			d.viewer.close()
-		}
-		d.remote = true
-		d.cwd, d.branch, d.gitPrefix, d.fileErr, d.gitErr = "", "", "", "", ""
-		d.files, d.changes = nil, nil
-		d.filter.clearAll()
-		d.filesScroll, d.changesScroll = listScroll{}, listScroll{}
-		d.loading, d.inFlight, d.loaded = false, false, false
-		d.gen++
-		d.filesGen++
+		d.resetRemoteState()
 		return
 	}
 	d.remote = false
@@ -120,7 +118,12 @@ func (d *drawerState) maybeRefresh() {
 		if d.viewer.open {
 			d.viewer.close()
 		}
+		if d.diff.open {
+			d.diff.close()
+		}
+		d.diff.changesCollapsed = make(map[string]bool)
 		d.expanded = make(map[string]bool)
+		d.repoRoot = ""
 		d.gitPrefix = ""
 		d.filter.clearAll()
 		d.filesScroll, d.changesScroll = listScroll{}, listScroll{}
@@ -139,11 +142,11 @@ func (d *drawerState) currentFileRelPath() string {
 }
 
 func (d *drawerState) currentChangePath() string {
-	changes := d.filteredChanges()
-	if len(changes) == 0 {
+	rows := d.filteredChangeRows()
+	if len(rows) == 0 {
 		return ""
 	}
-	return changes[d.app.panels.clampCursor(panelChanges)].path
+	return rows[d.app.panels.clampCursor(panelChanges)].path
 }
 
 func (d *drawerState) copyExpanded() map[string]bool {
@@ -172,7 +175,7 @@ func (d *drawerState) startRefresh(cwd string) {
 	a.loop.spawnBG(func(ctx context.Context) {
 		files, fileErr := readDrawerFiles(cwd, expandedCopy)
 		gitSnap := readDrawerGitStatus(ctx, cwd)
-		a.loop.post(func() {
+		a.loop.post(func() { //nolint:contextcheck // UI-loop callback spawns fresh bg task with App shutdown ctx
 			if d.gen != gen {
 				return
 			}
@@ -196,12 +199,20 @@ func (d *drawerState) applyFullSnapshot(snap *drawerFullSnapshot) {
 		d.applyFilesRetention(snap.sameCwd, snap.prevFileRel, snap.files, snap.fileErr)
 	}
 	targetChange := pickRetainedPath(snap.prevChangePath, d.currentChangePath())
-	d.branch, d.gitPrefix = snap.gitSnap.branch, snap.gitSnap.prefix
+	d.branch, d.repoRoot, d.gitPrefix = snap.gitSnap.branch, snap.gitSnap.repoRoot, snap.gitSnap.prefix
 	d.changes, d.gitErr = snap.gitSnap.changes, snap.gitSnap.errMsg
+	d.diff.commentStore().setRepo(d.effectiveRepoRoot())
+	if d.diff.pendingStatusReload && d.diff.open {
+		d.diff.applyRefreshedStatus(d.changes, d.effectiveRepoRoot(), d.gitPrefix)
+	}
 	if snap.sameCwd && targetChange != "" {
-		if idx := findChangePath(d.filteredChanges(), targetChange); idx >= 0 {
-			a.panels.cursor[panelChanges] = idx
-			d.changesScroll.syncNext = true
+		rows := d.filteredChangeRows()
+		for i := range rows {
+			if rows[i].path == targetChange {
+				a.panels.cursor[panelChanges] = i
+				d.changesScroll.syncNext = true
+				break
+			}
 		}
 	}
 	a.panels.clampCursor(panelFiles)
@@ -306,13 +317,23 @@ func (d *drawerState) applyFilesOnlySnapshot(snap *drawerFilesSnapshot) {
 	a.loop.markFrameDirty()
 }
 
-func findChangePath(changes []drawerChangeEntry, target string) int {
-	for i := range changes {
-		if changes[i].path == target {
-			return i
-		}
+func (d *drawerState) resetRemoteState() {
+	if d.viewer.open {
+		d.viewer.close()
 	}
-	return -1
+	if d.diff.open {
+		d.diff.close()
+	}
+	d.diff.commentStore().setRepo("")
+	d.diff.changesCollapsed = make(map[string]bool)
+	d.remote = true
+	d.cwd, d.branch, d.repoRoot, d.gitPrefix, d.fileErr, d.gitErr = "", "", "", "", "", ""
+	d.files, d.changes = nil, nil
+	d.filter.clearAll()
+	d.filesScroll, d.changesScroll = listScroll{}, listScroll{}
+	d.loading, d.inFlight, d.loaded = false, false, false
+	d.gen++
+	d.filesGen++
 }
 
 func findRelPathOrAncestor(files []drawerFileEntry, target string) int {
@@ -555,130 +576,6 @@ func (d *drawerState) drawFilesList(scr uv.Screen, box, content uv.Rectangle, fo
 		d.filesScroll.wheel(delta, len(files), visible, false)
 		a.loop.markFrameDirty()
 	})
-}
-
-func (d *drawerState) drawChangesBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) {
-	if box.Empty() || box.Dy() < 3 {
-		return
-	}
-	a := d.app
-	p := &a.panels
-	hits.OnClick(box, func(_, _ int) { p.focusPanel(panelChanges); a.loop.markFrameDirty() })
-	focused := p.focus == panelChanges
-	borderFg, hdrFg := a.theme.Hairline, a.pal.Text
-	if focused {
-		borderFg, hdrFg = a.pal.Focus, a.pal.Focus
-	}
-	borderSt := uv.Style{Fg: borderFg, Bg: a.theme.RailBg}
-	drawRoundedBox(scr, box, borderSt, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
-	innerX, innerW, hdrY := box.Min.X+1, box.Dx()-2, box.Min.Y+1
-
-	cx := innerX + 1
-	cx += drawTextAt(scr, cx, hdrY, max(1, innerW-5), "CHANGES", uv.Style{Fg: hdrFg, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
-	if d.branch != "" && cx+2 < innerX+innerW-3 {
-		rem := max(0, innerX+innerW-3-cx-1)
-		drawTextAt(scr, cx+1, hdrY, rem, truncateText(d.branch, rem), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
-	}
-	if !a.isMobile() {
-		chevX := innerX + innerW - 3
-		drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.changesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
-		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) { p.changesFolded = !p.changesFolded; a.loop.markFrameDirty() })
-		if p.changesFolded {
-			d.filter.changes.editing = false
-			return
-		}
-	}
-	if box.Dy() < 4 {
-		d.filter.changes.editing = false
-		return
-	}
-	d.drawChangesBody(scr, box, focused, hits)
-}
-
-func (d *drawerState) drawChangesBody(scr uv.Screen, box uv.Rectangle, focused bool, hits *HitMap) {
-	a := d.app
-	cx, cy, cw, visible := panelContentRect(box, a.comp.height < 20)
-	if visible <= 0 {
-		d.filter.changes.editing = false
-		return
-	}
-	mutedSt := uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg}
-	switch {
-	case d.remote:
-		d.filter.changes.editing = false
-		drawTextAt(scr, cx+1, cy, max(1, cw-2), "(remote workspace)", mutedSt)
-	case d.gitErr != "":
-		d.filter.changes.editing = false
-		drawTextAt(scr, cx+1, cy, max(1, cw-2), truncateText(d.gitErr, max(1, cw-2)), mutedSt)
-	case len(d.changes) == 0:
-		d.filter.changes.editing = false
-		drawTextAt(scr, cx+1, cy, max(1, cw-2), "clean working tree", mutedSt)
-	default:
-		d.drawChangesList(scr, box, uv.Rect(cx, cy, cw, visible), focused, hits)
-	}
-}
-
-func (d *drawerState) drawChangesList(scr uv.Screen, box, content uv.Rectangle, focused bool, hits *HitMap) {
-	a := d.app
-	p := &a.panels
-	x, y, w, visible := content.Min.X, content.Min.Y, content.Dx(), content.Dy()
-	changes := d.filteredChanges()
-	if d.showFilterBar(panelChanges) && visible > 0 {
-		d.drawFilterBar(scr, uv.Rect(x, y, w, 1), panelChanges, len(changes), len(d.changes), hits)
-		y++
-		visible--
-	}
-	if visible <= 0 {
-		return
-	}
-	if len(changes) == 0 && d.filter.isActive(panelChanges) {
-		drawTextAt(scr, x+1, y, max(1, w-2), "no matches", uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
-		return
-	}
-	cur := p.clampCursor(panelChanges)
-	d.changesScroll.syncCursorOnly(cur, len(changes), visible)
-	start, itemRows, more := d.changesScroll.window(len(changes), visible)
-	for i := start; i < len(changes) && i < start+itemRows; i++ {
-		ch := &changes[i]
-		d.drawChangeRow(scr, uv.Rect(x, y, w, 1), ch, focused && i == cur)
-		idx := i
-		hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) {
-			p.focusPanel(panelChanges)
-			p.cursor[panelChanges] = idx
-			a.loop.markFrameDirty()
-		})
-		y++
-	}
-	if more > 0 {
-		drawTextAt(scr, x+1, y, max(1, w-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, w-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
-	}
-	hits.OnWheel(box, func(_, _, delta int) {
-		d.changesScroll.wheel(delta, len(changes), visible, false)
-		a.loop.markFrameDirty()
-	})
-}
-
-func (d *drawerState) drawChangeRow(scr uv.Screen, row uv.Rectangle, ch *drawerChangeEntry, isCur bool) {
-	a := d.app
-	rowBg := a.theme.RailBg
-	pathSt := uv.Style{Fg: a.pal.Subtext, Bg: rowBg}
-	if isCur {
-		rowBg = a.theme.CursorRowBg
-		pathSt = uv.Style{Fg: a.pal.Text, Bg: rowBg, Attrs: uv.AttrBold}
-		fillRect(scr, row, pathSt)
-	}
-	codeFg := a.theme.YellowOnSubtle
-	switch {
-	case strings.ContainsAny(ch.code, "A?"):
-		codeFg = a.theme.GreenOnSubtle
-	case strings.Contains(ch.code, "D"):
-		codeFg = a.theme.RailRedFg
-	}
-	codeW := ansi.StringWidth(ch.code)
-	drawTextAt(scr, row.Min.X+1, row.Min.Y, min(3, max(1, row.Dx()-2)), ch.code, uv.Style{Fg: codeFg, Bg: rowBg, Attrs: uv.AttrBold})
-	if pathX := row.Min.X + 2 + max(1, codeW); pathX < row.Max.X-1 {
-		drawTextAt(scr, pathX, row.Min.Y, row.Max.X-1-pathX, truncateText(ch.path, row.Max.X-1-pathX), pathSt)
-	}
 }
 
 func (d *drawerState) sendSelectedFileRef() {

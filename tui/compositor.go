@@ -295,12 +295,26 @@ func (c *outerCompositor) drawDesktopBody(layout *bentoLayout, hits *HitMap) (vi
 		a.panels.drawer.maybeRefresh()
 		a.panels.drawer.drawDrawer(c.scr, layout.drawer, layout.drawerGap, hits)
 	}
-	if !layout.viewer.Empty() {
-		a.panels.drawer.viewer.drawBox(c.scr, layout.viewer, hits)
-	} else if a.panels.drawer.viewer.imgHostID != 0 {
-		a.panels.drawer.viewer.clearKittyImage()
-	}
+	c.drawViewerSlot(layout.viewer, hits)
 	return visPanes, cur
+}
+
+func (c *outerCompositor) drawViewerSlot(rect uv.Rectangle, hits *HitMap) {
+	d := &c.app.panels.drawer
+	if rect.Empty() {
+		if d.viewer.imgHostID != 0 {
+			d.viewer.clearKittyImage()
+		}
+		return
+	}
+	if d.diff.open {
+		if d.viewer.imgHostID != 0 {
+			d.viewer.clearKittyImage()
+		}
+		d.diff.drawBox(c.scr, rect, hits)
+		return
+	}
+	d.viewer.drawBox(c.scr, rect, hits)
 }
 
 func (c *outerCompositor) prepareFrameGraphics(rehydrateNow bool, visPanes []visiblePanePlacement, occluders []uv.Rectangle) (preGfx, postGfx, delGfx []byte) {

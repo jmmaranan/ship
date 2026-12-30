@@ -161,23 +161,25 @@ func TestPanelNavChangesScrollAndRevealNestedFileInFiles(t *testing.T) {
 	}
 	a.panels.drawer.changes = append(a.panels.drawer.changes, drawerChangeEntry{code: "M", path: "a/b/target.go"})
 
-	// Focus CHANGES and press G (Shift+g) to jump to last item ("a/b/target.go") and sync scroll.
+	// Focus CHANGES and press G (Shift+g) to jump to last row (dirs sorted first, then root files: 3+11=14 rows, last=13).
 	a.panels.focusPanel(panelChanges)
 	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'g', Mod: uv.ModShift, ShiftedCode: 'G', Text: "G"}))
-	if a.panels.cursor[panelChanges] != 11 {
-		t.Fatalf("G in CHANGES expected cursor 11, got %d", a.panels.cursor[panelChanges])
+	if a.panels.cursor[panelChanges] != 13 {
+		t.Fatalf("G in CHANGES expected cursor 13, got %d", a.panels.cursor[panelChanges])
 	}
 	layout := a.currentBentoLayout()
 	buf := uv.NewScreenBuffer(120, 20)
 	var hits HitMap
 	a.panels.drawer.drawDrawer(&buf, layout.drawer, layout.drawerGap, &hits)
-	if a.panels.drawer.changesScroll.offset == 0 || !strings.Contains(dumpBuf(&buf), "target.go") {
-		t.Fatalf("expected CHANGES scrolled to show target.go (scroll=%d):\n%s", a.panels.drawer.changesScroll.offset, dumpBuf(&buf))
+	if a.panels.drawer.changesScroll.offset == 0 || !strings.Contains(dumpBuf(&buf), "file-9.go") {
+		t.Fatalf("expected CHANGES scrolled to show file-9.go (scroll=%d):\n%s", a.panels.drawer.changesScroll.offset, dumpBuf(&buf))
 	}
 
-	// Press Enter in CHANGES while FILES is folded -> unfolds FILES, expands a & a/b, focuses FILES on target.go.
+	// Select a/b/target.go (row 2: [0:a, 1:a/b, 2:a/b/target.go]) and press 'f' while FILES is folded
+	// -> unfolds FILES, expands a & a/b, focuses FILES on target.go.
+	a.panels.setCursor(panelChanges, 2)
 	a.panels.filesFolded = true
-	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'f', Text: "f"}))
 	a.loop.wg.Wait()
 	a.loop.drainPosts()
 	if a.panels.filesFolded || a.panels.focus != panelFiles {
@@ -189,6 +191,15 @@ func TestPanelNavChangesScrollAndRevealNestedFileInFiles(t *testing.T) {
 	cur := a.panels.cursor[panelFiles]
 	if cur >= len(a.panels.drawer.files) || a.panels.drawer.files[cur].relPath != "a/b/target.go" {
 		t.Fatalf("reveal expected cursor on a/b/target.go, got cur=%d files=%+v", cur, a.panels.drawer.files)
+	}
+	// Enter on CHANGES file opens diff viewer (panelDiffViewer).
+	a.panels.focusPanel(panelChanges)
+	a.panels.setCursor(panelChanges, 2)
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
+	a.loop.wg.Wait()
+	a.loop.drainPosts()
+	if a.panels.focus != panelDiffViewer || !a.panels.drawer.diff.open {
+		t.Fatalf("Enter on CHANGES file expected panelDiffViewer + diff.open, got focus=%v open=%v", a.panels.focus, a.panels.drawer.diff.open)
 	}
 }
 
@@ -347,29 +358,30 @@ func TestPanelNavR2N1SubfolderGitPrefixAndDeletedReveal(t *testing.T) {
 		{code: "??", path: "root.txt"},
 		{code: "D", path: "alpha/zeta.txt"},
 	}
+	// Sorted tree rows: [0:alpha, 1:alpha/two, 2:alpha/two/deep.txt, 3:alpha/zeta.txt, 4:beta, 5:beta/b.txt, 6:root.txt].
 	a.panels.focusPanel(panelChanges)
-	a.panels.setCursor(panelChanges, 0)
-	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
+	a.panels.setCursor(panelChanges, 2)
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'f', Text: "f"}))
 	a.loop.wg.Wait()
 	a.loop.drainPosts()
 	if a.panels.focus != panelFiles || a.panels.drawer.currentFileRelPath() != "two/deep.txt" {
 		t.Fatalf("subfolder reveal expected panelFiles on two/deep.txt, got focus=%v rel=%q", a.panels.focus, a.panels.drawer.currentFileRelPath())
 	}
 
-	// Reveal beta/b.txt & root.txt (outside alpha/) -> toast and stay in panelChanges.
-	for _, idx := range []int{1, 2} {
+	// Reveal beta/b.txt (row 5) & root.txt (row 6) (outside alpha/) -> toast and stay in panelChanges.
+	for _, idx := range []int{5, 6} {
 		a.panels.focusPanel(panelChanges)
 		a.panels.setCursor(panelChanges, idx)
-		a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
+		a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'f', Text: "f"}))
 		if a.panels.focus != panelChanges || !strings.Contains(a.toast.text, "outside current folder") {
 			t.Fatalf("outside reveal idx=%d expected panelChanges + outside toast, got focus=%v toast=%q", idx, a.panels.focus, a.toast.text)
 		}
 	}
 
-	// Reveal deleted alpha/zeta.txt with no surviving parent -> toast "(deleted)" and stay in panelChanges.
+	// Reveal deleted alpha/zeta.txt (row 3) with no surviving parent -> toast "(deleted)" and stay in panelChanges.
 	a.panels.focusPanel(panelChanges)
 	a.panels.setCursor(panelChanges, 3)
-	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: uv.KeyEnter}))
+	a.input.handleKeyPress(uv.KeyPressEvent(uv.Key{Code: 'f', Text: "f"}))
 	a.loop.wg.Wait()
 	a.loop.drainPosts()
 	if a.panels.focus != panelChanges || !strings.Contains(a.toast.text, "deleted") {

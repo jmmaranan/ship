@@ -220,6 +220,10 @@ func (c *outerCompositor) drawMobileView(scr uv.Screen, layout *bentoLayout, hit
 		updateRuntimeVisibility(a.runtimes, nil)
 		p.drawer.viewer.drawBox(scr, layout.mobilePanel, hits)
 		return nil, nil
+	case panelDiffViewer:
+		updateRuntimeVisibility(a.runtimes, nil)
+		p.drawer.diff.drawBox(scr, layout.mobilePanel, hits)
+		return nil, nil
 	default:
 		c.drawTabBar(scr, layout.tabBar, hits)
 		return c.drawPaneLayer(scr, layout.panes, hits)

@@ -44,7 +44,7 @@ func (c *outerCompositor) drawStatusBar(scr uv.Screen, area uv.Rectangle, hits *
 			pill = "SCROLL +" + strconv.Itoa(rt.vt.ScrollOffset())
 		}
 		c.drawModeStatusBar(scr, area, pill, a.pal.AccentFg, a.pal.Accent, []statusHint{
-			{"j/k", "line"},
+			{hintKeyJK, hintDescLine},
 			{"d/u", "half-page"},
 			{"g/G", "top/end"},
 			{"drag", "copy"},
@@ -63,6 +63,13 @@ func (a *App) isMobileModeBar() bool {
 	return a.isMobile()
 }
 
+const (
+	hintKeyJK    = "j/k"
+	hintDescLine = "line"
+	hintKeyEsc   = "Esc"
+	hintDescRef  = "ref"
+)
+
 func panelModeHints(p panelID) []statusHint {
 	navDesc, enterDesc := "move/fold", "open"
 	var extra []statusHint
@@ -74,22 +81,33 @@ func panelModeHints(p panelID) []statusHint {
 		extra = []statusHint{{"*", "pin"}, {"u", "seen"}}
 	case panelFiles:
 		navDesc, enterDesc = "tree", "open"
-		extra = []statusHint{{"/", "filter"}, {"@", "ref"}, {"e", "edit"}, {"O", "sys"}, {"r", "refresh"}}
+		extra = []statusHint{{"/", "filter"}, {"@", hintDescRef}, {"e", "edit"}, {"O", "sys"}, {"r", "refresh"}}
 	case panelFileViewer:
 		return []statusHint{
-			{"j/k", "line"},
+			{hintKeyJK, hintDescLine},
 			{"/", "search"},
 			{"V", "select"},
-			{"@", "ref"},
+			{"@", hintDescRef},
 			{"w", "wrap"},
 			{"v", "mode"},
 			{"e", "edit"},
 			{"O", "sys"},
-			{"Esc", "close"},
+			{hintKeyEsc, "close"},
 		}
 	case panelChanges:
-		enterDesc = "reveal"
-		extra = []statusHint{{"/", "filter"}, {"r", "refresh"}}
+		enterDesc = "diff"
+		extra = []statusHint{{"f", "reveal"}, {"/", "filter"}, {"S", "send"}, {"r", "refresh"}}
+	case panelDiffViewer:
+		return []statusHint{
+			{hintKeyJK, hintDescLine},
+			{"[/]", "hunk"},
+			{"s", "staged"},
+			{"c", "comment"},
+			{"S", "send"},
+			{"/", "search"},
+			{"@", hintDescRef},
+			{hintKeyEsc, "close"},
+		}
 	default:
 		return nil
 	}

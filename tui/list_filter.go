@@ -161,6 +161,8 @@ func (p *panelState) isInlineFilterEditing() bool {
 		return p.drawer.filter.isEditing(panelChanges)
 	case panelFileViewer:
 		return viewerSearchOf(&p.drawer.viewer, false).isEditing()
+	case panelDiffViewer:
+		return p.drawer.diff.commentStore().isEditing() || p.drawer.diff.searchState(false).isEditing()
 	default:
 		return false
 	}
@@ -175,6 +177,12 @@ func (p *panelState) reconcileInlineEditing() {
 	}
 	if p.focus != panelFileViewer {
 		if s := viewerSearchOf(&p.drawer.viewer, false); s != nil {
+			s.editing = false
+		}
+	}
+	if p.focus != panelDiffViewer {
+		p.drawer.diff.commentStore().stopEditing()
+		if s := p.drawer.diff.searchState(false); s != nil {
 			s.editing = false
 		}
 	}
@@ -255,11 +263,16 @@ func (d *drawerState) clearFilterPreservingSelection(id panelID) {
 		}
 		d.filesScroll.syncNext = true
 	case panelChanges:
-		if idx := findChangePath(d.changes, target); idx >= 0 {
-			a.panels.cursor[panelChanges] = idx
-		} else {
-			a.panels.clampCursor(panelChanges)
+		rows := d.filteredChangeRows()
+		for i := range rows {
+			if rows[i].path == target {
+				a.panels.cursor[panelChanges] = i
+				d.changesScroll.syncNext = true
+				a.loop.markFrameDirty()
+				return
+			}
 		}
+		a.panels.clampCursor(panelChanges)
 		d.changesScroll.syncNext = true
 	}
 	a.loop.markFrameDirty()
@@ -268,6 +281,10 @@ func (d *drawerState) clearFilterPreservingSelection(id panelID) {
 func (p *panelState) stopInlineEditing() {
 	p.drawer.filter.stopEditing()
 	if s := viewerSearchOf(&p.drawer.viewer, false); s != nil {
+		s.editing = false
+	}
+	p.drawer.diff.commentStore().stopEditing()
+	if s := p.drawer.diff.searchState(false); s != nil {
 		s.editing = false
 	}
 }
@@ -286,6 +303,17 @@ func (p *panelState) handleInlineEditKey(ev uv.KeyPressEvent) {
 		})
 	case panelFileViewer:
 		viewerSearchOf(&p.drawer.viewer, true).handleEditKey(&p.drawer.viewer, k)
+	case panelDiffViewer:
+		if p.drawer.diff.commentStore().isEditing() {
+			saved, _ := p.drawer.diff.commentStore().handleEditKey(k)
+			if saved {
+				p.drawer.diff.invalidateRows()
+				p.app.showToastNow("Saved review comment", false)
+			}
+			p.app.loop.markFrameDirty()
+			return
+		}
+		p.drawer.diff.handleSearchEditKey(k)
 	}
 }
 
@@ -309,11 +337,16 @@ func (d *drawerState) cancelFilterEditRestoreOrigin(id panelID) {
 			d.viewer.previewIfOpen(d.cwd, origin)
 		}
 	case panelChanges:
-		if idx := findChangePath(d.changes, origin); idx >= 0 {
-			a.panels.cursor[panelChanges] = idx
-		} else {
-			a.panels.clampCursor(panelChanges)
+		rows := d.filteredChangeRows()
+		for i := range rows {
+			if rows[i].path == origin {
+				a.panels.cursor[panelChanges] = i
+				d.changesScroll.syncNext = true
+				a.loop.markFrameDirty()
+				return
+			}
 		}
+		a.panels.clampCursor(panelChanges)
 		d.changesScroll.syncNext = true
 	}
 	a.loop.markFrameDirty()
@@ -328,6 +361,13 @@ func (p *panelState) handleInlineEditPaste(ev uv.PasteEvent) {
 		})
 	case panelFileViewer:
 		viewerSearchOf(&p.drawer.viewer, true).handlePaste(&p.drawer.viewer, ev.Content)
+	case panelDiffViewer:
+		if p.drawer.diff.commentStore().isEditing() {
+			p.drawer.diff.commentStore().handlePaste(ev.Content)
+			p.app.loop.markFrameDirty()
+			return
+		}
+		p.drawer.diff.handleSearchPaste(ev.Content)
 	}
 }
 

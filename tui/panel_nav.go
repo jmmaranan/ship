@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"path"
 	"slices"
 	"strings"
 
@@ -17,6 +16,7 @@ const (
 	panelFiles
 	panelChanges
 	panelFileViewer
+	panelDiffViewer
 	panelCount
 )
 
@@ -64,6 +64,8 @@ func panelName(p panelID) string {
 		return "CHANGES"
 	case panelFileViewer:
 		return "VIEWER"
+	case panelDiffViewer:
+		return "DIFF"
 	default:
 		return ""
 	}
@@ -83,6 +85,8 @@ func parsePanelArg(raw string) (panelID, bool) {
 		return panelChanges, true
 	case "viewer":
 		return panelFileViewer, true
+	case "diff":
+		return panelDiffViewer, true
 	default:
 		return panelNone, false
 	}
@@ -107,14 +111,26 @@ func (p *panelState) visiblePanels() []panelID {
 	}
 	if !layout.drawer.Empty() {
 		vis = append(vis, panelFiles)
-		if !layout.viewer.Empty() {
+		if !layout.viewer.Empty() && p.drawer.viewer.open {
 			vis = append(vis, panelFileViewer)
 		}
 		vis = append(vis, panelChanges)
-	} else if !layout.viewer.Empty() {
-		vis = append(vis, panelFileViewer)
+		if !layout.viewer.Empty() && p.drawer.diff.open {
+			vis = append(vis, panelDiffViewer)
+		}
+		return vis
+	}
+	if !layout.viewer.Empty() {
+		vis = append(vis, activeViewerPanelID(p.drawer.diff.open))
 	}
 	return vis
+}
+
+func activeViewerPanelID(diffOpen bool) panelID {
+	if diffOpen {
+		return panelDiffViewer
+	}
+	return panelFileViewer
 }
 
 func (p *panelState) reconcileFocus() {
@@ -129,13 +145,13 @@ func (p *panelState) reconcileFocus() {
 		p.clampCursor(p.focus)
 		return
 	}
-	p.focus = reconcileDesktopFocus(p.focus, &layout, wasMobile)
+	p.focus = reconcileDesktopFocus(p.focus, &layout, wasMobile, p.drawer.diff.open)
 	if p.focus != panelNone {
 		p.clampCursor(p.focus)
 	}
 }
 
-func reconcileDesktopFocus(cur panelID, layout *bentoLayout, wasMobile bool) panelID {
+func reconcileDesktopFocus(cur panelID, layout *bentoLayout, wasMobile, diffOpen bool) panelID {
 	switch cur {
 	case panelSpaces, panelHerd:
 		if !layout.side.Empty() {
@@ -154,16 +170,22 @@ func reconcileDesktopFocus(cur panelID, layout *bentoLayout, wasMobile bool) pan
 		}
 		return panelNone
 	case panelFileViewer:
-		if !layout.viewer.Empty() {
-			return cur
-		}
-		if !layout.drawer.Empty() {
-			return panelFiles
-		}
-		return panelNone
+		return reconcileViewerSlotFocus(layout, !diffOpen, panelFiles)
+	case panelDiffViewer:
+		return reconcileViewerSlotFocus(layout, diffOpen, panelChanges)
 	default:
 		return cur
 	}
+}
+
+func reconcileViewerSlotFocus(layout *bentoLayout, matchesOpen bool, fallback panelID) panelID {
+	if !layout.viewer.Empty() && matchesOpen {
+		return activeViewerPanelID(fallback == panelChanges)
+	}
+	if !layout.drawer.Empty() {
+		return fallback
+	}
+	return panelNone
 }
 
 func (p *panelState) focusPanel(id panelID) {
@@ -434,7 +456,7 @@ func (p *panelState) itemCount(id panelID) int {
 	case panelFiles:
 		return len(p.drawer.filteredFiles())
 	case panelChanges:
-		return len(p.drawer.filteredChanges())
+		return len(p.drawer.filteredChangeRows())
 	default:
 		return 0
 	}
@@ -487,6 +509,9 @@ func (p *panelState) setCursor(id panelID, idx int) {
 		}
 	case panelChanges:
 		p.drawer.changesScroll.syncNext = true
+		if rows := p.drawer.filteredChangeRows(); p.drawer.diff.open && len(rows) > 0 {
+			p.drawer.diff.previewIfOpen(&rows[p.cursor[panelChanges]], p.drawer.effectiveRepoRoot(), p.drawer.gitPrefix)
+		}
 	}
 }
 
@@ -509,6 +534,10 @@ func (p *panelState) handleKey(ev uv.KeyPressEvent) {
 		p.drawer.viewer.handleKey(k)
 		return
 	}
+	if p.focus == panelDiffViewer {
+		p.drawer.diff.handleKey(k)
+		return
+	}
 	if k.Code == uv.KeyEscape || k.Code == 'q' {
 		p.handleEscapeOrQuitKey(k)
 		return
@@ -527,7 +556,7 @@ func (p *panelState) handleKey(ev uv.KeyPressEvent) {
 	case panelFiles:
 		p.handleFilesKey(k)
 	case panelChanges:
-		p.handleChangesKey(k)
+		p.drawer.handleChangesPanelKey(k)
 	}
 }
 
@@ -743,58 +772,4 @@ func (p *panelState) filesToggleOrToast() {
 		return
 	}
 	p.drawer.viewer.openPath(p.drawer.cwd, ent.relPath, true)
-}
-
-func (p *panelState) handleChangesKey(k uv.Key) {
-	switch {
-	case isSlashTriggerKey(k):
-		if ok, reason := p.drawer.canEditFilter(panelChanges); ok {
-			p.drawer.filter.begin(panelChanges, p.drawer.currentChangePath())
-		} else if reason != "" {
-			p.app.showToastNow(reason, false)
-		}
-	case k.Code == 'h' || k.Code == uv.KeyLeft:
-		if !p.app.isMobile() {
-			p.changesFolded = true
-		}
-	case k.Code == 'l' || k.Code == uv.KeyRight || k.Code == uv.KeyEnter:
-		p.revealHighlightedChangeInFiles()
-	case k.Code == 'r':
-		p.refreshDrawerForce()
-	}
-}
-
-func (p *panelState) revealHighlightedChangeInFiles() {
-	changes := p.drawer.filteredChanges()
-	if len(changes) == 0 {
-		return
-	}
-	ch := changes[p.clampCursor(panelChanges)]
-	repoPath := path.Clean(strings.TrimPrefix(ch.path, "./"))
-	if repoPath == "." || repoPath == "" {
-		return
-	}
-	rel := repoPath
-	if p.drawer.gitPrefix != "" {
-		if !strings.HasPrefix(repoPath, p.drawer.gitPrefix) {
-			p.app.showToastNow(repoPath+" (outside current folder)", false)
-			return
-		}
-		rel = path.Clean(strings.TrimPrefix(repoPath, p.drawer.gitPrefix))
-		if rel == "." || rel == "" {
-			return
-		}
-	}
-	if p.drawer.expanded == nil {
-		p.drawer.expanded = make(map[string]bool)
-	}
-	parts := strings.Split(rel, "/")
-	for i := 1; i < len(parts); i++ {
-		p.drawer.expanded[strings.Join(parts[:i], "/")] = true
-	}
-	missMsg := ch.path + " (not in list)"
-	if strings.Contains(ch.code, "D") {
-		missMsg = ch.path + " (deleted)"
-	}
-	p.drawer.refreshFilesReveal(rel, missMsg)
 }
