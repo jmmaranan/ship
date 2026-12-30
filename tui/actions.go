@@ -201,7 +201,7 @@ func (a *App) dispatchFocusAndPaneAction(action string, args map[string]any) (an
 			a.input.resizeMode = !a.input.resizeMode
 		}
 	case "scroll_mode":
-		a.input.scrollMode = !a.input.scrollMode
+		a.input.toggleScrollMode()
 	case "close_pane":
 		handleClosePaneAction(a)
 	case "toggle_pin":
@@ -221,6 +221,21 @@ func (a *App) dispatchFocusAndPaneAction(action string, args map[string]any) (an
 	}
 	a.loop.markFrameDirty()
 	return map[string]any{"ok": true}, nil
+}
+
+func (in *inputState) toggleScrollMode() {
+	a := in.app
+	if in.scrollMode {
+		in.scrollMode = false
+		return
+	}
+	a.panels.focus = panelNone
+	rt := a.activeRuntime()
+	if rt == nil || rt.vt.IsAltScreen() {
+		a.showToastNow("Scrollback unavailable in alternate screen", true)
+		return
+	}
+	in.scrollMode = true
 }
 
 func handleClosePaneAction(a *App) {

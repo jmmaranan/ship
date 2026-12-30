@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strconv"
+	"strings"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -104,8 +105,36 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-func (c *outerCompositor) resolvedTabName(machine string, tb *ship.Tab, num string) string {
+func (c *outerCompositor) resolvePaneShortLabel(machine, termAddr string) string {
+	if termAddr == "" {
+		return ""
+	}
 	a := c.app
+	addr := ship.QualifyAddr(termAddr, machine)
+	term, ok := a.session.Terminal(addr)
+	if !ok {
+		return ""
+	}
+	if term.Labels != nil {
+		if title := strings.TrimSpace(term.Labels[ship.LabelTitle]); title != "" {
+			return title
+		}
+	}
+	if term.Name != nil {
+		if name := strings.TrimSpace(*term.Name); name != "" {
+			return name
+		}
+	}
+	if _, _, shortName := detectProgram(&term, a.cfg.IconStyle, &a.theme, &a.pal); shortName != "" {
+		return shortName
+	}
+	if d := term.DisplayName(); d != "" {
+		return d
+	}
+	return ""
+}
+
+func (c *outerCompositor) resolvedTabName(machine string, tb *ship.Tab, num string) string {
 	if tb.Name != "" && !isAllDigits(tb.Name) {
 		return tb.Name
 	}
@@ -113,16 +142,8 @@ func (c *outerCompositor) resolvedTabName(machine string, tb *ship.Tab, num stri
 	if leaf == nil || leaf.Content == nil || leaf.Content.Terminal == "" {
 		return num
 	}
-	addr := ship.QualifyAddr(leaf.Content.Terminal, machine)
-	term, ok := a.session.Terminal(addr)
-	if !ok {
-		return num
-	}
-	if _, _, shortName := detectProgram(&term, a.cfg.IconStyle, &a.theme, &a.pal); shortName != "" {
-		return shortName
-	}
-	if d := term.DisplayName(); d != "" {
-		return d
+	if lbl := c.resolvePaneShortLabel(machine, leaf.Content.Terminal); lbl != "" {
+		return lbl
 	}
 	return num
 }
@@ -133,10 +154,14 @@ func (c *outerCompositor) segmentedTabLabel(machine string, tb *ship.Tab, idx in
 	if name == "" {
 		name = num
 	}
-	if isActive && zoomed {
-		name += " ⤢"
+	label := name
+	if idx < 9 && name != num {
+		label = num + ":" + name
 	}
-	return name
+	if isActive && zoomed {
+		label += " ⤢"
+	}
+	return label
 }
 
 type tabMeasure struct {

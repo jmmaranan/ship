@@ -355,6 +355,13 @@ func (in *inputState) handleResizeModeKey(ev uv.KeyPressEvent) {
 	}
 }
 
+func isScrollModeBottomKey(k uv.Key, mods uv.KeyMod) bool {
+	if k.Code == 'G' {
+		return true
+	}
+	return mods == uv.ModShift && (k.Code == 'g' || k.ShiftedCode == 'G' || k.Text == "G")
+}
+
 func (in *inputState) handleScrollModeKey(ev uv.KeyPressEvent) {
 	rt := in.app.activeRuntime()
 	if rt == nil {
@@ -362,11 +369,24 @@ func (in *inputState) handleScrollModeKey(ev uv.KeyPressEvent) {
 		return
 	}
 	k := ev.Key()
+	mods := k.Mod &^ (uv.ModCapsLock | uv.ModNumLock | uv.ModScrollLock)
 	_, rows := rt.vt.Size()
 	half := max(1, rows/2)
-	// S5: check shifted 'G' before unshifted 'g'.
-	if k.Text == "G" || k.ShiftedCode == 'G' || k.Code == 'G' || (k.Code == 'g' && k.Mod.Contains(uv.ModShift)) {
+	// S5: check shifted 'G' before unshifted 'g' (only trust ShiftedCode when ModShift is held).
+	if isScrollModeBottomKey(k, mods) {
 		rt.vt.ScrollToBottom()
+		return
+	}
+	if mods == uv.ModCtrl {
+		switch k.Code {
+		case 'u':
+			rt.vt.ScrollBy(half)
+		case 'd':
+			rt.vt.ScrollBy(-half)
+		}
+		return
+	}
+	if mods != 0 {
 		return
 	}
 	switch k.Code {
@@ -727,6 +747,11 @@ func (in *inputState) handleMouseWheel(ev uv.MouseWheelEvent) {
 	}
 	rt := a.runtimes[paneAddr]
 	if rt == nil {
+		return
+	}
+	if in.scrollMode && paneAddr == a.activeTerminalAddr() {
+		a.comp.uiDirty = true
+		rt.vt.ScrollBy(delta)
 		return
 	}
 	if !m.Mod.Contains(uv.ModShift) && (rt.vt.MouseTrackingEnabled() || rt.vt.IsAltScreen()) {

@@ -163,7 +163,7 @@ func keyEventCandidates(ev uv.KeyPressEvent) []string {
 		out = append(out, cand)
 	}
 
-	if k.ShiftedCode != 0 && k.ShiftedCode < utf8.RuneSelf {
+	if shift && k.ShiftedCode != 0 && k.ShiftedCode < utf8.RuneSelf {
 		addShiftedRune(&add, k.ShiftedCode, ctrl, alt, super)
 	}
 	if k.Text != "" && utf8.RuneCountInString(k.Text) == 1 {

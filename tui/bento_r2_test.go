@@ -241,18 +241,18 @@ func TestBentoR2B5StackHeaderBelowSplitWinsOverSeamDrag(t *testing.T) {
 	a.input.hitmap.Reset()
 	a.comp.drawPaneLayer(&buf, layout.panes, &a.input.hitmap)
 
-	// Find the stack header row containing "2:" and click it with MouseLeft.
+	// Find the stack header row containing "s2:" and click it with MouseLeft.
 	tabX, tabY := -1, -1
 	for y := layout.panes.Min.Y; y < layout.panes.Max.Y; y++ {
 		line := lineText(&buf, y)
-		if idx := strings.Index(line, "2:"); idx >= 0 {
+		if idx := strings.Index(line, "s2:"); idx >= 0 {
 			tabX = len([]rune(line[:idx])) + 1
 			tabY = y
 			break
 		}
 	}
 	if tabY < 0 {
-		t.Fatalf("stack header row with 2: tab not found:\n%s", dumpBuf(&buf))
+		t.Fatalf("stack header row with s2: tab not found:\n%s", dumpBuf(&buf))
 	}
 	a.input.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: tabX, Y: tabY, Button: uv.MouseLeft}))
 	if _, _, _, activeNode := a.session.ActiveCursor(); activeNode != "p3" {

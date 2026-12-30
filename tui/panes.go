@@ -195,16 +195,9 @@ func (c *outerCompositor) drawPaneCardFrame(scr uv.Screen, d *paneCardDraw, hits
 		rightLimit = addrX - 2
 	}
 
-	// Mobile pane-count indicator (" 1/2 ") sits to the left of <addr> inside top border.
-	badgeX := 0
-	badgeW := 0
-	if d.mobileBadge != "" {
-		badgeW = ansi.StringWidth(d.mobileBadge)
-		if cand := rightLimit - badgeW - 1; cand > card.Min.X+3 {
-			badgeX = cand
-			rightLimit = badgeX - 1
-		}
-	}
+	// Mobile pane-count indicator (" 1/2 ") and scroll badge sit to the left of <addr>.
+	badgeX, badgeW, rightLimit := c.placeMobileBadge(card.Min.X, rightLimit, d.mobileBadge)
+	rightLimit = c.drawScrollBadge(scr, card.Min.X, topY, rightLimit, d.addr, d.focused)
 
 	// Top-left inset: "╭─ <icon> ─ <name> "
 	c.drawCardTopLeft(scr, uv.Rect(card.Min.X+2, topY, max(0, rightLimit-(card.Min.X+2)), 1), &meta, borderSt, d.focused)
@@ -376,6 +369,48 @@ func buildStackGroups(tiles []ship.TilePlacement) (groups []stackGroup, headerOw
 	return out, headerOwned
 }
 
+func (c *outerCompositor) placeMobileBadge(cardMinX, rightLimit int, mobileBadge string) (badgeX, badgeW, nextLimit int) {
+	if mobileBadge == "" {
+		return 0, 0, rightLimit
+	}
+	badgeW = ansi.StringWidth(mobileBadge)
+	if cand := rightLimit - badgeW - 1; cand > cardMinX+3 {
+		return cand, badgeW, cand - 1
+	}
+	return 0, 0, rightLimit
+}
+
+func (c *outerCompositor) drawScrollBadge(scr uv.Screen, cardMinX, topY, rightLimit int, addr string, focused bool) int {
+	scrollLbl := c.paneScrollBadge(addr, focused)
+	if scrollLbl == "" {
+		return rightLimit
+	}
+	sw := ansi.StringWidth(scrollLbl)
+	sx := rightLimit - sw - 1
+	if sx <= cardMinX+3 {
+		return rightLimit
+	}
+	a := c.app
+	scrollSt := uv.Style{Fg: contrastInk(a.pal.Accent), Bg: a.pal.Accent, Attrs: uv.AttrBold}
+	drawTextAt(scr, sx, topY, sw, scrollLbl, scrollSt)
+	return sx - 1
+}
+
+func (c *outerCompositor) paneScrollBadge(addr string, focused bool) string {
+	rt := c.app.runtimes[addr]
+	if rt == nil {
+		return ""
+	}
+	off := rt.vt.ScrollOffset()
+	if off > 0 {
+		return fmt.Sprintf(" SCROLL +%d ", off)
+	}
+	if focused && c.app.input.scrollMode {
+		return " SCROLL "
+	}
+	return ""
+}
+
 func (c *outerCompositor) drawStackHeaders(scr uv.Screen, groups []stackGroup, machine string, hits *HitMap) {
 	a := c.app
 	md, _ := a.session.Doc(machine)
@@ -391,7 +426,7 @@ func (c *outerCompositor) drawStackHeaders(scr uv.Screen, groups []stackGroup, m
 			if x >= bar.Max.X {
 				break
 			}
-			label := stackMemberLabel(&md.Doc, machine, memberID, idx+1)
+			label := c.stackMemberLabel(&md.Doc, machine, memberID, idx+1)
 			fg, bg, bold := a.pal.Subtext, a.theme.ChipBg, false
 			if memberID == grp.activeID {
 				fg, bg, bold = contrastInk(a.pal.Focus), a.pal.Focus, true
@@ -416,20 +451,27 @@ func (c *outerCompositor) drawStackHeaders(scr uv.Screen, groups []stackGroup, m
 	}
 }
 
-func stackMemberLabel(doc *ship.LayoutDoc, machine, memberID string, num int) string {
+func (c *outerCompositor) stackMemberLabel(doc *ship.LayoutDoc, machine, memberID string, num int) string {
+	prefix := "s" + strconv.Itoa(num) + ":"
 	for i := range doc.Spaces {
 		for j := range doc.Spaces[i].Tabs {
-			if n := doc.Spaces[i].Tabs[j].Root.FindByID(memberID); n != nil {
-				if n.Title != "" {
-					return truncateText(strconv.Itoa(num)+":"+n.Title, 18)
+			n := doc.Spaces[i].Tabs[j].Root.FindByID(memberID)
+			if n == nil {
+				continue
+			}
+			if n.Title != "" {
+				return truncateText(prefix+n.Title, 18)
+			}
+			if leaf := n.DescendFocus(); leaf != nil && leaf.Content != nil && leaf.Content.Terminal != "" {
+				if lbl := c.resolvePaneShortLabel(machine, leaf.Content.Terminal); lbl != "" {
+					return truncateText(prefix+lbl, 18)
 				}
-				if leaf := n.DescendFocus(); leaf != nil && leaf.Content != nil && leaf.Content.Terminal != "" {
-					return truncateText(strconv.Itoa(num)+":"+ship.QualifyAddr(leaf.Content.Terminal, machine), 18)
-				}
+				_, localID := ship.SplitAddr(leaf.Content.Terminal)
+				return truncateText(prefix+localID, 18)
 			}
 		}
 	}
-	return strconv.Itoa(num) + ":" + truncateText(memberID, 12)
+	return prefix + truncateText(memberID, 12)
 }
 
 func blitPane(scr uv.Screen, rt *paneRuntime, inner uv.Rectangle, focused, dimInactive bool) *uv.Cursor {

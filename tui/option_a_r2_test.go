@@ -61,8 +61,8 @@ func TestOptionAR2V2AndS2SlidingTabWindowAndAllDigitNames(t *testing.T) {
 	buf := uv.NewScreenBuffer(80, 3)
 	var hits HitMap
 	a.comp.drawTabBar(&buf, uv.Rect(0, 0, 80, 3), &hits)
-	if line := lineText(&buf, 1); !strings.Contains(line, "claude") {
-		t.Fatalf("S2: all-digit tab name '2' at idx 0 did not resolve to 'claude': %q", line)
+	if line := lineText(&buf, 1); !strings.Contains(line, "1:claude") {
+		t.Fatalf("S2: all-digit tab name '2' at idx 0 did not resolve to '1:claude': %q", line)
 	}
 
 	// V2: with tab 9 active at 60 cols, both active tab ('×') AND '+' remain visible with left overflow '‹'.

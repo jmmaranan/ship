@@ -151,7 +151,7 @@ func TestMultiMemberStackStillRendersHeaderStrip(t *testing.T) {
 		t.Fatalf("2-member stack PTY size=(%d,%d), want header-adjusted inner=(%d,%d)", dc, dr, wantInner.Dx(), wantInner.Dy())
 	}
 	hdrRow := drawnRowSlice(a, paneArea.Min.Y, paneArea.Min.X, paneArea.Max.X)
-	if !strings.Contains(hdrRow, "1:") || !strings.Contains(hdrRow, "2:") {
+	if !strings.Contains(hdrRow, "s1:") || !strings.Contains(hdrRow, "s2:") {
 		t.Fatalf("2-member stack header missing member pills: %q", hdrRow)
 	}
 }

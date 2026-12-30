@@ -92,12 +92,12 @@ func TestRenderNestedStackUnionHeaderAndModal(t *testing.T) {
 
 	waitCond(t, 2*time.Second, func() bool {
 		txt := screenText(t, app)
-		return strings.Contains(txt, "stackspace") && strings.Contains(txt, "1:paired") && strings.Contains(txt, "2:other")
+		return strings.Contains(txt, "stackspace") && strings.Contains(txt, "s1:paired") && strings.Contains(txt, "s2:other")
 	}, "nested NodeStack union tab strip rendered")
 
 	// Confirm the union tab strip appears only once (not duplicated per tile).
-	if count := strings.Count(screenText(t, app), "1:paired"); count != 1 {
-		t.Fatalf("expected 1 union stack header '1:paired', got %d", count)
+	if count := strings.Count(screenText(t, app), "s1:paired"); count != 1 {
+		t.Fatalf("expected 1 union stack header 's1:paired', got %d", count)
 	}
 
 	app.PushModal(&testModal{id: "m1"})

@@ -68,7 +68,7 @@ func TestBentoY0To2HeaderAlignmentAndAccordionFolding(t *testing.T) {
 	if strings.Count(row0, "╭") < 3 {
 		t.Fatalf("row 0 missing 3 aligned top card corners: %q", row0)
 	}
-	assertContainsAll(t, "row 1", row1, "SPACES", " <<  ", " claude  × ", " >> ", "FILES")
+	assertContainsAll(t, "row 1", row1, "SPACES", " <<  ", " 2:claude  × ", " >> ", "FILES")
 	if strings.Contains(row1, "<< │") || strings.Contains(row1, "│ >>") {
 		t.Fatalf("TabBar toggles must not have │ vertical borders: %q", row1)
 	}
