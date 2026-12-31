@@ -26,10 +26,20 @@ Guide for coding agents contributing to **ship** v2 (`module github.com/jmmarana
 
 ---
 
-## TUI Design Specs (Mandatory for Modal & Tab Work)
+## TUI Design Specs & Consistency Rubrics (Mandatory for TUI Work)
 
-- [`specs/tui/modal.md`](specs/tui/modal.md) — Canonical modal frame, borders, spacers, `+2` item indentation, highlight span alignment, scrollbars, identity-safe mouse handling, contrast, and async rollback rules.
-- [`specs/tui/tabs.md`](specs/tui/tabs.md) — Canonical tabbed-modal header, borderless tab strip, `hubTabsSpan` highlight alignment, tab switching shortcuts, and state isolation rules.
+All canonical TUI design specifications under `specs/tui/` double as evaluable consistency rubrics:
+
+- [`specs/tui/modal.md`](specs/tui/modal.md) — Modal frame, borders, unified `padX = 1` content rail, spacers, `+2` item indent, scrollbars, identity-safe mouse handling, contrast, and async rollback rules.
+- [`specs/tui/tabs.md`](specs/tui/tabs.md) — Tabbed-modal borderless tab strip, `hubTabsSpan` alignment, tab switching shortcuts, and state isolation rules.
+- [`specs/tui/pane.md`](specs/tui/pane.md) — Bento pane cards, focus/dimming, `NodeStack` union headers (`s1:name`), split dividers, Kitty graphics clipping/occlusion, and `scroll_mode`.
+- [`specs/tui/sidebar.md`](specs/tui/sidebar.md) — `SPACES`, `HERD`, `FILES`, `CHANGES`, grouped `+2` indent, display-only spacers, `listScroll`, `Esc`/`q` dismiss, and mobile bottom bar.
+- [`specs/tui/tab.md`](specs/tui/tab.md) — Workspace tab bar (3-row/1-row responsive chrome, `1:name` labels, `<<`/`>>` toggles, zoom/close/`+`).
+- [`specs/tui/theme-and-contrast.md`](specs/tui/theme-and-contrast.md) — Semantic color tokens, Omarchy themes, contrast floors (`>= 4.5` / `>= 3.0`), `icon_style`, and border styles.
+- [`specs/tui/viewer-and-diff.md`](specs/tui/viewer-and-diff.md) — `FILE VIEWER` & `DIFF VIEWER` rendering, unwrapped horizontal scrollbars, `/` search, multi-file review comments, and `?2004h` Send guard.
+- [`specs/tui/statusbar-and-toasts.md`](specs/tui/statusbar-and-toasts.md) — Desktop status bar, modal status bars, and floating toast contrast/occlusion rules.
+- [`specs/tui/input-and-mouse.md`](specs/tui/input-and-mouse.md) — Event priority stack, Kitty CSI-u / `ShiftedCode` / lock-bit rules, `HitMap` Z-order, and `?1016h` SGR-Pixel passthrough.
+- [`specs/tui/responsive.md`](specs/tui/responsive.md) — Viewport breakpoint matrix (`>= 140`, `110..139`, `80..109`, `< 80`, tiny `40x5`/`60x6`) and mobile preference preservation.
 
 ---
 
