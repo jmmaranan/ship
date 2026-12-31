@@ -155,3 +155,90 @@ func TestMultiMemberStackStillRendersHeaderStrip(t *testing.T) {
 		t.Fatalf("2-member stack header missing member pills: %q", hdrRow)
 	}
 }
+
+func TestNestedOneChildStackInsideOuterStackHeaderAndCycle(t *testing.T) {
+	// Issue #4: stack[stack[B], X] must preserve the outer stack header and CycleStack.
+	doc := ship.LayoutDoc{Spaces: []ship.Space{{
+		ID:   "sp1",
+		Name: "work",
+		Tabs: []ship.Tab{{
+			ID:   "tb1",
+			Name: "1",
+			Root: &ship.Node{
+				ID:         "st_outer",
+				Type:       ship.NodeStack,
+				Active:     "st_inner",
+				FocusOrder: []string{"st_inner", "nx"},
+				Children: []*ship.Node{
+					{
+						ID:         "st_inner",
+						Type:       ship.NodeStack,
+						Active:     "nb",
+						FocusOrder: []string{"nb"},
+						Children: []*ship.Node{
+							{ID: "nb", Type: ship.NodeBlock, Content: &ship.NodeContent{Terminal: "tb"}},
+						},
+					},
+					{ID: "nx", Type: ship.NodeBlock, Content: &ship.NodeContent{Terminal: "tx"}},
+				},
+			},
+		}},
+	}}}
+	a := seedStackDocApp(t, &doc, []ship.Terminal{
+		{Address: "tb", State: "live", Argv: []string{"bash"}},
+		{Address: "tx", State: "live", Argv: []string{"zsh"}},
+	})
+	paneArea := a.currentBentoLayout().panes
+	tiles, _ := a.session.SolveActiveTabSeam(toShipRect(paneArea))
+	if len(tiles) != 1 || tiles[0].StackNodeID != "st_outer" {
+		t.Fatalf("nested 1-child stack lost outer StackNodeID: %+v", tiles)
+	}
+	groups, hdrOwned := buildStackGroups(tiles)
+	if len(groups) != 1 || !hdrOwned["nb"] {
+		t.Fatalf("expected outer stack header owning nb: groups=%+v hdrOwned=%v", groups, hdrOwned)
+	}
+	hdrRow := drawnRowSlice(a, paneArea.Min.Y, paneArea.Min.X, paneArea.Max.X)
+	if !strings.Contains(hdrRow, "s1:") || !strings.Contains(hdrRow, "s2:") {
+		t.Fatalf("outer stack header missing s1/s2 pills for stack[stack[B], X]: %q", hdrRow)
+	}
+	if _, err := a.dispatchAction("stack_next", nil); err != nil {
+		t.Fatalf("stack_next error: %v", err)
+	}
+	if got := a.activeTerminalAddr(); got != "tx" {
+		t.Fatalf("stack_next from nested 1-child stack focused %q, want tx", got)
+	}
+	if _, err := a.dispatchAction("stack_next", nil); err != nil {
+		t.Fatalf("stack_next wrap error: %v", err)
+	}
+	if got := a.activeTerminalAddr(); got != "tb" {
+		t.Fatalf("stack_next wrap focused %q, want tb", got)
+	}
+}
+
+func TestSingleChildStackScrollSearchPaneInnerMatchesCard(t *testing.T) {
+	doc := ship.LayoutDoc{Spaces: []ship.Space{{
+		ID:   "sp1",
+		Name: "work",
+		Tabs: []ship.Tab{{
+			ID:   "tb1",
+			Name: "1",
+			Root: &ship.Node{
+				ID:     "st1",
+				Type:   ship.NodeStack,
+				Active: "n1",
+				Children: []*ship.Node{
+					{ID: "n1", Type: ship.NodeBlock, Content: &ship.NodeContent{Terminal: "t1"}},
+				},
+			},
+		}},
+	}}}
+	a := seedStackDocApp(t, &doc, []ship.Terminal{{Address: "t1", State: "live", Argv: []string{"bash"}}})
+	paneArea := a.currentBentoLayout().panes
+	tiles, _ := a.session.SolveActiveTabSeam(toShipRect(paneArea))
+	_, wantInner := paneCardInner(toUVRect(tiles[0].Rect), false)
+	m := &scrollSearchModal{app: a, addr: "t1"}
+	gotInner, ok := m.paneInner()
+	if !ok || gotInner != wantInner {
+		t.Fatalf("scrollSearchModal.paneInner() = (%v, %v), want (%v, true)", gotInner, ok, wantInner)
+	}
+}

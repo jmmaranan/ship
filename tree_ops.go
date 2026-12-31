@@ -73,9 +73,10 @@ func StackNode(root *Node, targetID, stackID string, newLeaf *Node) (*Node, erro
 		return root, nil
 	}
 	newLeaf.Size = clearSizeKeepingExtra(newLeaf.Size)
-	if parent != nil && parent.Type == NodeStack {
-		idx := childIndex(parent, target.ID)
-		parent.Children = slices.Insert(parent.Children, idx+1, newLeaf)
+	if stackIdx := findEffectiveStackIndex(path, false); stackIdx >= 0 {
+		stack := path[stackIdx]
+		idx := childIndex(stack, path[stackIdx+1].ID)
+		stack.Children = slices.Insert(stack.Children, idx+1, newLeaf)
 		root.RecordFocus(newLeaf.ID)
 		return root, nil
 	}
@@ -91,18 +92,20 @@ func StackNode(root *Node, targetID, stackID string, newLeaf *Node) (*Node, erro
 	return root, nil
 }
 
-// UnstackNode converts the nearest enclosing NodeStack of targetID (or targetID itself)
-// back into tiled panes.
+// UnstackNode converts the nearest effective enclosing NodeStack of targetID
+// (or targetID itself) back into tiled panes, skipping 1-child wrappers when an
+// enclosing contiguous multi-child NodeStack exists.
 func UnstackNode(root *Node, targetID string) (*Node, bool) {
 	path := findNodePath(root, targetID)
 	if len(path) == 0 {
 		return root, false
 	}
-	stackIdxInPath := findNearestStackIndex(path)
+	stackIdxInPath := findEffectiveStackIndex(path, true)
 	if stackIdxInPath < 0 {
 		return root, false
 	}
 	stack := path[stackIdxInPath]
+	unwrapSingleChildStacks(stack)
 	if stackIdxInPath == 0 {
 		stack.Type = NodeRow
 		stack.Active = ""
@@ -421,13 +424,26 @@ func CycleStack(root *Node, focusedID string, delta int) string {
 	}
 	for i := len(path) - 2; i >= 0; i-- {
 		anc := path[i]
-		if anc.Type != NodeStack || len(anc.Children) == 0 {
+		if anc.Type != NodeStack {
 			continue
 		}
-		curIdx := childIndex(anc, path[i+1].ID)
-		n := len(anc.Children)
+		children := make([]*Node, 0, len(anc.Children))
+		curIdx := -1
+		for _, c := range anc.Children {
+			if c == nil {
+				continue
+			}
+			if c.ID == path[i+1].ID {
+				curIdx = len(children)
+			}
+			children = append(children, c)
+		}
+		if len(children) < 2 || curIdx < 0 {
+			continue
+		}
+		n := len(children)
 		nextIdx := ((curIdx+delta)%n + n) % n
-		leaf := anc.Children[nextIdx].DescendFocus()
+		leaf := children[nextIdx].DescendFocus()
 		if leaf == nil {
 			return ""
 		}
@@ -437,13 +453,87 @@ func CycleStack(root *Node, focusedID string, delta int) string {
 	return ""
 }
 
-func findNearestStackIndex(path []*Node) int {
-	for i := len(path) - 1; i >= 0; i-- {
-		if path[i].Type == NodeStack {
+// findEffectiveStackIndex walks upward along path to resolve the effective
+// NodeStack. For StackNode (includeTarget == false) it stops immediately at
+// any non-NodeStack ancestor so stacks inside a split never jump across the
+// split. For UnstackNode (includeTarget == true) it skips non-NodeStack nodes
+// until the first NodeStack is found, then walks contiguous NodeStack ancestors
+// to pick the nearest one with >= 2 non-nil children (falling back to the
+// innermost 1-child wrapper when no enclosing multi-child stack exists).
+func findEffectiveStackIndex(path []*Node, includeTarget bool) int {
+	start := len(path) - 2
+	if includeTarget {
+		start = len(path) - 1
+	}
+	best := -1
+	for i := start; i >= 0; i-- {
+		anc := path[i]
+		if anc.Type != NodeStack {
+			if includeTarget && best < 0 {
+				continue
+			}
+			break
+		}
+		if best < 0 {
+			best = i
+		}
+		if nonNilChildCount(anc) >= 2 {
 			return i
 		}
 	}
-	return -1
+	return best
+}
+
+func nonNilChildCount(n *Node) int {
+	count := 0
+	for _, c := range n.Children {
+		if c != nil {
+			count++
+		}
+	}
+	return count
+}
+
+func firstNonNilChild(n *Node) *Node {
+	for _, c := range n.Children {
+		if c != nil {
+			return c
+		}
+	}
+	return nil
+}
+
+func unwrapSingleChildStacks(stack *Node) {
+	for i, c := range stack.Children {
+		unwrapped := unwrapSingleChildStack(c)
+		if unwrapped == c {
+			continue
+		}
+		oldID := c.ID
+		stack.Children[i] = unwrapped
+		replaceSingleFocusID(stack, oldID, unwrapped.ID)
+	}
+	stack.SyncFocusOrder()
+}
+
+func unwrapSingleChildStack(c *Node) *Node {
+	if c == nil || c.Type != NodeStack || !canUnwrapWrapper(c) {
+		return c
+	}
+	mergedSize := cloneNodeSize(c.Size)
+	cur := c
+	for cur.Type == NodeStack && canUnwrapWrapper(cur) && nonNilChildCount(cur) == 1 {
+		next := firstNonNilChild(cur)
+		if next == nil {
+			break
+		}
+		mergedSize = mergeUnwrappedSize(mergedSize, next.Size)
+		cur = next
+	}
+	if cur != c {
+		cur.Size = mergedSize
+	}
+	return cur
 }
 
 func replaceInParentOrRoot(root, parent *Node, oldID string, replacement *Node) *Node {

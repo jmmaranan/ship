@@ -271,6 +271,211 @@ func TestStackUnstackAndCycle(t *testing.T) {
 	}
 }
 
+func TestCycleStackSkipsNestedSingleChildStack(t *testing.T) {
+	t.Parallel()
+
+	// stack[stack[B], X] (repro from GitHub issue #4).
+	root := &ship.Node{
+		ID:         "st-outer",
+		Type:       ship.NodeStack,
+		Active:     "st-inner",
+		FocusOrder: []string{"st-inner", "nx"},
+		Children: []*ship.Node{
+			{
+				ID:         "st-inner",
+				Type:       ship.NodeStack,
+				Active:     "nb",
+				FocusOrder: []string{"nb"},
+				Children:   []*ship.Node{leaf("nb", "tb")},
+			},
+			leaf("nx", "tx"),
+		},
+	}
+	if got := ship.CycleStack(root, "nb", 1); got != "nx" || root.Active != "nx" {
+		t.Fatalf("CycleStack(+1) from nested 1-child stack = (%q, active=%q), want nx", got, root.Active)
+	}
+	if got := ship.CycleStack(root, "nx", 1); got != "nb" || root.Active != "st-inner" {
+		t.Fatalf("CycleStack(+1) wrap back into nested stack = (%q, active=%q), want (nb, st-inner)", got, root.Active)
+	}
+	if got := ship.CycleStack(root, "nb", -1); got != "nx" || root.Active != "nx" {
+		t.Fatalf("CycleStack(-1) from nested 1-child stack = (%q, active=%q), want nx", got, root.Active)
+	}
+}
+
+func TestStackAndUnstackOnNestedSingleChildStacks(t *testing.T) {
+	t.Parallel()
+
+	// (a) stack[stack[B], X] + focus B + StackNode(new) inserts into outer stack after inner wrapper.
+	root := &ship.Node{
+		ID:         "st-outer",
+		Type:       ship.NodeStack,
+		Active:     "st-inner",
+		FocusOrder: []string{"st-inner", "nx"},
+		Children: []*ship.Node{
+			{
+				ID:         "st-inner",
+				Type:       ship.NodeStack,
+				Active:     "nb",
+				FocusOrder: []string{"nb"},
+				Children:   []*ship.Node{leaf("nb", "tb")},
+			},
+			leaf("nx", "tx"),
+		},
+	}
+	root = mustStack(t, root, "nb", "st-unused", leaf("nnew", "tnew"))
+	if len(root.Children) != 3 || root.Children[0].ID != "st-inner" || root.Children[1].ID != "nnew" || root.Children[2].ID != "nx" {
+		t.Fatalf("StackNode on nested 1-child stack misplaced new leaf: %+v", root.Children)
+	}
+	if root.Active != "nnew" {
+		t.Fatalf("outer stack active = %q, want nnew", root.Active)
+	}
+	if got := ship.CycleStack(root, "nb", 1); got != "nnew" {
+		t.Fatalf("CycleStack(+1) from nb = %q, want nnew", got)
+	}
+	if got := ship.CycleStack(root, "nnew", 1); got != "nx" {
+		t.Fatalf("CycleStack(+1) from nnew = %q, want nx", got)
+	}
+	if got := ship.CycleStack(root, "nx", 1); got != "nb" {
+		t.Fatalf("CycleStack(+1) wrap from nx = %q, want nb", got)
+	}
+
+	// (b) stack[stack[B], X] + UnstackNode(B) unstacks outer stack in one press and unwraps 1-child wrapper.
+	assertUnstackNestedOuter(t)
+
+	// (c) Standalone stack[B] keeps working for both StackNode(new) and UnstackNode.
+	assertStandaloneSingleChildStackOps(t)
+
+	// (d) Deeper nesting stack[stack[stack[B]], X] with nil entries.
+	assertDeepNestedSingleChildStackOps(t)
+
+	// (e) Split boundary stops contiguous walk: stOuter[row[stSolo[B], C], X] targets stSolo.
+	assertSplitStopsStackWalk(t)
+}
+
+func assertUnstackNestedOuter(t *testing.T) {
+	t.Helper()
+	nested := &ship.Node{
+		ID:         "st-outer",
+		Type:       ship.NodeStack,
+		Active:     "st-inner",
+		FocusOrder: []string{"st-inner", "nx"},
+		Children: []*ship.Node{
+			{
+				ID:         "st-inner",
+				Type:       ship.NodeStack,
+				Active:     "nb",
+				FocusOrder: []string{"nb"},
+				Children:   []*ship.Node{leaf("nb", "tb")},
+			},
+			leaf("nx", "tx"),
+		},
+	}
+	unstacked, ok := ship.UnstackNode(nested, "nb")
+	if !ok || unstacked.Type != ship.NodeRow || len(unstacked.Children) != 2 {
+		t.Fatalf("UnstackNode on nested 1-child stack = (%+v, %v), want NodeRow with 2 children", unstacked, ok)
+	}
+	if unstacked.Children[0].ID != "nb" || unstacked.Children[1].ID != "nx" {
+		t.Fatalf("UnstackNode left 1-child wrapper behind: [%s, %s], want [nb, nx]", unstacked.Children[0].ID, unstacked.Children[1].ID)
+	}
+	if unstacked.FocusOrder[0] != "nb" {
+		t.Fatalf("UnstackNode lost focus on nb: FocusOrder=%v", unstacked.FocusOrder)
+	}
+}
+
+func assertStandaloneSingleChildStackOps(t *testing.T) {
+	t.Helper()
+	solo := mustStack(t, leaf("nb", "tb"), "nb", "st-solo", nil)
+	solo, err := ship.StackNode(solo, "nb", "st-unused", nil)
+	if err != nil || solo.ID != "st-solo" || len(solo.Children) != 1 {
+		t.Fatalf("StackNode(nil) on standalone 1-child stack = (%+v, %v), want idempotent no-op", solo, err)
+	}
+	// Standalone root stack[B]: UnstackNode converts the root stack to NodeRow[B]
+	// (preserving Flatten's root container invariant, with zero NodeStack left).
+	soloUnstacked, ok := ship.UnstackNode(solo, "nb")
+	if !ok || soloUnstacked.Type != ship.NodeRow || len(soloUnstacked.Children) != 1 || soloUnstacked.Children[0].ID != "nb" {
+		t.Fatalf("UnstackNode on standalone stack[B] = (%+v, %v), want NodeRow[nb]", soloUnstacked, ok)
+	}
+	if _, again := ship.UnstackNode(soloUnstacked, "nb"); again {
+		t.Fatal("second UnstackNode on standalone row[nb] should be a no-op")
+	}
+	solo2 := mustStack(t, leaf("nb", "tb"), "nb", "st-solo2", nil)
+	solo2 = mustStack(t, solo2, "nb", "st-unused", leaf("nnew", "tnew"))
+	if solo2.ID != "st-solo2" || len(solo2.Children) != 2 {
+		t.Fatalf("StackNode(new) on standalone stack[B] = %+v, want [nb, nnew] in st-solo2", solo2)
+	}
+}
+
+func assertDeepNestedSingleChildStackOps(t *testing.T) {
+	t.Helper()
+	deep := &ship.Node{
+		ID:         "st-outer",
+		Type:       ship.NodeStack,
+		Active:     "st-mid",
+		FocusOrder: []string{"st-mid", "nx"},
+		Children: []*ship.Node{
+			nil,
+			{
+				ID:         "st-mid",
+				Type:       ship.NodeStack,
+				Active:     "st-in",
+				FocusOrder: []string{"st-in"},
+				Children: []*ship.Node{
+					nil,
+					{
+						ID:         "st-in",
+						Type:       ship.NodeStack,
+						Active:     "nb",
+						FocusOrder: []string{"nb"},
+						Children:   []*ship.Node{leaf("nb", "tb")},
+					},
+				},
+			},
+			leaf("nx", "tx"),
+		},
+	}
+	deep = mustStack(t, deep, "nb", "st-unused", leaf("nnew", "tnew"))
+	if deep.ID != "st-outer" || deep.Active != "nnew" || deep.Children[2].ID != "nnew" {
+		t.Fatalf("StackNode on deep nested 1-child stack failed: %+v", deep)
+	}
+	deepUn, ok := ship.UnstackNode(deep, "nb")
+	if !ok || deepUn.Type != ship.NodeRow || len(deepUn.Children) != 3 {
+		t.Fatalf("UnstackNode on deep nested stack = (%+v, %v), want NodeRow with 3 non-nil children", deepUn, ok)
+	}
+	if deepUn.Children[0].ID != "nb" || deepUn.Children[1].ID != "nnew" || deepUn.Children[2].ID != "nx" {
+		t.Fatalf("UnstackNode deep left wrapper: [%s, %s, %s]", deepUn.Children[0].ID, deepUn.Children[1].ID, deepUn.Children[2].ID)
+	}
+}
+
+func assertSplitStopsStackWalk(t *testing.T) {
+	t.Helper()
+	withSplit := &ship.Node{
+		ID:     "st-outer",
+		Type:   ship.NodeStack,
+		Active: "row1",
+		Children: []*ship.Node{
+			{
+				ID:   "row1",
+				Type: ship.NodeRow,
+				Children: []*ship.Node{
+					{
+						ID:       "st-solo",
+						Type:     ship.NodeStack,
+						Active:   "nb",
+						Children: []*ship.Node{leaf("nb", "tb")},
+					},
+					leaf("nc", "tc"),
+				},
+			},
+			leaf("nx", "tx"),
+		},
+	}
+	withSplit = mustStack(t, withSplit, "nb", "st-unused", leaf("nnew", "tnew"))
+	soloBranch := withSplit.Children[0].Children[0]
+	if soloBranch.ID != "st-solo" || len(soloBranch.Children) != 2 {
+		t.Fatalf("StackNode crossed NodeRow boundary: outer=%+v solo=%+v", withSplit.Children, soloBranch)
+	}
+}
+
 func TestRemoveBackgroundDoesNotStealFocus(t *testing.T) {
 	t.Parallel()
 

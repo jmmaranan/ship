@@ -83,19 +83,25 @@ func InsertOrWrapSplit(root *Node, targetID string, axis NodeType, wrapperID str
 
 // StackNode stacks newLeaf onto targetID:
 //   - If newLeaf == nil: converts targetID into a 1-child NodeStack{ID: stackID} inheriting
-//     target.Size (no-op if targetID's parent is already a single-child NodeStack).
-//   - If targetID's parent is already Type == NodeStack: inserts newLeaf after targetID in
-//     that NodeStack.
+//     target.Size (no-op if targetID is a NodeStack or its parent is already a NodeStack).
+//   - If targetID has a contiguous enclosing NodeStack (skipping 1-child wrappers when a
+//     contiguous multi-child NodeStack exists, stopping at any non-NodeStack split): inserts
+//     newLeaf after the direct child of that stack along path and calls RecordFocus(newLeaf.ID).
 //   - Otherwise replaces targetID with NodeStack{ID: stackID, Size: target.Size,
 //     Children: [target, newLeaf]} and calls RecordFocus(newLeaf.ID).
 func StackNode(root *Node, targetID, stackID string, newLeaf *Node) (*Node, error)
 
-// UnstackNode converts the nearest enclosing NodeStack of targetID (or targetID itself if
-// Type == NodeStack) back into tiled panes:
+// UnstackNode converts the nearest effective enclosing NodeStack of targetID (or targetID
+// itself if Type == NodeStack) back into tiled panes:
+//   - Walks upward past non-NodeStack ancestors until the first NodeStack is found, then
+//     skips contiguous 1-child NodeStack wrappers whenever an enclosing multi-child NodeStack
+//     exists (falling back to the innermost 1-child wrapper for standalone stack[B]).
+//   - Unwraps nested 1-child NodeStack wrappers inside stack.Children when canUnwrapWrapper
+//     holds, merging Size.Extra via mergeUnwrappedSize and updating FocusOrder/Active.
 //   - If the stack has a split parent (NodeRow or NodeColumn), splices the stack's children
 //     into the parent at the stack's position, scaling weights by the stack's share.
-//   - If the stack is the tab root, converts its Type to NodeRow (or unwraps if 1 child)
-//     and runs FixWeights + Flatten.
+//   - If the stack is the tab root, converts its Type to NodeRow and runs FixWeights + Flatten
+//     (preserving Flatten's root container invariant).
 func UnstackNode(root *Node, targetID string) (*Node, bool)
 
 // RemoveNode removes targetID from root, keeping currentFocusID whenever it remains valid
@@ -125,9 +131,10 @@ func Flatten(root *Node) *Node
 // at childIdx±1 and descending neighbor.DescendFocus(). Returns "" if at the boundary.
 func Navigate(root *Node, focusedID string, dir NavDir) string
 
-// CycleStack steps delta (+1 next, -1 prev, wrapping modulo len(Children)) across the
-// spatial Children of the nearest enclosing NodeStack of focusedID, descends DescendFocus(),
-// records focus on root, and returns the newly active leaf ID ("" if not inside a stack).
+// CycleStack steps delta (+1 next, -1 prev, wrapping modulo non-nil child count) across
+// the spatial Children of the nearest enclosing NodeStack with >= 2 non-nil children of
+// focusedID, descends DescendFocus(), records focus on root, and returns the newly active
+// leaf ID ("" if not inside a multi-child stack).
 func CycleStack(root *Node, focusedID string, delta int) string
 ```
 
@@ -176,9 +183,9 @@ For a `NodeRow` (splitting `viewport.W` along X) or `NodeColumn` (splitting `vie
    - Because `extraEnd` is monotonically non-decreasing with `extraEnd_{N-1} == rem`, **every child gets `size_i >= 1` AND `sum(size_i) + (N-1)*div == totalSpan` identically** with zero post-hoc clamp overflow.
    - Between `child[i]` and `child[i+1]` (when `div > 0`), emit `SplitDivider{ParentID: n.ID, Index: i, Axis: n.Type, Rect: divRect, SpanCells: avail}`.
 4. **`NodeStack` projection:**
-   - Collect `members = [c.ID for c in n.Children]`.
+   - Collect `members = [c.ID for c in n.Children if c != nil]`.
    - Select `active = n.ActiveChild()`.
-   - Recurse into `active` using the stack's full `Rect`, setting `StackNodeID`, `StackMembers`, and `ActiveID` on every `TilePlacement` belonging to that stack so `tui/` can compute the stack header bar bounds as their union rect. Inactive children produce zero `TilePlacement`s.
+   - When `len(members) >= 2`, recurse into `active` using the stack's full `Rect` and replace the propagated context with `StackNodeID = n.ID`, `StackMembers = members`, and `ActiveID = active.ID` so `tui/` can compute the stack header bar bounds as their union rect. When `len(members) <= 1`, preserve the enclosing stack context unchanged (so standalone 1-child stacks carry empty stack metadata and nested 1-child stacks inside a larger `NodeStack` do not shadow the outer stack header). Inactive children produce zero `TilePlacement`s.
 5. **Leaf `NodeBlock` output:**
    - Emit `TilePlacement{NodeID: n.ID, TerminalAddr: QualifyAddr(termID, opts.Machine), Rect: rect, StackNodeID: ..., StackMembers: ..., ActiveID: ...}` (where `TerminalAddr` is `""` for non-terminal `herdr-app` blocks).
 

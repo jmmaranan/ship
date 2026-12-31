@@ -86,7 +86,7 @@ func solveNode(
 	case NodeBlock:
 		*tiles = append(*tiles, buildTilePlacement(n, rect, cfg.machine, stack))
 	case NodeStack:
-		solveStack(n, rect, cfg, tiles, dividers)
+		solveStack(n, rect, cfg, stack, tiles, dividers)
 	case NodeRow, NodeColumn:
 		solveSplit(n, rect, cfg, stack, tiles, dividers)
 	}
@@ -96,6 +96,7 @@ func solveStack(
 	n *Node,
 	rect Rect,
 	cfg solveCfg,
+	stack stackContext,
 	tiles *[]TilePlacement,
 	dividers *[]SplitDivider,
 ) {
@@ -109,10 +110,16 @@ func solveStack(
 			members = append(members, c.ID)
 		}
 	}
-	ctx := stackContext{
-		nodeID:   n.ID,
-		members:  members,
-		activeID: active.ID,
+	// Preserve any enclosing stack context when this stack has <= 1 member so
+	// standalone 1-child stacks carry empty stack metadata and nested 1-child
+	// stacks inside a larger NodeStack do not shadow the outer stack header.
+	ctx := stack
+	if len(members) >= 2 {
+		ctx = stackContext{
+			nodeID:   n.ID,
+			members:  members,
+			activeID: active.ID,
+		}
 	}
 	solveNode(active, rect, cfg, ctx, tiles, dividers)
 }

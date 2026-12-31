@@ -110,6 +110,53 @@ func TestSolveRectsZoomAndNestedStacks(t *testing.T) {
 	}
 }
 
+func TestSolveRectsNestedAndStandaloneSingleChildStack(t *testing.T) {
+	t.Parallel()
+
+	vp := ship.Rect{X: 0, Y: 0, W: 80, H: 24}
+
+	// Standalone 1-child NodeStack leaves StackNodeID empty (no orphan header).
+	standalone := &ship.Node{
+		ID:     "st-solo",
+		Type:   ship.NodeStack,
+		Active: "b1",
+		Children: []*ship.Node{
+			{ID: "b1", Type: ship.NodeBlock, Content: &ship.NodeContent{Terminal: "t1"}},
+		},
+	}
+	soloTiles, _ := ship.SolveRects(standalone, vp, ship.SolveOptions{})
+	if len(soloTiles) != 1 || soloTiles[0].StackNodeID != "" || len(soloTiles[0].StackMembers) != 0 {
+		t.Fatalf("standalone 1-child stack leaked stack metadata: %+v", soloTiles)
+	}
+
+	// Nested 1-child NodeStack inside a 2-child NodeStack: stack[stack[B], X].
+	// Inner 1-child stack must NOT shadow the outer stack context.
+	nested := &ship.Node{
+		ID:     "st-outer",
+		Type:   ship.NodeStack,
+		Active: "st-inner",
+		Children: []*ship.Node{
+			{
+				ID:     "st-inner",
+				Type:   ship.NodeStack,
+				Active: "nb",
+				Children: []*ship.Node{
+					{ID: "nb", Type: ship.NodeBlock, Content: &ship.NodeContent{Terminal: "tb"}},
+				},
+			},
+			{ID: "nx", Type: ship.NodeBlock, Content: &ship.NodeContent{Terminal: "tx"}},
+		},
+	}
+	tiles, divs := ship.SolveRects(nested, vp, ship.SolveOptions{})
+	if len(tiles) != 1 || len(divs) != 0 {
+		t.Fatalf("nested stack got %d tiles, %d divs; want 1, 0", len(tiles), len(divs))
+	}
+	wantMembers := []string{"st-inner", "nx"}
+	if tiles[0].StackNodeID != "st-outer" || tiles[0].ActiveID != "st-inner" || !reflect.DeepEqual(tiles[0].StackMembers, wantMembers) {
+		t.Fatalf("nested 1-child stack shadowed outer stack: %+v", tiles[0])
+	}
+}
+
 func TestSolveRectsFixedPxFirstAndTightViewports(t *testing.T) {
 	t.Parallel()
 
