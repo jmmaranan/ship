@@ -73,6 +73,8 @@ func (in *inputState) handleEvent(ev uv.Event) {
 		in.handleCellOrPixelEvent(e)
 	case uv.KittyGraphicsEvent:
 		a.comp.handleKittyProbeReply(&e)
+	case uv.ModeReportEvent:
+		a.comp.handleModeReport(&e)
 	case uv.FocusEvent:
 		a.comp.uiDirty = true
 		in.handleFocusChange(true)

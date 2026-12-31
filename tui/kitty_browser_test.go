@@ -10,6 +10,7 @@ import (
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
 
 	"github.com/jmmaranan/ship"
@@ -119,6 +120,7 @@ func TestOuterPixelMouseAndHorizontalWheelAndPrefixRelease(t *testing.T) {
 	waitCond(t, 2*time.Second, func() bool { return len(core.Streams()) >= 1 }, "attached")
 
 	stream := core.Streams()[0]
+	hb.send(uv.ModeReportEvent{Mode: ansi.DECMode(1016), Value: ansi.ModeReset})
 	hb.send(uv.CellSizeEvent{Width: 10, Height: 20})
 	stream.PushData([]byte("\x1b[?1003h\x1b[?1016h"))
 	waitCond(t, 2*time.Second, func() bool {

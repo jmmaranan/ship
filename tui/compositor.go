@@ -32,6 +32,7 @@ type outerCompositor struct {
 	gfxNeedsRehydrate bool
 	uiDirty           bool
 	lastRenderAt      time.Time
+	caps              outerCaps
 }
 
 func (c *outerCompositor) cellPixels() (w, h uint32) {
@@ -102,7 +103,10 @@ func (c *outerCompositor) teardown() {
 			_, _ = c.scr.WriteString("\x1b_Ga=d,d=A,q=2\x1b\\")
 		}
 	}
-	_, _ = c.scr.WriteString("\x1b[?2027l\x1b[?1004l\x1b[0 q\x1b]112\x07\x1b[?25h")
+	if mode2027 := c.caps.teardownMode2027(); mode2027 != "" {
+		_, _ = c.scr.WriteString(mode2027)
+	}
+	_, _ = c.scr.WriteString("\x1b[?1004l\x1b[0 q\x1b]112\x07\x1b[?25h")
 	c.scr.ShowCursor()
 	c.scr.Reset()
 	_ = c.scr.Flush()
@@ -129,6 +133,7 @@ func (c *outerCompositor) handleWindowResize(w, h int) {
 	c.justResized = true
 	c.gfxNeedsRehydrate = true
 	c.uiDirty = true
+	c.caps.invalidateReanchor()
 	c.gfx.clearPrevPlacements()
 	c.app.timers.armResize()
 }
@@ -186,6 +191,18 @@ func (c *outerCompositor) handleKittyShmReply(okPayload bool) {
 	}
 }
 
+func (c *outerCompositor) handleModeReport(ev *uv.ModeReportEvent) {
+	pixelChanged, graphemeChanged := c.caps.handleModeReport(ev)
+	if pixelChanged {
+		c.updateMouseMode()
+		c.app.loop.markFrameDirty()
+	}
+	if graphemeChanged {
+		c.uiDirty = true
+		c.app.loop.markFrameDirty()
+	}
+}
+
 func (c *outerCompositor) updateMouseMode() {
 	if !c.app.cfg.Mouse {
 		return
@@ -193,7 +210,7 @@ func (c *outerCompositor) updateMouseMode() {
 	wantAny, wantPixel := false, false
 	if rt := c.app.activeRuntime(); rt != nil {
 		wantAny = rt.vt.MouseAnyMotionEnabled()
-		wantPixel = rt.vt.MousePixelEnabled()
+		wantPixel = rt.vt.MousePixelEnabled() && c.caps.pixelMouseSupported()
 	}
 	if wantAny != c.outerMouseAny {
 		c.outerMouseAny = wantAny
@@ -375,6 +392,7 @@ func (c *outerCompositor) renderOuterScreen(justResized, rehydrateNow bool, preG
 		c.cursorSaved = false
 		c.lastCursor = cursorSnapshot{}
 		c.scr.Render()
+		c.caps.writeReanchor(c.scr, c.width, c.height, true)
 		if rehydrateNow {
 			c.gfxNeedsRehydrate = false
 			if len(preGfx) > 0 {
@@ -391,6 +409,7 @@ func (c *outerCompositor) renderOuterScreen(justResized, rehydrateNow bool, preG
 		_, _ = c.scr.Write(preGfx)
 	}
 	c.scr.Render()
+	c.caps.writeReanchor(c.scr, c.width, c.height, false)
 	if rehydrateNow {
 		c.gfxNeedsRehydrate = false
 		if len(preGfx) > 0 {

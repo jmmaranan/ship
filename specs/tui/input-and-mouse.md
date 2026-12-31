@@ -74,7 +74,7 @@ Lock bits (`ModCapsLock | ModNumLock | ModScrollLock`) MUST never break plain sh
 
 - **Dynamic outer protocol sync (`updateMouseMode`):**
   - When `cfg.Mouse == false`, disables outer mouse tracking (`MouseModeNone`, `MouseEncodingSGR`).
-  - When `cfg.Mouse == true`, switches `MouseModeDrag` ↔ `MouseModeMotion` (`active.vt.MouseAnyMotionEnabled()`) and `MouseEncodingSGR` ↔ `MouseEncodingSGRPixel` (`active.vt.MousePixelEnabled()`).
+  - When `cfg.Mouse == true`, switches `MouseModeDrag` ↔ `MouseModeMotion` (`active.vt.MouseAnyMotionEnabled()`) and `MouseEncodingSGR` ↔ `MouseEncodingSGRPixel` (`active.vt.MousePixelEnabled() && outerCaps.pixelMouseSupported()`, gated on host DECRPM `?1016` confirming `ModeSet`, `ModeReset`, or `ModePermanentlySet`). Unanswered, `ModeNotRecognized`, and `ModePermanentlyReset` hosts stay on `MouseEncodingSGR`.
 - **Pixel-to-cell & pane-local pixel translation (`mouseCoords`, `encodePaneMouse`):**
   - Incoming `?1016h` pixel events convert to cell coordinates (`m.X / max(cellPxW, 1)`, `m.Y / max(cellPxH, 1)`) for all `HitMap` dispatch while preserving `(pxX, pxY)` (`hasPixel = true`).
   - Forwarding to a pane with `?1016h` enabled translates to pane-local pixels: `max(0, pxX - inner.Min.X*pw)` and `max(0, pxY - inner.Min.Y*ph)` (or cell-center `(cell - inner.Min)*px + px/2` when outer pixel data is absent).

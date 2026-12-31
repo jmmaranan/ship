@@ -170,13 +170,24 @@ func TestKittyShmValidationAndSecurity(t *testing.T) {
 	defer func() { _ = p.Close() }()
 	p.SetGraphicsShmEnabled(true)
 
-	encoded := base64.StdEncoding.EncodeToString([]byte(probeName))
+	queryName := probeName + "-q"
+	if err := vt.CreateLocalShmProbe(queryName, pngBuf.Bytes()); err != nil {
+		t.Fatalf("create query shm probe: %v", err)
+	}
+	t.Cleanup(func() { _ = vt.CleanupDroppedShm(queryName) })
+
+	encodedQuery := base64.StdEncoding.EncodeToString([]byte(queryName))
 	var reply string
 	p.SetGraphicsReplyHandler(func(b []byte) { reply = string(b) })
-	_, _ = p.Write([]byte("\x1b_Ga=q,t=s,i=1;" + encoded + "\x1b\\"))
+	_, _ = p.Write([]byte("\x1b_Ga=q,t=s,i=1;" + encodedQuery + "\x1b\\"))
 	if !strings.Contains(reply, "OK") {
 		t.Fatalf("shm query reply = %q, want OK", reply)
 	}
+	if _, err := os.Stat("/dev/shm/" + queryName); !os.IsNotExist(err) {
+		t.Fatalf("a=q,t=s left /dev/shm/%s behind (stat err=%v)", queryName, err)
+	}
+
+	encoded := base64.StdEncoding.EncodeToString([]byte(probeName))
 	_, _ = p.Write([]byte("\x1b_Ga=t,t=s,f=100,i=2;" + encoded + "\x1b\\"))
 	if len(sink.snapshot()) == 0 {
 		t.Fatalf("expected transmitted shm batch")

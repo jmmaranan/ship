@@ -256,6 +256,7 @@ func (g *kittyGraphics) handleQuery(kp *kittyParams, payload []byte) {
 			g.sendReply(kp, "ENOENT:"+err.Error())
 			return
 		}
+		_ = CleanupDroppedShm(name)
 		g.sendReply(kp, "OK")
 	case 't':
 		if !g.shmEnabled {

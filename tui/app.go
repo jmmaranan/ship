@@ -218,7 +218,7 @@ func (a *App) Run(ctx context.Context) (retErr error) {
 		vt.SweepDeadShmFiles()
 		_, _ = a.comp.scr.Write(a.comp.gfx.startProbes())
 	}
-	_, _ = a.comp.scr.WriteString("\x1b[?1004h\x1b[?2027h\x1b[16t")
+	_, _ = a.comp.scr.WriteString(startupModeSequences)
 	_ = a.comp.scr.Flush()
 
 	a.sync.startBootstrap() //nolint:contextcheck // background bootstrap uses App's bgCtx

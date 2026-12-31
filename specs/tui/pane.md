@@ -101,7 +101,7 @@ The top border row (`card.Min.Y`) embeds left and right insets separated by hori
 ## 5. Mouse Routing, Text Selection & SGR-Pixel (`?1016h`)
 
 ### 5.1 Click, Wheel & Mode Synchronization (`tui/input.go`, `tui/compositor.go`)
-- **Outer mouse mode sync (`updateMouseMode`):** Dynamically toggles outer `MouseModeDrag` ↔ `MouseModeMotion` (`MouseAnyMotionEnabled`) and `MouseEncodingSGR` ↔ `MouseEncodingSGRPixel` (`?1016h`, `MousePixelEnabled`) to match the active pane's VT state.
+- **Outer mouse mode sync (`updateMouseMode`):** Dynamically toggles outer `MouseModeDrag` ↔ `MouseModeMotion` (`MouseAnyMotionEnabled`) and `MouseEncodingSGR` ↔ `MouseEncodingSGRPixel` (`?1016h`, `MousePixelEnabled` **and** host DECRPM `?1016` confirming `ModeSet`, `ModeReset`, or `ModePermanentlySet`) to match the active pane's VT state.
 - **Left click vs. other buttons:** Left clicks check `HitMap.dispatchDragStart` first, then `dispatchClick`. Non-left buttons use `HitMap.paneAt` so right/middle clicks never activate ship chrome buttons.
 - **Pane focus on click:** Clicking inside a pane body stops inline panel editing, clears `panels.focus`, and focuses/mounts the clicked terminal.
 - **SGR-Pixel coordinate translation (`mouseCoords`, `encodePaneMouse`):**
