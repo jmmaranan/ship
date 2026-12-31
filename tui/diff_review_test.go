@@ -17,6 +17,9 @@ import (
 func initTestGitRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(repo); err == nil {
+		repo = resolved
+	}
 	run := func(args ...string) {
 		cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", repo}, args...)...) //nolint:gosec // G204: test git repo
 		cmd.Env = append(os.Environ(),

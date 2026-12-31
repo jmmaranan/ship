@@ -111,10 +111,6 @@ func CleanupOwnHostShm() int {
 	return 0
 }
 
-func readAndUnlinkTempImage(_, _ string, _, _ int, _ int64) ([]byte, error) {
-	return nil, errors.New("local temp file passthrough unsupported on darwin")
-}
-
 // CleanupDroppedShm unlinks a UID-verified POSIX shared-memory object on macOS.
 func CleanupDroppedShm(name string) error {
 	if _, err := inspectShmObject(name); err != nil {
