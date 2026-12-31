@@ -130,7 +130,11 @@ func (m *launcherModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv
 	fillRect(scr, bar, uv.Style{Fg: mp.headerAccentFg, Bg: mp.headerBg})
 	drawTextAt(scr, bar.Min.X+1, bar.Min.Y, bar.Dx()-2, truncateText(title, bar.Dx()-2), uv.Style{Fg: mp.headerAccentFg, Bg: mp.headerBg, Attrs: uv.AttrBold})
 
-	m.input.drawWithState(scr, uv.Rect(inner.Min.X+1, inner.Min.Y+2, max(1, inner.Dx()-2), 1), &mp, hits, &modalFilterBarOpts{
+	filterY, listTop := inner.Min.Y+2, inner.Min.Y+4
+	if inner.Dy() < 8 {
+		filterY, listTop = inner.Min.Y+1, inner.Min.Y+2
+	}
+	m.input.drawWithState(scr, uv.Rect(inner.Min.X+1, filterY, max(1, inner.Dx()-2), 1), &mp, hits, &modalFilterBarOpts{
 		prefix:      "Filter: ",
 		placeholder: "template or shell…",
 		active:      true,
@@ -143,7 +147,6 @@ func (m *launcherModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv
 		},
 	})
 
-	listTop := inner.Min.Y + 4
 	visible := modalListVisibleRows(inner.Max.Y, listTop)
 	m.drawList(scr, uv.Rect(inner.Min.X, listTop, inner.Dx(), visible), &mp, hits)
 	footer := "↑/↓ move · Enter spawn · Ctrl+R refresh · Esc close"

@@ -101,8 +101,8 @@ All foreground/background pairs MUST satisfy WCAG 2.1 relative-luminance contras
 
 ## 6. Observed Drift (For Follow-Up)
 
-1. **Status bar mode pills use `pal.AccentFg` on `pal.Focus`:** `tui/statusbar.go` passes `a.pal.AccentFg` (computed against `pal.Accent` in `toml/themes.go`) as foreground for `PREFIX`, `RESIZE`, and panel mode pills whose background is `a.pal.Focus`, instead of calling `tui.contrastInk(pillBg)` as tabs, scroll badges, and modals do.
+1. ~~**Status bar mode pills use `pal.AccentFg` on `pal.Focus`:**~~ *(Resolved in Issue #19 — `tui/statusbar.go` now computes `modePillFg(bg)` via `contrastInk`/`ensureContrast(..., 4.5)` for all mode pills.)*
 2. **Duplicate `contrastInk` algorithms:** `toml/themes.go` picks `#11111b`/`#f8f8f2` using Rec. 709 byte luminance (`>= 130`), while `tui/theme.go` picks `#11111b`/`#ffffff` using WCAG `contrastRatio`.
 3. **Three light/dark polarity thresholds:** `tui/theme.go` uses `luminance >= 130`, `toml/omarchy.go` uses `luminance >= 135`, and `tui/viewer.go` (`isDarkColor`) uses `< 32768` (~`128` in 8-bit space).
-4. **Floating toast foreground not contrast-guarded:** `tui/surface.go` (`drawToast`) draws raw `a.pal.Text` onto `a.pal.SurfaceHi` and `a.theme.RedSubtle` without `ensureContrast(..., 4.5)`.
+4. ~~**Floating toast foreground not contrast-guarded:**~~ *(Resolved in Issue #19 — `tui/surface.go` `drawToast` now guards `fg` at `>= 4.5` and `barFg` at `>= 3.0`.)*
 5. **Split muted contrast constants:** `minMutedContrast = 3.2` (`tui/theme.go`) vs. `minInactiveContrast = 3.0` (`tui/mobile.go`) vs. `minModalMutedContrast = 3.0` (`tui/modal_common.go`, with `+0.2` added selectively on some fields).

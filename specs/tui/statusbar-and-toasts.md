@@ -87,8 +87,8 @@ Mode evaluation runs in strict top-down priority order:
 
 ## 5. Observed Drift (For Follow-Up)
 
-1. **Mode pill foreground uses `pal.AccentFg` on `pal.Focus`:** `tui/statusbar.go:34..56` draws `PREFIX`, `RESIZE`, and panel mode pills with `a.pal.AccentFg` on `a.pal.Focus` instead of `contrastInk(a.pal.Focus)`, risking low contrast on themes where `Accent` and `Focus` have opposite luminance.
-2. **Legacy `drawModalFooter` in `machinesModal` and `renameModal`:** `hubModal`, `boardModal`, and `launcherModal` use `drawModalStatusBar` with mode badges, whereas `machinesModal` (including its `machineModeRemove` confirmation state) and `renameModal` still call `drawModalFooter` without mode badges.
-3. **Mid-word truncation in `drawModalStatusBar`:** Outside `boardModal` (which chooses width-tiered hint strings), `drawModalStatusBar` calls `truncateText(hints, rem)` and can clip hints mid-word on narrow modals instead of whole-hint dropping like `drawModeStatusBar`.
+1. ~~**Mode pill foreground uses `pal.AccentFg` on `pal.Focus`:**~~ *(Resolved in Issue #19 — `tui/statusbar.go` uses `modePillFg(bg)` with `contrastInk`/`ensureContrast(..., 4.5)`.)*
+2. ~~**Legacy `drawModalFooter` in `machinesModal` and `renameModal`:**~~ *(Resolved in Issue #19 — `machinesModal` uses `drawModalStatusBar` with `modalBadgeConfirm` on Remove, `renameModal` uses `drawModalStatusBar`, and `drawModalFooter` has been removed.)*
+3. ~~**Mid-word truncation in `drawModalStatusBar`:**~~ *(Resolved in Issue #19 — `tui/modal_vscroll.go` clips hints on whole `" · "` segment boundaries via `clipHintsOnDotBoundary`.)*
 4. **Toast overlap when `status_bar = false` or on mobile:** When `bottom.Empty()` (`status_bar = false` or `full.Dy() < 12`), `drawToast` draws on `full.Max.Y - 1`, overlapping the bottom pane card border; on mobile, `bottom.Min.Y` shares the row with the mobile bottom menu bar (`[CHANGES]` pill).
-5. **Toast foreground not `ensureContrast`-checked:** `drawToast` paints raw `a.pal.Text` on `pal.SurfaceHi` / `theme.RedSubtle` without verifying `>= 4.5:1` contrast.
+5. ~~**Toast foreground not `ensureContrast`-checked:**~~ *(Resolved in Issue #19 — `tui/surface.go` `drawToast` guards `fg >= 4.5` and `barFg >= 3.0`.)*

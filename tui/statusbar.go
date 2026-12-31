@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"strconv"
 	"strings"
 
@@ -31,9 +32,9 @@ func (c *outerCompositor) drawStatusBar(scr uv.Screen, area uv.Rectangle, hits *
 
 	switch {
 	case a.input.prefixArmed:
-		c.drawModeStatusBar(scr, area, formatPrefixKey(a.cfg.PrefixKey)+" PREFIX", a.pal.AccentFg, a.pal.Focus, prefixModeHints(&a.cfg))
+		c.drawModeStatusBar(scr, area, formatPrefixKey(a.cfg.PrefixKey)+" PREFIX", modePillFg(a.pal.Focus), a.pal.Focus, prefixModeHints(&a.cfg))
 	case a.input.resizeMode:
-		c.drawModeStatusBar(scr, area, "RESIZE", a.pal.AccentFg, a.pal.Focus, []statusHint{
+		c.drawModeStatusBar(scr, area, "RESIZE", modePillFg(a.pal.Focus), a.pal.Focus, []statusHint{
 			{"h/← j/↓ k/↑ l/→", "resize (2, Shift 6)"},
 			{"=", "equalize"},
 			{"Esc/Enter", "done"},
@@ -43,7 +44,7 @@ func (c *outerCompositor) drawStatusBar(scr uv.Screen, area uv.Rectangle, hits *
 		if rt := a.activeRuntime(); rt != nil && rt.vt.ScrollOffset() > 0 {
 			pill = "SCROLL +" + strconv.Itoa(rt.vt.ScrollOffset())
 		}
-		c.drawModeStatusBar(scr, area, pill, a.pal.AccentFg, a.pal.Accent, []statusHint{
+		c.drawModeStatusBar(scr, area, pill, modePillFg(a.pal.Accent), a.pal.Accent, []statusHint{
 			{hintKeyJK, hintDescLine},
 			{"d/u", "half-page"},
 			{"g/G", "top/end"},
@@ -53,10 +54,20 @@ func (c *outerCompositor) drawStatusBar(scr uv.Screen, area uv.Rectangle, hits *
 	case a.isMobileModeBar():
 		c.drawMobileMenuBar(scr, area, hits)
 	case a.panels.focus != panelNone:
-		c.drawModeStatusBar(scr, area, panelName(a.panels.focus), a.pal.AccentFg, a.pal.Focus, a.panels.modeHints(a.panels.focus))
+		c.drawModeStatusBar(scr, area, panelName(a.panels.focus), modePillFg(a.pal.Focus), a.pal.Focus, a.panels.modeHints(a.panels.focus))
 	default:
 		c.drawIdleStatusBar(scr, area, hits)
 	}
+}
+
+func modePillFg(bg color.Color) color.Color {
+	ink := contrastInk(bg)
+	pole := color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 255}
+	black := color.RGBA{R: 0x00, G: 0x00, B: 0x00, A: 255}
+	if contrastRatio(black, bg) > contrastRatio(pole, bg) {
+		pole = black
+	}
+	return ensureContrast(ink, bg, ink, pole, 4.5)
 }
 
 func (a *App) isMobileModeBar() bool {

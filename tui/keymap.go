@@ -167,7 +167,7 @@ func keyEventCandidates(ev uv.KeyPressEvent) []string {
 		addShiftedRune(&add, k.ShiftedCode, ctrl, alt, super)
 	}
 	if k.Text != "" && utf8.RuneCountInString(k.Text) == 1 {
-		addTextRune(&add, k.Text, ctrl, alt, shift, super)
+		addTextRune(&add, k.Text, mods)
 	}
 
 	name := specialKeyName(k.Code)
@@ -183,10 +183,15 @@ func keyEventCandidates(ev uv.KeyPressEvent) []string {
 	return out
 }
 
-func addTextRune(add *func(bool, bool, bool, bool, string), text string, ctrl, alt, shift, super bool) {
+func addTextRune(add *func(bool, bool, bool, bool, string), text string, mods uv.KeyMod) {
+	ctrl := mods.Contains(uv.ModCtrl)
+	alt := mods.Contains(uv.ModAlt)
+	shift := mods.Contains(uv.ModShift)
+	super := mods.Contains(uv.ModSuper)
 	tr, _ := utf8.DecodeRuneInString(text)
 	if tr >= 'A' && tr <= 'Z' {
-		(*add)(ctrl, alt, true, super, string(unicode.ToLower(tr)))
+		inferShift := shift || !mods.Contains(uv.ModCapsLock)
+		(*add)(ctrl, alt, inferShift, super, string(unicode.ToLower(tr)))
 	} else if unicode.IsPrint(tr) && tr != ' ' && shift && !ctrl && !alt && !super {
 		(*add)(false, false, false, false, string(tr))
 	}

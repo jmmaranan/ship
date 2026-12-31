@@ -331,7 +331,7 @@ func (m *machinesModal) drawRemovePrompt(scr uv.Screen, inner uv.Rectangle, y in
 		y++
 	}
 	y = m.drawSubModeError(scr, inner, y, maxRow, mp)
-	return y + 1, "Enter/y confirm remove · Esc/n cancel"
+	return y + 1, "Esc/n cancel · Enter/y confirm remove"
 }
 
 func (m *machinesModal) drawSubModeError(scr uv.Screen, inner uv.Rectangle, y, maxRow int, mp *modalPalette) int {

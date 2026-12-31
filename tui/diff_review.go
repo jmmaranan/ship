@@ -651,9 +651,8 @@ func (d *diffReviewState) sendLineRef() {
 		d.app.showToastNow("Refused ref: "+err.Error(), true)
 		return
 	}
-	rt := d.app.activeRuntime()
-	if rt == nil {
-		d.app.showToastNow("No active terminal pane", true)
+	rt, ok := d.app.panels.drawer.canPasteToActivePane("Ref unavailable on remote workspace")
+	if !ok {
 		return
 	}
 	m := d.selectedLineMeta()
@@ -666,7 +665,8 @@ func (d *diffReviewState) sendLineRef() {
 		}
 	}
 	d.selecting = false
-	rt.sendInput([]byte(ref + " "))
+	d.app.sync.maybeAdvanceSeen(rt.addr)
+	rt.sendInput(rt.vt.EncodePaste(ref + " "))
 	d.app.showToastNow("Sent "+ref, false)
 }
 

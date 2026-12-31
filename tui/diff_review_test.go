@@ -109,12 +109,13 @@ func assertDiffReviewInteractions(t *testing.T, a *App, st *stubInputStream) {
 		t.Fatalf("expected 'staged' after 's' toggle:\n%s", dumpScreen(a.comp.scr))
 	}
 
-	// Jump hunk, send @ line ref, search with '/', Esc clears search then closes diff viewer.
+	// Jump hunk, send @ line ref (requires ?2004h bracketed paste), search with '/', Esc clears search then closes diff viewer.
+	_, _ = a.activeRuntime().vt.Write([]byte("\x1b[?2004h"))
 	a.input.handleKeyPress(uv.KeyPressEvent{Code: ']', Text: "]"})
 	a.input.handleKeyPress(uv.KeyPressEvent{Code: 'j', Text: "j"})
 	a.input.handleKeyPress(uv.KeyPressEvent{Code: '@', Text: "@"})
-	if !strings.Contains(st.inputString(), "@app.go") {
-		t.Fatalf("expected @app.go line ref, got %q", st.inputString())
+	if !strings.Contains(st.inputString(), "\x1b[200~@app.go") {
+		t.Fatalf("expected bracketed-pasted @app.go line ref, got %q", st.inputString())
 	}
 	a.input.handleKeyPress(uv.KeyPressEvent{Code: '/', Text: "/"})
 	typeKeys(a, "staged")

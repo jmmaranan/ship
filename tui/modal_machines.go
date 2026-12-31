@@ -316,7 +316,11 @@ func (m *machinesModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv
 	if visible > 0 {
 		m.drawList(scr, inner, listTop, visible, &mp, hits)
 	}
-	drawModalFooter(scr, inner, footer, &mp)
+	badge := modalBadgeNone
+	if m.mode == machineModeRemove {
+		badge = modalBadgeConfirm
+	}
+	drawModalStatusBar(scr, inner, badge, footer, &mp)
 	return nil
 }
 

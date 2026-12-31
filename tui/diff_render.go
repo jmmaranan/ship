@@ -307,7 +307,7 @@ func (d *diffReviewState) drawBody(scr uv.Screen, inner uv.Rectangle, focused bo
 func (d *diffReviewState) registerDiffBodyMouse(body uv.Rectangle, total int, hits *HitMap) {
 	a := d.app
 	hits.OnWheel(body, func(_, _, delta int) {
-		d.scroll = clampScroll(d.scroll+delta, total, d.lastVisible)
+		d.scroll = clampScroll(d.scroll-wheelScrollDelta(delta, max(1, d.lastVisible)), total, max(1, d.lastVisible))
 		a.loop.markFrameDirty()
 	})
 	hits.OnDrag(body, func(_, sy int) (func(int, int), func(int, int)) {

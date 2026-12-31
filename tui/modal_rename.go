@@ -160,7 +160,7 @@ func (m *renameModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv.C
 	drawTextAt(scr, bar.Min.X+1, bar.Min.Y, bar.Dx()-2, title, uv.Style{Fg: mp.headerAccentFg, Bg: mp.headerBg, Attrs: uv.AttrBold})
 
 	m.input.draw(scr, uv.Rect(inner.Min.X+1, inner.Min.Y+2, max(1, inner.Dx()-2), 1), "", &mp, "enter name (empty clears pane title)…")
-	drawModalFooter(scr, inner, "Enter save · Ctrl+U clear · Esc cancel", &mp)
+	drawModalStatusBar(scr, inner, modalBadgeNone, "Enter save · Ctrl+U clear · Esc cancel", &mp)
 	return nil
 }
 

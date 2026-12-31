@@ -237,7 +237,7 @@ func (kb *hubKeybindsTab) statusBar() (badge modalBadgeKind, hints string) {
 	case kb.filter.text != "":
 		return modalBadgeFiltered, "Enter edit · a add · / search · x unbind · r reset · Esc clear"
 	default:
-		return modalBadgeNone, "Enter edit · a add · / search · x unbind · r reset · R all"
+		return modalBadgeNone, "Enter edit · a add · / search · x unbind · r reset · R all · Esc/q close"
 	}
 }
 
@@ -332,6 +332,9 @@ func (kb *hubKeybindsTab) handleKey(a *App, ev uv.KeyPressEvent) (handled, close
 	if kb.filtering {
 		kb.handleFilterKey(a, k)
 		return true, false
+	}
+	if isPlainQ(k) && !kb.confirmResetAll {
+		return true, true
 	}
 	return kb.handleNavKey(a, k)
 }

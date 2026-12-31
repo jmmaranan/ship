@@ -401,14 +401,36 @@ func (s *diffCommentStore) formatPrompt(gitPrefix string) (prompt string, count 
 }
 
 func (d *drawerState) canSendReviewComments() (rt *paneRuntime, ok bool) {
-	a := d.app
 	if d.diff.commentStore().total() == 0 {
-		a.showToastNow("No review comments to send", false)
+		d.app.showToastNow("No review comments to send", false)
 		return nil, false
 	}
+	return d.canPasteToActivePane("Comments unavailable on remote workspace")
+}
+
+func (d *drawerState) activeLiveRuntime() (*paneRuntime, bool) {
+	a := d.app
+	rt := a.activeRuntime()
+	if rt == nil {
+		a.showToastNow("No active terminal pane", true)
+		return nil, false
+	}
+	if term, live := a.session.Terminal(rt.addr); !live || !term.IsLive() {
+		a.showToastNow("Active terminal pane is not live", true)
+		return nil, false
+	}
+	if rt.getStream() == nil {
+		a.showToastNow("Active terminal stream unavailable", true)
+		return nil, false
+	}
+	return rt, true
+}
+
+func (d *drawerState) canPasteToActivePane(remoteMsg string) (rt *paneRuntime, ok bool) {
+	a := d.app
 	machine, cwd := d.activeContext()
 	if machine != "" || d.remote {
-		a.showToastNow("Comments unavailable on remote workspace", true)
+		a.showToastNow(remoteMsg, true)
 		return nil, false
 	}
 	if cwd == "" {
@@ -421,17 +443,8 @@ func (d *drawerState) canSendReviewComments() (rt *paneRuntime, ok bool) {
 		a.showToastNow("Refreshing workspace status — try again", false)
 		return nil, false
 	}
-	rt = a.activeRuntime()
-	if rt == nil {
-		a.showToastNow("No active terminal pane", true)
-		return nil, false
-	}
-	if term, live := a.session.Terminal(rt.addr); !live || !term.IsLive() {
-		a.showToastNow("Active terminal pane is not live", true)
-		return nil, false
-	}
-	if rt.getStream() == nil {
-		a.showToastNow("Active terminal stream unavailable", true)
+	rt, ok = d.activeLiveRuntime()
+	if !ok {
 		return nil, false
 	}
 	if !rt.vt.BracketedPasteEnabled() {
@@ -453,6 +466,7 @@ func (d *drawerState) sendAllReviewComments() {
 		a.showToastNow("Refused comment send: "+err.Error(), true)
 		return
 	}
+	a.sync.maybeAdvanceSeen(rt.addr)
 	rt.sendInput(rt.vt.EncodePaste(prompt))
 	store.clear()
 	d.diff.invalidateRows()

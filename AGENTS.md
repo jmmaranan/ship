@@ -7,7 +7,7 @@ Guide for coding agents contributing to **ship** v2 (`module github.com/jmmarana
 ## Agent & Artifact Rules
 
 - **Never edit an approved artifact or plan:** Once the user approves a plan or artifact, do **not** call `edit_file` or `write_file` on that artifact file in the artifact directory (`<appDataDir>/brain/<conversation-id>/...`). Editing an approved artifact triggers a feedback/permission dialog that blocks incoming inter-agent messages (`hc send`) and stalls the workflow. Record any approved decisions in repo files (e.g. `plans/<milestone>/plan.md` or `specs/`) instead, leaving the approved artifact untouched.
-- **Role separation:** Keep clear separation between coordination/planning, implementation/builds/tests, and independent adversarial review. Do not commit until the reviewer reports `LGTM` and the user directs the commit.
+- **Role separation:** Keep clear separation between coordination/planning, implementation/builds/tests, and independent adversarial review. The reviewer (`t9v`) is authorized to create or update `*_test.go` unit and E2E tests directly during review to lock down edge cases and regressions, reporting those test changes alongside its review findings; production non-test code stays with the implementer (`t9s`). Do not commit until the reviewer reports `LGTM` and the user directs the commit.
 - **Keep code, comments, commit messages, and documentation professional and persona-free.**
 
 ---

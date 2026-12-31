@@ -547,9 +547,8 @@ func formatFileRef(relPath string, rangeFn func() (int, int, bool)) string {
 
 func (v *fileViewerState) sendTextToActivePane(text string) {
 	a := v.app
-	rt := a.activeRuntime()
-	if rt == nil {
-		a.showToastNow("No active pane", true)
+	rt, ok := a.panels.drawer.activeLiveRuntime()
+	if !ok {
 		return
 	}
 	a.sync.maybeAdvanceSeen(rt.addr)

@@ -404,15 +404,6 @@ func tailToWidth(s string, maxW int) string {
 	return string(runes[start:])
 }
 
-func drawModalFooter(scr uv.Screen, inner uv.Rectangle, hints string, mp *modalPalette) {
-	if inner.Empty() || inner.Dx() < 4 {
-		return
-	}
-	y := inner.Max.Y - 1
-	fillRect(scr, uv.Rect(inner.Min.X, y, inner.Dx(), 1), uv.Style{Fg: mp.mutedFg, Bg: mp.boxBg})
-	drawTextAt(scr, inner.Min.X+1, y, inner.Dx()-2, truncateText(hints, inner.Dx()-2), uv.Style{Fg: mp.mutedFg, Bg: mp.boxBg})
-}
-
 func clampListScroll(cursor, scroll, total, visible int) int {
 	if visible <= 0 || total <= visible {
 		return 0

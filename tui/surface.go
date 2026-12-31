@@ -370,12 +370,13 @@ func (c *outerCompositor) drawToast(scr uv.Screen, full, bottom uv.Rectangle, hi
 	}
 	bg := a.pal.SurfaceHi
 	barFg := a.pal.Accent
-	fg := a.pal.Text
 	if a.toast.isError {
 		bg = a.theme.RedSubtle
 		barFg = a.pal.Red
-		fg = a.pal.Text
 	}
+	pole := contrastInk(bg)
+	fg := ensureContrast(a.pal.Text, bg, a.pal.Text, pole, 4.5)
+	barFg = ensureContrast(barFg, bg, fg, pole, 3.0)
 	// Ensure lipgloss style helper stays wired for chrome theming.
 	_ = badgeStyle(fg, bg, a.toast.isError)
 	st := uv.Style{Fg: fg, Bg: bg, Attrs: uv.AttrBold}

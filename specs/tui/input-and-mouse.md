@@ -97,7 +97,7 @@ Lock bits (`ModCapsLock | ModNumLock | ModScrollLock`) MUST never break plain sh
 
 ## 6. Observed Drift (For Follow-Up)
 
-1. **`keyEventCandidates` does not mask `ModCapsLock`:** `tui/keymap.go:154` infers `shift = true` whenever `k.Text` is `'A'..'Z'`, even if `ModCapsLock` is set without `ModShift`—causing CapsLock to alter normal prefixed/direct matching, whereas `modal_common.go` (`chordPrintableName`) and `modal_keybinds.go` (`chordOwnerForEvent`) explicitly guard against CapsLock.
-2. **`isSlashTriggerKey` rejects lock bits:** `tui/viewer_search.go:490` checks `k.Mod&^uv.ModShift != 0`, so pressing `/` with `CapsLock`, `NumLock`, or `ScrollLock` active fails to open filter/search in `FILES`, `CHANGES`, `FILE VIEWER`, and `DIFF VIEWER`.
-3. **Inconsistent plain-`q` close in `hubModal`:** `boardModal`, `scrollSearchModal` (locked), sidebars, and viewers honor `isPlainQ(k)` to dismiss, whereas `hubKeybindsTab` and `hubSettingsTab` only bind `Esc` in `handleNavKey` (`tui/modal_keybinds.go:346`, `tui/modal_settings.go:292`).
+1. ~~**`keyEventCandidates` does not mask `ModCapsLock`:**~~ *(Resolved in Issue #19 for events carrying `ModCapsLock` — `tui/keymap.go` `addTextRune` no longer infers `shift = true` from CapsLock-uppercased `Text` when `!shift`. Limitation: terminals that emit plain uppercase `"V"` without `ModCapsLock` (such as foot, Ghostty, and Alacritty in some modes) still match `shift+v`.)*
+2. ~~**`isSlashTriggerKey` rejects lock bits:**~~ *(Resolved in Issue #19 — `tui/viewer_search.go` masks `ModCapsLock|ModNumLock|ModScrollLock` before checking modifiers.)*
+3. ~~**Inconsistent plain-`q` close in `hubModal`:**~~ *(Resolved in Issue #19 — `hubKeybindsTab` and `hubSettingsTab` honor `isPlainQ(k)` to dismiss when not filtering, capturing, or confirming reset-all.)*
 4. **Viewer/diff `OnWheel` registration order:** `registerViewerBodyMouse` (`tui/viewer.go:765`) and `registerDiffBodyMouse` (`tui/diff_render.go:303`) register `hits.OnWheel` **before** `hits.OnDrag` (functioning only because `dispatchWheel` skips `hitDrag`), diverging from the `OnWheel`-last convention used by `drawModalListControls` and sidebars.

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"image/color"
+	"strings"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -444,6 +445,40 @@ func drawModalStatusBar(scr uv.Screen, inner uv.Rectangle, badge modalBadgeKind,
 		rem -= used + 1
 	}
 	if rem > 0 && hints != "" {
-		drawTextAt(scr, x, y, rem, truncateText(hints, rem), uv.Style{Fg: mp.mutedFg, Bg: mp.boxBg})
+		rendered := clipHintsOnDotBoundary(hints, rem)
+		if strings.HasPrefix(hints, "Error: ") {
+			rendered = truncateText(hints, rem)
+		}
+		drawTextAt(scr, x, y, rem, rendered, uv.Style{Fg: mp.mutedFg, Bg: mp.boxBg})
 	}
+}
+
+func clipHintsOnDotBoundary(hints string, maxW int) string {
+	if maxW <= 0 || hints == "" {
+		return ""
+	}
+	if ansi.StringWidth(hints) <= maxW {
+		return hints
+	}
+	parts := strings.Split(hints, hintSepDot)
+	var b strings.Builder
+	used := 0
+	for i, part := range parts {
+		need := ansi.StringWidth(part)
+		sep := ""
+		if i > 0 {
+			sep = hintSepDot
+			need += ansi.StringWidth(sep)
+		}
+		if used+need > maxW {
+			if i == 0 {
+				return truncateText(part, maxW)
+			}
+			break
+		}
+		b.WriteString(sep)
+		b.WriteString(part)
+		used += need
+	}
+	return b.String()
 }

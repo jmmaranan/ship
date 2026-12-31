@@ -489,8 +489,9 @@ func isKeyRune(k uv.Key, ch rune) bool {
 }
 
 func isSlashTriggerKey(k uv.Key) bool {
-	if k.Mod&^uv.ModShift != 0 || k.Text == "?" {
+	mods := k.Mod &^ (uv.ModCapsLock | uv.ModNumLock | uv.ModScrollLock)
+	if mods&^uv.ModShift != 0 || k.Text == "?" {
 		return false
 	}
-	return k.Text == "/" || (k.Code == '/' && !k.Mod.Contains(uv.ModShift))
+	return k.Text == "/" || (k.Code == '/' && !mods.Contains(uv.ModShift))
 }

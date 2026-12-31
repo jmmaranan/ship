@@ -236,7 +236,7 @@ func (st *hubSettingsTab) statusBar() (badge modalBadgeKind, hints string) {
 	case st.filter.text != "":
 		return modalBadgeFiltered, "↑/↓ move · ←/→ change · / search · Esc clear"
 	default:
-		return modalBadgeNone, "↑/↓ move · ←/→ or Enter change · / search · changes save live"
+		return modalBadgeNone, "↑/↓ move · ←/→ or Enter change · / search · Esc/q close"
 	}
 }
 
@@ -277,6 +277,9 @@ func (st *hubSettingsTab) handleKey(a *App, ev uv.KeyPressEvent) (handled, close
 	if st.filtering {
 		st.handleFilterKey(a, k)
 		return true, false
+	}
+	if isPlainQ(k) {
+		return true, true
 	}
 	return st.handleNavKey(a, k)
 }
