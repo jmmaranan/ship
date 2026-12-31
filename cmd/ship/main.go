@@ -25,6 +25,8 @@ import (
 
 var (
 	version              = "v2.0.0-dev"
+	commit               = "none"
+	buildDate            = "unknown"
 	takeoverTimeout      = 3 * time.Second
 	takeoverPoll         = 50 * time.Millisecond
 	standbyPoll          = 1 * time.Second
@@ -164,7 +166,11 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 		return 0
 	}
 	if f.version {
-		_, _ = fmt.Fprintf(stdout, "ship %s\n", version)
+		if commit != "none" {
+			_, _ = fmt.Fprintf(stdout, "ship %s (%s, %s)\n", version, commit, buildDate)
+		} else {
+			_, _ = fmt.Fprintf(stdout, "ship %s\n", version)
+		}
 		return 0
 	}
 	if f.skill {

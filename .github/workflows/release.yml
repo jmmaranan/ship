@@ -1,0 +1,196 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  snapshot:
+    name: Snapshot Build
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchain via mise
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          version: "2026.12.16"
+          cache: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run go mod verify and go vet
+        run: mise exec -- task vet
+
+      - name: Run race tests
+        run: mise exec -- task test
+
+      - name: Build cross-platform snapshot tarballs
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          COMMIT_SHORT="$(git rev-parse --short=7 HEAD)"
+          BUILD_DATE="$(git show -s --format=%cI HEAD)"
+          VERSION="snapshot-${COMMIT_SHORT}"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          rm -rf dist stage
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            stage="stage/${goos}-${goarch}"
+            mkdir -p "$stage"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" mise exec -- \
+              go build -trimpath \
+              -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT_SHORT} -X main.buildDate=${BUILD_DATE}" \
+              -o "${stage}/ship" ./cmd/ship
+            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${SOURCE_DATE_EPOCH}" \
+              -C "$stage" -cf - ship | gzip -n > "dist/ship-${VERSION}-${goos}-${goarch}.tar.gz"
+          done
+          rm -rf stage
+          (cd dist && sha256sum -- *.tar.gz > checksums.txt)
+
+      - name: Upload snapshot artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ship-snapshot
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate release tag format
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: ${RELEASE_TAG}" >&2
+            exit 1
+          fi
+
+      - name: Install pinned toolchain via mise
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          version: "2026.12.16"
+          cache: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run full check gate
+        run: mise exec -- task check
+
+      - name: Build cross-platform release tarballs
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          COMMIT_SHORT="$(git rev-parse --short=7 HEAD)"
+          BUILD_DATE="$(git show -s --format=%cI HEAD)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          rm -rf dist stage
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            stage="stage/${goos}-${goarch}"
+            mkdir -p "$stage"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" mise exec -- \
+              go build -trimpath \
+              -ldflags "-s -w -X main.version=${RELEASE_TAG} -X main.commit=${COMMIT_SHORT} -X main.buildDate=${BUILD_DATE}" \
+              -o "${stage}/ship" ./cmd/ship
+            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${SOURCE_DATE_EPOCH}" \
+              -C "$stage" -cf - ship | gzip -n > "dist/ship-${RELEASE_TAG}-${goos}-${goarch}.tar.gz"
+          done
+          rm -rf stage
+
+      - name: Download Syft for SPDX SBOM generation
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+
+      - name: Generate SPDX SBOMs and SHA-256 checksums
+        env:
+          SYFT_CMD: ${{ steps.syft.outputs.cmd }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${SYFT_CMD:-}" ]]; then
+            dirname "$SYFT_CMD" >> "$GITHUB_PATH"
+          fi
+          syft_bin="${SYFT_CMD:-syft}"
+          for path in dist/*.tar.gz; do
+            tarball="$(basename "$path")"
+            "$syft_bin" "dist/${tarball}" -o "spdx-json=dist/${tarball}.sbom.json"
+          done
+          (cd dist && sha256sum -- *.tar.gz *.sbom.json > checksums.txt)
+
+      # Private user repos cannot publish Fulcio/Rekor transparency logs; activate automatically once public.
+      - name: Install Cosign for keyless signing
+        if: github.repository_visibility == 'public'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign checksums with keyless Sigstore Cosign
+        if: github.repository_visibility == 'public'
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes --bundle dist/checksums.txt.sigstore.json dist/checksums.txt
+
+      - name: Create draft GitHub release
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          args=(release create "$RELEASE_TAG" dist/* --repo "$REPO" --draft --generate-notes --verify-tag)
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
+
+      # Private user repos lack GHAS artifact attestations; activate automatically once public.
+      - name: Attest build provenance
+        if: github.repository_visibility == 'public'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.sbom.json
+            dist/checksums.txt
+
+      - name: Publish GitHub release
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release edit "$RELEASE_TAG" --repo "$REPO" --draft=false --verify-tag

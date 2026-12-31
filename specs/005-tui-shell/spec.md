@@ -426,7 +426,7 @@ bin/ship2 [--session <name>] [--socket <path>] [--config <path>] [--theme <name>
    - `--config` / `-c`: config file path (defaults to `toml.DefaultPath()`).
    - `--theme`: runtime theme override passed to `toml.ResolvePalette`.
    - `--doc`: layout document key (`herdr-app` default, or `ship-layout`).
-   - `--version` / `-v`: prints `ship <version>` (`v2.0.0-dev` default, overridable via `-ldflags "-X main.version=..."`) and exits `0`.
+   - `--version` / `-v`: prints `ship <version>` (`v2.0.0-dev` default; stamped builds with `-ldflags "-X main.version=... -X main.commit=... -X main.buildDate=..."` print `ship <version> (<commit>, <buildDate>)`) and exits `0`.
 2. **Verified Cross-Session `Caller` Guard (`resolveCaller`):**
    - Matching `herdr-core`'s own `client.rs` (`terminal_id()`), `resolveCaller` compares the target core socket (from `--socket`, `--session`, `$HC_SOCKET`, `$HC_SESSION`, or ambient default) against `$HC_TERMINAL_SOCKET`, retaining `$HC_TERMINAL_ID` **only** when the target socket resolves to `$HC_TERMINAL_SOCKET` (and `GetTerminal` confirms ownership), and stripping `Caller` to `""` whenever `--session`, `HC_SESSION`, `--socket`, or `HC_SOCKET` redirects `ship` to another daemon.
 3. **Startup, Reconnect Wiring & Live Config Watch:**

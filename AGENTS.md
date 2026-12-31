@@ -74,7 +74,7 @@ mise exec -- task test:e2e
    - Only `App.Run` mutates `tui` state and touches `uv.TerminalScreen`. Background goroutines post callbacks via `App.loop.post(...)`.
    - `vt.PaneVT` drains `cvt.Emulator` query replies eagerly and flushes Kitty graphics batches/replies strictly outside `PaneVT.mu`.
 4. **Cross-platform builds:**
-   - Keep Linux (`*_linux.go`), macOS (`*_darwin.go` / `*_darwin.s`), and fallback (`*_other.go`) pairs compiling cleanly for `linux/amd64`, `linux/arm64`, and `darwin/arm64`.
+   - Keep Linux (`*_linux.go`), macOS (`*_darwin.go` / `*_darwin.s`), and fallback (`*_other.go`) pairs compiling cleanly for `linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64`.
 5. **macOS Unix socket path limit:**
    - Never bind Unix sockets inside `t.TempDir()` — use a short `os.MkdirTemp("/tmp", "sh-*")` with `t.Cleanup`.
 
@@ -85,3 +85,4 @@ mise exec -- task test:e2e
 - **Never touch live sessions or real `~/`:** All live `herdr-core`, Ghostty, and `terminal-browser` tests must use an isolated temporary `HC_SESSION` (never `default`, `ship-v2`, or `ship-v2-dev`), private `HOME`, private `XDG_RUNTIME_DIR`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME`/`XDG_CACHE_HOME`, and clean up every spawned process/daemon and `/dev/shm` object on teardown.
 - **Signed commits:** Use Conventional Commit prefixes and signed commits (`git commit -S`). Never commit `bin/ship2` or temporary binaries (e.g. `vt.test`). Never `git push` unless explicitly ordered.
 - **Keep specs in sync:** Update the relevant `specs/` files whenever behavior, protocol handling, or public APIs change.
+- **GitHub Actions hardening:** Pin every `uses:` reference in `.github/workflows/` to a full 40-char commit SHA with a version comment, set `persist-credentials: false` on every `actions/checkout`, declare top-level `permissions: {}` with minimal job-level permissions, and pass `${{ ... }}` values via `env:` instead of interpolating them into shell strings.

@@ -10,13 +10,17 @@ import (
 	"testing"
 )
 
-func runGitInternal(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: test repo
-	cmd.Env = append(os.Environ(),
+func gitTestEnv() []string {
+	return append(os.Environ(),
 		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
 	)
+}
+
+func runGitInternal(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: test repo
+	cmd.Env = gitTestEnv()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v failed: %v\n%s", args, err, out)
 	}
@@ -181,7 +185,13 @@ func TestReadGitDiffLiteralPathspecsNestedRepoAndMergeConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGitInternal(t, repo, "commit", "-am", "main")
-	_ = exec.CommandContext(context.Background(), "git", "-C", repo, "merge", "feat").Run() //nolint:gosec // G204: expected conflict
+	mergeCmd := exec.CommandContext(context.Background(), "git", "-C", repo, "merge", "feat") //nolint:gosec // G204: expected conflict
+	mergeCmd.Env = gitTestEnv()
+	_ = mergeCmd.Run()
+	statusOut, sErr := exec.CommandContext(context.Background(), "git", "-C", repo, "status", "--porcelain").Output() //nolint:gosec // G204: test repo
+	if sErr != nil || !strings.Contains(string(statusOut), "UU c.txt") {
+		t.Fatalf("expected UU merge conflict in c.txt, got status=%q err=%v", string(statusOut), sErr)
+	}
 	conflict := ReadGitDiff(context.Background(), &DiffRequest{RepoRoot: repo, RelPath: "c.txt", Code: "UU"})
 	if conflict.Err != "" || len(conflict.HunkIndices) == 0 {
 		t.Fatalf("UU merge conflict diff failed: %+v", conflict)

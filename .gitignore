@@ -1,5 +1,7 @@
 /bin/
 /ship
+/dist/
+/stage/
 *.test
 *.out
 coverage.*

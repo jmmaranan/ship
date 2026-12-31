@@ -30,13 +30,28 @@ func (s *stubCallerClient) GetTerminal(_ context.Context, addr string) (ship.Ter
 }
 
 func TestVersionFlag(t *testing.T) {
+	oldVer, oldCommit, oldDate := version, commit, buildDate
+	t.Cleanup(func() { version, commit, buildDate = oldVer, oldCommit, oldDate })
+
+	version, commit, buildDate = "v2.0.0-dev", "none", "unknown"
 	var out, errBuf bytes.Buffer
 	code := run([]string{"--version"}, &out, &errBuf, func(string) string { return "" })
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0 (stderr=%q)", code, errBuf.String())
 	}
-	if !strings.HasPrefix(out.String(), "ship ") {
-		t.Fatalf("stdout = %q, want prefix 'ship '", out.String())
+	if out.String() != "ship v2.0.0-dev\n" {
+		t.Fatalf("default --version = %q, want %q", out.String(), "ship v2.0.0-dev\n")
+	}
+
+	version, commit, buildDate = "v2.0.0", "abc1234", "2026-12-30T22:00:00Z"
+	out.Reset()
+	code = run([]string{"--version"}, &out, &errBuf, func(string) string { return "" })
+	if code != 0 {
+		t.Fatalf("stamped exit code = %d, want 0 (stderr=%q)", code, errBuf.String())
+	}
+	want := "ship v2.0.0 (abc1234, 2026-12-30T22:00:00Z)\n"
+	if out.String() != want {
+		t.Fatalf("stamped --version = %q, want %q", out.String(), want)
 	}
 }
 
