@@ -96,7 +96,7 @@ var actionCatalog = []actionMeta{
 	{actSelectTab, catTabs, "Select tab by index"},
 	{actCloseTab, catTabs, "Close active tab"},
 	{actSplitRight, catPanes, "Split pane horizontally (side-by-side)"},
-	{"split_down", catPanes, "Split pane vertically (stacked top/bottom)"},
+	{actSplitDown, catPanes, "Split pane vertically (stacked top/bottom)"},
 	{"stack_pane", catPanes, "Stack pane"},
 	{"unstack_pane", catPanes, "Unstack focused pane"},
 	{"stack_next", catPanes, "Next pane in stack"},
@@ -337,7 +337,7 @@ func (s *hubSearchTab) appendPaneSearchItems(out []hubSearchItem, a *App, q stri
 
 func isSearchableAction(name string) bool {
 	switch name {
-	case "", actionNone, actFocusTerminal, "toast", actSelectSpace, actSelectTab:
+	case "", actionNone, actFocusTerminal, actToast, actSelectSpace, actSelectTab:
 		return false
 	default:
 		return true

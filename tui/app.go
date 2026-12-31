@@ -53,21 +53,24 @@ type TerminalBackend interface {
 
 // Options configures a tui.App instance.
 type Options struct {
-	Client          ship.CoreClient
-	Reconnect       func(ctx context.Context) (ship.CoreClient, error)
-	Config          ship.Config
-	Palette         ship.Palette
-	DocName         string
-	Caller          string
-	Backend         TerminalBackend
-	NoAutoSpawn     bool
-	OnReload        func() (ship.Config, ship.Palette, error)
-	OnSaveConfig    func(ship.Config) error
-	ThemeNames      func() []string
-	ResolveTheme    func(string) (ship.Palette, error)
-	DefaultKeybinds func() []ship.Keybind
-	NormalizeKey    func(string) (string, bool, error)
-	ValidActions    func() []string
+	Client                ship.CoreClient
+	Reconnect             func(ctx context.Context) (ship.CoreClient, error)
+	Config                ship.Config
+	Palette               ship.Palette
+	DocName               string
+	Caller                string
+	Version               string
+	ControlSocket         string
+	TerminalBrowserSocket string
+	Backend               TerminalBackend
+	NoAutoSpawn           bool
+	OnReload              func() (ship.Config, ship.Palette, error)
+	OnSaveConfig          func(ship.Config) error
+	ThemeNames            func() []string
+	ResolveTheme          func(string) (ship.Palette, error)
+	DefaultKeybinds       func() []ship.Keybind
+	NormalizeKey          func(string) (string, bool, error)
+	ValidActions          func() []string
 }
 
 type uvTerminalBackend struct {

@@ -525,6 +525,79 @@ func (h *e2eHarness) waitForWindows(want int) {
 	})
 }
 
+func nodeHasPID(n *swayNode, pid int) bool {
+	if n.PID == pid {
+		return true
+	}
+	for i := range n.Nodes {
+		if nodeHasPID(&n.Nodes[i], pid) {
+			return true
+		}
+	}
+	for i := range n.FloatingNodes {
+		if nodeHasPID(&n.FloatingNodes[i], pid) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasLiveChildProc(parentPID int) bool {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return false
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if name == "" || name[0] < '0' || name[0] > '9' {
+			continue
+		}
+		raw, rErr := os.ReadFile("/proc/" + name + "/stat") //nolint:gosec // G304: reading Linux /proc/<pid>/stat
+		if rErr != nil {
+			continue
+		}
+		s := string(raw)
+		closeParen := strings.LastIndexByte(s, ')')
+		if closeParen < 0 || closeParen+2 >= len(s) {
+			continue
+		}
+		fields := strings.Fields(s[closeParen+2:])
+		if len(fields) < 2 || fields[0] == "Z" {
+			continue
+		}
+		if fields[1] == fmt.Sprintf("%d", parentPID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *e2eHarness) assertViewersAlive(t *testing.T, procs ...*exec.Cmd) {
+	t.Helper()
+	out, err := h.swayMsg("-t", "get_tree")
+	if err != nil {
+		t.Fatalf("swaymsg get_tree: %v", err)
+	}
+	var root swayNode
+	if err := json.Unmarshal(out, &root); err != nil {
+		t.Fatalf("unmarshal sway tree: %v", err)
+	}
+	for _, p := range procs {
+		if p == nil || p.Process == nil {
+			t.Fatal("nil ghostty viewer process")
+		}
+		if err := p.Process.Signal(syscall.Signal(0)); err != nil {
+			t.Fatalf("ghostty viewer pid %d exited unexpectedly: %v", p.Process.Pid, err)
+		}
+		if !nodeHasPID(&root, p.Process.Pid) {
+			t.Fatalf("ghostty viewer pid %d has no live sway window", p.Process.Pid)
+		}
+		if !hasLiveChildProc(p.Process.Pid) {
+			t.Fatalf("ghostty viewer pid %d has no live ship2 child process (Command Failed?)", p.Process.Pid)
+		}
+	}
+}
+
 func (h *e2eHarness) screenshot(name string) image.Image {
 	h.t.Helper()
 	path := filepath.Join(h.artifactDir, name+".png")

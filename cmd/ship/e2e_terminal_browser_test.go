@@ -134,7 +134,8 @@ func TestE2EGhosttyTerminalBrowserRenderingAndTwoViewers(t *testing.T) {
 		return left >= 1500 && right >= 1500
 	})
 
-	// Clean teardown: stop daemon, detach both ship2 viewers gracefully, check logs and /dev/shm.
+	// Clean teardown: verify both Ghostty viewers stayed alive, then stop daemon & detach gracefully.
+	h.assertViewersAlive(t, v1Proc, v2Proc)
 	stopIsolatedTerminalBrowser(h, tbBin)
 	h.focusSwayPID(v2Proc.Process.Pid)
 	h.sendPrefixChord("q")

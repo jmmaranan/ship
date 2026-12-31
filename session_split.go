@@ -9,6 +9,8 @@ type SplitSpec struct {
 	AnchorTerminal string
 	Axis           NodeType
 	NewTerminal    string
+	Before         bool    // Insert before anchor (left/up splits)
+	Weight         float64 // Optional new-leaf ratio in [0.2, 0.95]
 }
 
 const (
@@ -165,8 +167,53 @@ func (s *Session) mountSplitAtAnchor(md *MachineDoc, tb *Tab, spec *SplitSpec, l
 	if splitErr != nil {
 		return splitErr
 	}
+	applySplitBeforeAndWeight(newRoot, anchorID, leaf.ID, spec.Before, spec.Weight)
 	tb.Root = newRoot
 	return nil
+}
+
+func applySplitBeforeAndWeight(root *Node, anchorID, leafID string, before bool, weight float64) {
+	path := findNodePath(root, leafID)
+	if len(path) < 2 {
+		return
+	}
+	parent := path[len(path)-2]
+	if before {
+		aIdx := childIndex(parent, anchorID)
+		lIdx := childIndex(parent, leafID)
+		if aIdx >= 0 && lIdx == aIdx+1 {
+			parent.Children[aIdx], parent.Children[lIdx] = parent.Children[lIdx], parent.Children[aIdx]
+		}
+	}
+	if weight < 0.2 || weight > 0.95 || len(parent.Children) < 2 {
+		return
+	}
+	rebalanceSiblingWeights(parent.Children, leafID, weight)
+}
+
+func rebalanceSiblingWeights(children []*Node, leafID string, weight float64) {
+	rest := 1.0 - weight
+	sibSum := 0.0
+	for _, ch := range children {
+		if ch.ID != leafID {
+			sibSum += nodeWeightOrOne(ch)
+		}
+	}
+	for _, ch := range children {
+		if ch.ID == leafID {
+			setChildWeight(ch, weight)
+			continue
+		}
+		setChildWeight(ch, rest*(nodeWeightOrOne(ch)/sibSum))
+	}
+	FixWeights(children)
+}
+
+func nodeWeightOrOne(n *Node) float64 {
+	if n.Size != nil && n.Size.Weight != nil && *n.Size.Weight > 0 {
+		return *n.Size.Weight
+	}
+	return 1.0
 }
 
 func resolveAnchorNodeID(tb *Tab, spec *SplitSpec, activeTabMatch bool, activeNodeID string) string {

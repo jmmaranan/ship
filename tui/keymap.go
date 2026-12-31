@@ -212,10 +212,10 @@ var specialKeyNames = map[rune]string{
 	uv.KeyEnd:       "end",
 	uv.KeyPgUp:      "pgup",
 	uv.KeyPgDown:    "pgdn",
-	uv.KeyLeft:      "left",
-	uv.KeyRight:     "right",
+	uv.KeyLeft:      dirLeft,
+	uv.KeyRight:     dirRight,
 	uv.KeyUp:        "up",
-	uv.KeyDown:      "down",
+	uv.KeyDown:      dirDown,
 }
 
 func specialKeyName(code rune) string {

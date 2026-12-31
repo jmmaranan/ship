@@ -44,8 +44,11 @@ tasks:
   # 6. Subpackage ./tui imports only stdlib, github.com/jmmaranan/ship, ./vt, ./preview,
   #    ultraviolet(/...), x/ansi(/...), and lipgloss/v2(/...) (external tests may
   #    also import ./mock and ./hc for integration tests).
-  # 7. Composition root ./cmd/ship imports only stdlib, ship, ./hc, ./toml, and ./tui.
-  # 8. Every .go file stays at or below the MAX_LOC (800-line) ceiling.
+  # 7. Subpackages ./control, ./termbrowser, and ./cli import only stdlib and github.com/jmmaranan/ship
+  #    (plus their own package path in XTestImports).
+  # 8. Composition root ./cmd/ship imports only stdlib, ship, ./hc, ./toml, ./tui, ./control,
+  #    ./termbrowser, and ./cli.
+  # 9. Every .go file stays at or below the MAX_LOC (800-line) ceiling.
   layout:check:
     desc: Verify inward import DAG and <= 800 LOC file cap
     cmds:
@@ -66,18 +69,37 @@ tasks:
           exit 1
         fi
       - |
-        for sub in hc mock; do
+        for sub in hc mock control termbrowser cli; do
+          [ -d "./$sub" ] || continue
           pkg="{{.MODULE}}/$sub"
-          sub_imp="$(go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' "./$sub")"
+          for target in "" "GOOS=darwin GOARCH=arm64"; do
+            if [ -n "$target" ]; then
+              sub_imp="$(env $target go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' "./$sub")"
+            else
+              sub_imp="$(go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' "./$sub")"
+            fi
+            bad_sub="$(printf '%s\n' "$sub_imp" | grep '\.' | grep -vx '{{.MODULE}}' || true)"
+            if [ -n "$bad_sub" ]; then
+              echo "Subpackage ./$sub ($target) must only import stdlib or {{.MODULE}}:"
+              echo "$bad_sub"
+              exit 1
+            fi
+          done
           sub_test="$(go list -f '{{ "{{range .TestImports}}{{.}}\n{{end}}" }}' "./$sub")"
-          sub_xtest="$(go list -f '{{ "{{range .XTestImports}}{{.}}\n{{end}}" }}' "./$sub")"
-          bad_sub="$(printf '%s\n%s\n' "$sub_imp" "$sub_test" | grep '\.' | grep -vx '{{.MODULE}}' || true)"
-          if [ -n "$bad_sub" ]; then
-            echo "Subpackage ./$sub must only import stdlib or {{.MODULE}}:"
-            echo "$bad_sub"
+          bad_sub_t="$(printf '%s\n' "$sub_test" | grep '\.' | grep -vx '{{.MODULE}}' || true)"
+          if [ -n "$bad_sub_t" ]; then
+            echo "Internal tests in ./$sub must only import stdlib or {{.MODULE}}:"
+            echo "$bad_sub_t"
             exit 1
           fi
-          bad_sub_x="$(printf '%s\n' "$sub_xtest" | grep '\.' | grep -vxE '{{.MODULE}}|{{.MODULE}}/'"$sub" || true)"
+          sub_xallow='^({{.MODULE}}|{{.MODULE}}/'"$sub"')$'
+          case "$sub" in
+            control|termbrowser|cli)
+              sub_xallow='^({{.MODULE}}|{{.MODULE}}/'"$sub"'|{{.MODULE}}/mock)$'
+              ;;
+          esac
+          sub_xtest="$(go list -f '{{ "{{range .XTestImports}}{{.}}\n{{end}}" }}' "./$sub")"
+          bad_sub_x="$(printf '%s\n' "$sub_xtest" | grep '\.' | grep -vxE "$sub_xallow" || true)"
           if [ -n "$bad_sub_x" ]; then
             echo "External tests in ./$sub must only import stdlib, {{.MODULE}}, or $pkg:"
             echo "$bad_sub_x"
@@ -214,7 +236,7 @@ tasks:
         fi
       - |
         if [ -d ./cmd/ship ]; then
-          cmd_allow='^({{.MODULE}}|{{.MODULE}}/(hc|toml|tui))$'
+          cmd_allow='^({{.MODULE}}|{{.MODULE}}/(hc|toml|tui|control|termbrowser|cli))$'
           for target in "" "GOOS=darwin GOARCH=arm64"; do
             if [ -n "$target" ]; then
               cmd_imp="$(env $target go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./cmd/ship)"

@@ -32,6 +32,9 @@ type spawnTarget struct {
 	spaceName  string
 	tabName    string
 	kind       spawnKind
+	before     bool
+	weight     float64
+	noFocus    bool
 	argv       []string
 	line       string
 }
@@ -192,6 +195,11 @@ func (s *coreSync) spawnTerminalForAction(target *spawnTarget) {
 	if target.line != "" {
 		req.Line = target.line
 	}
+	if target.machine == "" && a.opts.TerminalBrowserSocket != "" {
+		req.Env = map[string]string{
+			"TERMINAL_BROWSER_TERMINAL_SOCKET": a.opts.TerminalBrowserSocket,
+		}
+	}
 	if target.spaceID != "" {
 		s.inFlightSpaceSpawns[target.spaceID]++
 		s.hadSpaces = true
@@ -235,9 +243,13 @@ func (s *coreSync) mountSpawnedTerminal(target *spawnTarget, term *ship.Terminal
 		s.pruneEmptySpacesAndMaybeQuit()
 		return
 	}
+	prevM, prevS, prevT, prevN := a.session.ActiveCursor()
 	localID := ship.LocalID(term.Address, target.machine)
 	s.recordPendingSpawn(term.Address, localID, target)
 	s.applySpawnTarget(target, localID)
+	if target.noFocus && prevN != "" {
+		a.session.FocusNode(prevM, prevS, prevT, prevN)
+	}
 	if s.totalSpacesCount() > 0 {
 		s.hadSpaces = true
 	}
@@ -264,6 +276,8 @@ func (s *coreSync) applySpawnTarget(target *spawnTarget, localID string) {
 			AnchorTerminal: target.anchorTerm,
 			Axis:           ship.NodeRow,
 			NewTerminal:    localID,
+			Before:         target.before,
+			Weight:         target.weight,
 		})
 	case spawnSplitCol:
 		_, _ = a.session.SplitTarget(&ship.SplitSpec{
@@ -274,6 +288,8 @@ func (s *coreSync) applySpawnTarget(target *spawnTarget, localID string) {
 			AnchorTerminal: target.anchorTerm,
 			Axis:           ship.NodeColumn,
 			NewTerminal:    localID,
+			Before:         target.before,
+			Weight:         target.weight,
 		})
 	case spawnStack:
 		_, _ = a.session.StackTarget(&ship.SplitSpec{
@@ -488,20 +504,26 @@ func (s *coreSync) closeTabByID(machine, tabID string) {
 }
 
 func (s *coreSync) deleteActiveSpace() {
-	a := s.app
-	machine, spaceID, _, _ := a.session.ActiveCursor()
+	_, spaceID, _, _ := s.app.session.ActiveCursor()
+	machine, _, _, _ := s.app.session.ActiveCursor()
+	s.deleteSpaceByID(machine, spaceID)
+}
+
+func (s *coreSync) deleteSpaceByID(machine, spaceID string) bool {
 	if spaceID == "" {
-		return
+		return false
 	}
+	a := s.app
 	addrs, ok := a.session.DeleteSpace(machine, spaceID)
 	if !ok {
-		return
+		return false
 	}
 	s.disposeTerminals(addrs)
 	s.pruneEmptySpacesAndMaybeQuit()
 	s.reconcileAttachments()
 	a.syncPaneSizes()
 	a.syncTimers()
+	return true
 }
 
 func (s *coreSync) totalSpacesCount() int {

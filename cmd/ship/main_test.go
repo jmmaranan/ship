@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jmmaranan/ship"
+	"github.com/jmmaranan/ship/control"
+	"github.com/jmmaranan/ship/termbrowser"
 	"github.com/jmmaranan/ship/toml"
 	"github.com/jmmaranan/ship/tui"
 )
@@ -320,4 +323,149 @@ func TestKeybindAlternateShortcutPersistsThroughTOML(t *testing.T) {
 	if !gotOrig || !gotAlt {
 		t.Fatalf("alternate shortcut did not survive toml.Save+Load: orig=%v alt=%v binds=%+v", gotOrig, gotAlt, reloaded.Keybinds)
 	}
+}
+
+func TestHelpUnknownSubcommandAndTakeover(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	for _, argv := range [][]string{{"--help"}, {"-h"}, {"help"}} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run(argv, &out, &errBuf, func(string) string { return "" }); code != 0 || !strings.Contains(out.String(), "Usage:") {
+			t.Fatalf("%v exit=%d out=%q", argv, code, out.String())
+		}
+	}
+	errBuf.Reset()
+	if code := run([]string{"lss"}, &out, &errBuf, func(string) string { return "" }); code != 2 || !strings.Contains(errBuf.String(), "unknown subcommand") {
+		t.Fatalf("unknown subcommand exit=%d stderr=%q", code, errBuf.String())
+	}
+
+	// Primary / secondary / --takeover handoff over short /tmp/sh-* Unix sockets.
+	dir, err := os.MkdirTemp("/tmp", "sh-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ctlSock := filepath.Join(dir, "ctl.sock")
+	tbSock := termbrowser.SocketPathForControl(ctlSock, "s", "")
+
+	pc1 := &primaryControl{version: "v1"}
+	isPrimary, _, _, err := acquirePrimary(ctlSock, tbSock, false, pc1)
+	if err != nil || !isPrimary {
+		t.Fatalf("pc1 acquirePrimary = (%v, %v), want (true, nil)", isPrimary, err)
+	}
+	defer pc1.closeServers()
+
+	// Without --takeover, second viewer attaches cleanly as secondary (no error, sockets untouched).
+	pc2 := &primaryControl{version: "v2"}
+	isPrimary2, _, _, err := acquirePrimary(ctlSock, tbSock, false, pc2)
+	if err != nil || isPrimary2 {
+		t.Fatalf("pc2 secondary acquirePrimary = (%v, %v), want (false, nil)", isPrimary2, err)
+	}
+	// With --takeover, pc3 requests release from pc1 and takes over both sockets cleanly.
+	pc3 := &primaryControl{version: "v3"}
+	isPrimary3, tookFrom, _, err := acquirePrimary(ctlSock, tbSock, true, pc3)
+	if err != nil || !isPrimary3 || tookFrom == 0 {
+		t.Fatalf("pc3 takeover = (primary=%v tookFrom=%d err=%v)", isPrimary3, tookFrom, err)
+	}
+	defer pc3.closeServers()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, pErr := control.NewClient(ctlSock).Execute(ctx, ship.ControlRequest{Op: "release"}); pErr != nil {
+		t.Fatalf("release on pc3 failed: %v", pErr)
+	}
+}
+
+func TestPostSubcommandSessionReconfigureAndStandbyPromotion(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "sh-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+
+	// Start two live control servers for sessions "sess-a" and "sess-b".
+	sockA := control.SocketPath("sess-a", "", "")
+	sockB := control.SocketPath("sess-b", "", "")
+	var gotA, gotB []ship.ControlRequest
+	srvA, err := control.Listen(sockA, &recordCtrl{fn: func(r ship.ControlRequest) { gotA = append(gotA, r) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srvA.Close() }()
+	srvB, err := control.Listen(sockB, &recordCtrl{fn: func(r ship.ControlRequest) { gotB = append(gotB, r) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srvB.Close() }()
+
+	env := map[string]string{
+		"HC_SESSION":         "sess-b",
+		"HC_SOCKET":          filepath.Join(dir, "herdr-core", "sess-b.sock"),
+		"HC_TERMINAL_ID":     "t_from_b",
+		"HC_TERMINAL_SOCKET": filepath.Join(dir, "herdr-core", "sess-b.sock"),
+	}
+	getenv := func(k string) string { return env[k] }
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"ls", "--session", "sess-a"}, &out, &errBuf, getenv); code != 0 {
+		t.Fatalf("ls --session sess-a exit=%d stderr=%q", code, errBuf.String())
+	}
+	if code := run([]string{"ws", "close", "in-B", "--session", "sess-a"}, &out, &errBuf, getenv); code != 0 {
+		t.Fatalf("ws close --session sess-a exit=%d stderr=%q", code, errBuf.String())
+	}
+	if len(gotA) != 2 || len(gotB) != 0 {
+		t.Fatalf("post-subcommand --session routed wrong: gotA=%d gotB=%d", len(gotA), len(gotB))
+	}
+	if gotA[0].Caller != "" || gotA[1].Action != "delete_space" {
+		t.Fatalf("unexpected requests on A: %+v", gotA)
+	}
+
+	// Standby auto-promotion: primary closes -> secondary acquires lock and serves control ops.
+	assertStandbyAutoPromotion(t, dir)
+}
+
+func assertStandbyAutoPromotion(t *testing.T, dir string) {
+	t.Helper()
+	oldPoll := standbyPoll
+	standbyPoll = 25 * time.Millisecond
+	t.Cleanup(func() { standbyPoll = oldPoll })
+	pSock := filepath.Join(dir, "standby.sock")
+	tbSock := termbrowser.SocketPathForControl(pSock, "s", "")
+	p1 := &primaryControl{version: "p1", ctlSock: pSock, tbSock: tbSock}
+	if ok, _, _, lErr := acquirePrimary(pSock, tbSock, false, p1); !ok || lErr != nil {
+		t.Fatalf("p1 acquire failed: ok=%v err=%v", ok, lErr)
+	}
+	p2 := &primaryControl{version: "p2", ctlSock: pSock, tbSock: tbSock}
+	if ok, _, _, lErr := acquirePrimary(pSock, tbSock, false, p2); ok || lErr != nil {
+		t.Fatalf("p2 should start secondary: ok=%v err=%v", ok, lErr)
+	}
+	var secOpts tui.Options
+	configureViewerRole(&secOpts, pSock, tbSock, false, p2)
+	if secOpts.ControlSocket != pSock || secOpts.TerminalBrowserSocket != tbSock {
+		t.Fatalf("secondary viewer missing sockets: ctl=%q tb=%q", secOpts.ControlSocket, secOpts.TerminalBrowserSocket)
+	}
+	defer p2.closeServers()
+	p1.closeServers()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		res, pErr := control.NewClient(pSock).Execute(ctx, ship.ControlRequest{Op: "release"})
+		cancel()
+		if pErr == nil {
+			if m, ok := res.(map[string]any); ok && m["version"] == "p2" {
+				return
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("standby secondary viewer did not auto-promote after primary closed")
+}
+
+type recordCtrl struct {
+	fn func(ship.ControlRequest)
+}
+
+func (r *recordCtrl) Execute(_ context.Context, req ship.ControlRequest) (any, error) {
+	r.fn(req)
+	return map[string]any{"ok": true}, nil
 }

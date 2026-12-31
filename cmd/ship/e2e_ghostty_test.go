@@ -105,12 +105,13 @@ func TestE2EGhosttyUnfocusedTilingResizeAndTwoViewers(t *testing.T) {
 	})
 
 	// Attach Ghostty #2 running a second bin/ship2 on the same HC_SESSION at a smaller floating size.
-	h.launchGhosttyShip("ghostty-v2")
+	v2Proc := h.launchGhosttyShip("ghostty-v2")
 	h.waitForWindows(2)
 	if out, err := h.swayMsg("floating enable, resize set width 720 px height 640 px"); err != nil {
 		t.Fatalf("swaymsg float viewer2: %v (%s)", err, out)
 	}
 	time.Sleep(400 * time.Millisecond)
+	h.assertViewersAlive(t, v1Proc, v2Proc)
 
 	// S1 regression test: focus Viewer 1 (making Viewer 2 unfocused & yielded), split a 3rd pane
 	// via Ctrl+B v, then open a plain tiler beside Viewer 1 and assert the newly spawned 3rd pane
@@ -146,7 +147,11 @@ func TestE2EGhosttyUnfocusedTilingResizeAndTwoViewers(t *testing.T) {
 	if strings.Count(activeOut, "LINE2") >= 20 {
 		t.Fatalf("N3 regression: excessive duplicate LINE2 lines in scrollback (%d)", strings.Count(activeOut, "LINE2"))
 	}
-	h.screenshot("04-two-ghostty-viewers")
+	imgTwo := h.screenshot("04-two-ghostty-viewers")
+	h.assertViewersAlive(t, v1Proc, v2Proc)
+	if countRegionPixelDiff(imgTwo, image.NewRGBA(imgTwo.Bounds()), 0) < 5000 {
+		t.Fatalf("04-two-ghostty-viewers screenshot appears blank")
+	}
 
 	assertNoResizeStorm(t, h, 600*time.Millisecond)
 }

@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/jmmaranan/ship"
@@ -20,6 +19,13 @@ type StatusSnapshot struct {
 	Theme          string `json:"theme"`
 	SpaceCount     int    `json:"space_count"`
 	TerminalCount  int    `json:"terminal_count"`
+	ControlSocket  string `json:"control_socket"`
+	LayoutMode     string `json:"layout_mode"`
+	MobileActive   bool   `json:"mobile_active"`
+	DrawerOpen     bool   `json:"drawer_open"`
+	Modal          string `json:"modal"`
+	FocusedProgram string `json:"focused_program"`
+	FocusedStatus  string `json:"focused_status"`
 }
 
 const (
@@ -53,27 +59,7 @@ func (a *App) Execute(ctx context.Context, req ship.ControlRequest) (any, error)
 }
 
 func (a *App) executeOnLoop(req *ship.ControlRequest) (any, error) {
-	switch req.Op {
-	case "ping":
-		return map[string]any{"ok": true}, nil
-	case "status":
-		return a.statusSnapshot(), nil
-	case "do":
-		if req.Action == "" {
-			return nil, &ship.Error{
-				Kind:    ship.ErrInvalid,
-				Op:      opExecute,
-				Message: "action is required for op=do",
-			}
-		}
-		return a.dispatchAction(req.Action, req.Args)
-	default:
-		return nil, &ship.Error{
-			Kind:    ship.ErrInvalid,
-			Op:      opExecute,
-			Message: fmt.Sprintf("unknown control op %q", req.Op),
-		}
-	}
+	return (controlOps{app: a}).execute(req)
 }
 
 // DumpScreen returns a plain-text snapshot of the rendered outer screen cells

@@ -54,7 +54,7 @@ func (a *App) dispatchAction(action string, args map[string]any) (any, error) {
 		a.panels.focus = panelNone
 		a.actionJumpAttention()
 		return map[string]any{"ok": true}, nil
-	case "toast":
+	case actToast:
 		msg := argString(args, "message")
 		isErr := argString(args, "error") == "true"
 		a.showToastNow(msg, isErr)
@@ -104,7 +104,7 @@ func (a *App) dispatchLayoutAction(action string, args map[string]any) (any, err
 	case actSplitRight:
 		a.panels.focus = panelNone
 		a.sync.actionSplit(ship.NodeRow)
-	case "split_down":
+	case actSplitDown:
 		a.panels.focus = panelNone
 		a.sync.actionSplit(ship.NodeColumn)
 	case "stack_pane":
