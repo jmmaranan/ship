@@ -35,6 +35,8 @@ type paneRenameTrack struct {
 	inFlight        int
 	baseVal         string
 	hasBase         bool
+	lastWrittenVal  string
+	lastWrittenHas  bool
 }
 
 func (in *inputState) openRenameModal(kind renameKind, args map[string]any) {
@@ -146,12 +148,12 @@ func (m *renameModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv.C
 	if inner.Dy() < 3 || inner.Dx() < 12 {
 		return nil
 	}
-	title := " Rename Space "
+	title := "Rename Space"
 	switch m.kind {
 	case renameKindTab:
-		title = " Rename Tab "
+		title = "Rename Tab"
 	case renameKindPane:
-		title = " Rename Pane "
+		title = "Rename Pane"
 	}
 	bar := uv.Rect(inner.Min.X, inner.Min.Y, inner.Dx(), 1)
 	fillRect(scr, bar, uv.Style{Fg: mp.headerAccentFg, Bg: mp.headerBg})

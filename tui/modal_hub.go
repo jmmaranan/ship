@@ -111,12 +111,12 @@ func (h *hubModal) switchTab(tab hubTab) {
 func (h *hubModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv.Cursor {
 	mp := modalTextStyles(&h.app.pal, &h.app.theme)
 	box := h.Bounds(full)
-	drawModalBackdropAndBox(scr, full, box, &mp, hits, func() {
+	drawModalFramedBox(scr, full, box, &mp, hits, func() {
 		if !h.isCapturing() {
 			h.app.input.popModalNow(modalHubID)
 		}
 	})
-	inner := modalInnerRect(full, box)
+	inner := modalFramedInnerRect(full, box)
 	if inner.Dy() < 4 || inner.Dx() < 16 {
 		return nil
 	}
@@ -193,8 +193,7 @@ func (h *hubModal) HandleKey(ev uv.KeyPressEvent) (handled, closeModal bool) {
 			return true, false
 		}
 		if delta := hubTabCycleDelta(ev.Key()); delta != 0 {
-			next := (int(h.tab) + delta + int(hubTabCount)) % int(hubTabCount)
-			h.switchTab(hubTab(next)) //nolint:gosec // next is bounded 0..2
+			h.handleHubTabCycle(ev.Key(), delta)
 			return true, false
 		}
 	}
@@ -208,6 +207,26 @@ func (h *hubModal) HandleKey(ev uv.KeyPressEvent) (handled, closeModal bool) {
 	default:
 		return true, false
 	}
+}
+
+func (h *hubModal) handleHubTabCycle(k uv.Key, delta int) {
+	plainMobile := h.app.isMobile() && !k.Mod.Contains(uv.ModCtrl) && !k.Mod.Contains(uv.ModAlt) && !k.Mod.Contains(uv.ModSuper)
+	if plainMobile {
+		if delta > 0 && h.tab == hubTabSettings {
+			h.app.input.drag = dragLatch{}
+			h.app.input.popModalNow(modalHubID)
+			h.app.panels.focusMobilePanel(panelFiles)
+			return
+		}
+		if delta < 0 && h.tab == hubTabSearch {
+			h.app.input.drag = dragLatch{}
+			h.app.input.popModalNow(modalHubID)
+			h.app.input.openBoardModal()
+			return
+		}
+	}
+	next := (int(h.tab) + delta + int(hubTabCount)) % int(hubTabCount)
+	h.switchTab(hubTab(next)) //nolint:gosec // next is bounded 0..2
 }
 
 func (h *hubModal) HandlePaste(ev uv.PasteEvent) bool {

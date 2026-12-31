@@ -249,31 +249,56 @@ func (p *panelState) drawHerdBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) 
 	activeAddr := a.activeTerminalAddr()
 	cur := p.syncHerdCursor(rows)
 	activeIdx := herdActiveRowIndex(rows, activeAddr)
-	p.herdScroll.sync(listScrollSync{
+	isGrp := func(i int) bool { return rows[i].isGroup }
+	p.herdScroll.syncWithSpacers(listScrollSync{
 		activeKey: activeAddr,
 		activeIdx: activeIdx,
 		cursor:    cur,
 		total:     len(rows),
 		visible:   visible,
 		focused:   focused,
+	}, isGrp)
+	start, budget, more := panelVisualWindow(&p.herdScroll, len(rows), visible, isGrp)
+	y = p.drawHerdWindow(scr, &herdWindowDraw{
+		rect: uv.Rect(innerX, y, innerW, budget), rows: rows,
+		start: start, cur: cur, activeAddr: activeAddr, focused: focused,
+	}, hits)
+	if more > 0 {
+		drawTextAt(scr, innerX+1, y, max(1, innerW-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, innerW-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
+	}
+	hits.OnWheel(box, func(_, _, delta int) {
+		p.herdScroll.wheelWithSpacers(delta, len(rows), visible, isGrp)
+		a.loop.markFrameDirty()
 	})
-	start, itemRows, more := p.herdScroll.window(len(rows), visible)
-	for i := start; i < len(rows) && i < start+itemRows; i++ {
-		draw := herdRowDraw{x: innerX, y: y, w: innerW, idx: i, row: &rows[i], isActive: rows[i].term.Address == activeAddr, isCursor: focused && i == cur}
-		if rows[i].isGroup {
+}
+
+type herdWindowDraw struct {
+	rect       uv.Rectangle
+	rows       []herdRow
+	start, cur int
+	activeAddr string
+	focused    bool
+}
+
+func (p *panelState) drawHerdWindow(scr uv.Screen, w *herdWindowDraw, hits *HitMap) int {
+	y := w.rect.Min.Y
+	for i := w.start; i < len(w.rows) && y < w.rect.Max.Y; i++ {
+		if i > w.start && w.rows[i].isGroup {
+			if y+1 >= w.rect.Max.Y {
+				break
+			}
+			p.drawSidebarSpacer(scr, w.rect.Min.X, y, w.rect.Dx(), hits)
+			y++
+		}
+		draw := herdRowDraw{x: w.rect.Min.X, y: y, w: w.rect.Dx(), idx: i, row: &w.rows[i], isActive: w.rows[i].term.Address == w.activeAddr, isCursor: w.focused && i == w.cur}
+		if w.rows[i].isGroup {
 			p.drawHerdGroupRow(scr, draw, hits)
 		} else {
 			p.drawHerdTermRow(scr, draw, hits)
 		}
 		y++
 	}
-	if more > 0 {
-		drawTextAt(scr, innerX+1, y, max(1, innerW-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, innerW-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
-	}
-	hits.OnWheel(box, func(_, _, delta int) {
-		p.herdScroll.wheel(delta, len(rows), visible, true)
-		a.loop.markFrameDirty()
-	})
+	return y
 }
 
 func herdActiveRowIndex(rows []herdRow, activeAddr string) int {
@@ -391,7 +416,30 @@ func (p *panelState) drawHerdGroupRow(scr uv.Screen, d herdRowDraw, hits *HitMap
 		rightW:   rightW,
 	})
 
+	p.registerHerdGroupHits(&d, hits)
+}
+
+func (p *panelState) registerHerdGroupHits(d *herdRowDraw, hits *HitMap) {
+	a := p.app
+	r := d.row
 	gk, key, idx := r.groupKey, r.key, d.idx
+	if gk == groupKeyAgents {
+		chevW := min(3, d.w)
+		hits.OnClick(uv.Rect(d.x, d.y, chevW, 1), func(_, _ int) {
+			p.herdCursorKey = key
+			p.clickSidebarItem(panelHerd, idx)
+			p.herdGroupCollapsed[gk] = !p.herdGroupCollapsed[gk]
+			a.loop.markFrameDirty()
+		})
+		if d.w > chevW {
+			hits.OnClick(uv.Rect(d.x+chevW, d.y, d.w-chevW, 1), func(_, _ int) {
+				p.herdCursorKey = key
+				a.input.openBoardModal()
+				a.loop.markFrameDirty()
+			})
+		}
+		return
+	}
 	hits.OnClick(uv.Rect(d.x, d.y, d.w, 1), func(_, _ int) {
 		p.herdCursorKey = key
 		p.clickSidebarItem(panelHerd, idx)

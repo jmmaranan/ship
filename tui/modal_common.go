@@ -22,6 +22,8 @@ const (
 	modalMachinesID     = "machines"
 	modalRenameID       = "rename"
 	modalScrollSearchID = "scroll_search"
+	modalBoardID        = "board"
+	actToggleBoard      = "toggle_board"
 
 	modalKey         = "modal"
 	tabNameSearch    = "search"
@@ -69,6 +71,9 @@ func (in *inputState) dispatchModalAction(action string, args map[string]any) (a
 	case "search_scrollback":
 		in.openScrollSearchModal()
 		return map[string]any{"ok": true, modalKey: modalScrollSearchID}, true
+	case actToggleBoard:
+		in.toggleBoardModal()
+		return map[string]any{"ok": true, modalKey: modalBoardID}, true
 	default:
 		return nil, false
 	}
@@ -184,6 +189,41 @@ func drawModalBackdropAndBox(scr uv.Screen, full, box uv.Rectangle, mp *modalPal
 		return
 	}
 	drawRoundedBox(scr, box, borderSt, fillSt)
+}
+
+func drawModalFramedBox(scr uv.Screen, full, box uv.Rectangle, mp *modalPalette, hits *HitMap, onBackdrop func()) {
+	if hits != nil {
+		if onBackdrop != nil {
+			hits.OnClick(full, func(_, _ int) { onBackdrop() })
+		}
+		hits.OnClick(box, func(_, _ int) {})
+		hits.OnWheel(box, func(_, _, _ int) {})
+	}
+	fillSt := uv.Style{Fg: mp.primaryFg, Bg: mp.boxBg}
+	borderFg := firstColor(mp.activeBg, mp.borderFg)
+	borderSt := uv.Style{Fg: borderFg, Bg: mp.boxBg}
+	if isEdgeToEdgeModal(full, box) && (box.Dx() < 6 || box.Dy() < 6) {
+		fillRect(scr, box, fillSt)
+		return
+	}
+	drawRoundedBox(scr, box, borderSt, fillSt)
+}
+
+func modalFramedInnerRect(full, box uv.Rectangle) uv.Rectangle {
+	if isEdgeToEdgeModal(full, box) && (box.Dx() < 6 || box.Dy() < 6) {
+		return box
+	}
+	if box.Dx() < 4 || box.Dy() < 3 {
+		return box
+	}
+	return uv.Rect(box.Min.X+1, box.Min.Y+1, box.Dx()-2, box.Dy()-2)
+}
+
+func modalContentRail(inner uv.Rectangle, topY, h int) uv.Rectangle {
+	if inner.Dx() >= 6 {
+		return uv.Rect(inner.Min.X+1, topY, max(1, inner.Dx()-2), max(1, h))
+	}
+	return uv.Rect(inner.Min.X, topY, inner.Dx(), max(1, h))
 }
 
 func modalInnerRect(full, box uv.Rectangle) uv.Rectangle {

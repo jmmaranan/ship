@@ -207,6 +207,10 @@ func (p *panelState) focusPanelSyncActive(id panelID) {
 }
 
 func (p *panelState) cycleFocus(delta int) {
+	if p.app.isMobile() {
+		p.cycleMobileFocus(delta)
+		return
+	}
 	vis := p.visiblePanels()
 	if len(vis) == 0 {
 		p.focus = panelNone

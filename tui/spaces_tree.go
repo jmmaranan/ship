@@ -380,16 +380,25 @@ func (s *spacesTreeState) drawBox(scr uv.Screen, box uv.Rectangle, items []sideb
 	rows := s.buildRows(items)
 	cur := s.syncCursor(rows)
 	activeIdx := slices.IndexFunc(rows, func(r spacesRow) bool { return r.isActive })
-	p.spacesScroll.sync(listScrollSync{
+	isGrp := func(i int) bool { return rows[i].kind == spacesRowGroup }
+	p.spacesScroll.syncWithSpacers(listScrollSync{
 		activeKey: activeM + "/" + activeS + "/" + activeT + "/" + activeN,
 		activeIdx: activeIdx,
 		cursor:    cur,
 		total:     len(rows),
 		visible:   visible,
 		focused:   focused,
-	})
-	start, itemRows, more := p.spacesScroll.window(len(rows), visible)
-	for i := start; i < len(rows) && i < start+itemRows; i++ {
+	}, isGrp)
+	start, budget, more := panelVisualWindow(&p.spacesScroll, len(rows), visible, isGrp)
+	endY := y + budget
+	for i := start; i < len(rows) && y < endY; i++ {
+		if i > start && isGrp(i) {
+			if y+1 >= endY {
+				break
+			}
+			p.drawSidebarSpacer(scr, innerX, y, innerW, hits)
+			y++
+		}
 		s.drawRow(scr, spacesRowDraw{x: innerX, y: y, w: innerW, idx: i, row: &rows[i], isCursor: focused && i == cur}, hits)
 		y++
 	}
@@ -397,7 +406,7 @@ func (s *spacesTreeState) drawBox(scr uv.Screen, box uv.Rectangle, items []sideb
 		drawTextAt(scr, innerX+1, y, max(1, innerW-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, innerW-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 	}
 	hits.OnWheel(box, func(_, _, delta int) {
-		p.spacesScroll.wheel(delta, len(rows), visible, true)
+		p.spacesScroll.wheelWithSpacers(delta, len(rows), visible, isGrp)
 		a.loop.markFrameDirty()
 	})
 }

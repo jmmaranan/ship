@@ -394,9 +394,9 @@ func (m *machinesModal) tapRowByName(name string) {
 
 func (m *machinesModal) drawHeader(scr uv.Screen, bar uv.Rectangle, mp *modalPalette, hits *HitMap) {
 	fillRect(scr, bar, uv.Style{Fg: mp.headerAccentFg, Bg: mp.headerBg})
-	title := " Machines "
+	title := "Machines "
 	if m.loading || m.mutating {
-		title = " Machines (working…) "
+		title = "Machines (working…) "
 	}
 	pills := []struct {
 		label string

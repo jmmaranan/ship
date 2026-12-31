@@ -165,7 +165,7 @@ func assertSearchAndLineInputR2(t *testing.T, hub *hubModal) {
 	hub.switchTab(hubTabSearch)
 	for i := range hub.search.items {
 		it := &hub.search.items[i]
-		if it.action == "toggle_board" || it.action == "focus_terminal" || it.action == "toast" || it.action == "select_tab" {
+		if it.action == "focus_terminal" || it.action == "toast" || it.action == "select_tab" {
 			t.Fatalf("search leaked non-searchable action %q", it.action)
 		}
 	}

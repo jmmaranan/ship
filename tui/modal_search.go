@@ -67,7 +67,7 @@ var actionCatalog = []actionMeta{
 	{"open_settings", catModals, "Open Settings"},
 	{"open_launcher", catModals, "Launch template or shell"},
 	{"open_machines", catModals, "Manage peer machines"},
-	{"toggle_board", catModals, "Open Agent Board"},
+	{actToggleBoard, catModals, "Open Agent Board"},
 	{"search_scrollback", catModals, "Search active pane scrollback"},
 	{"rename_space", catRename, "Rename active space"},
 	{"rename_tab", catRename, "Rename active tab"},
@@ -337,7 +337,7 @@ func (s *hubSearchTab) appendPaneSearchItems(out []hubSearchItem, a *App, q stri
 
 func isSearchableAction(name string) bool {
 	switch name {
-	case "", actionNone, "toggle_board", actFocusTerminal, "toast", actSelectSpace, actSelectTab:
+	case "", actionNone, actFocusTerminal, "toast", actSelectSpace, actSelectTab:
 		return false
 	default:
 		return true

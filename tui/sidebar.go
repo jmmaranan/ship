@@ -18,12 +18,92 @@ type sidebarSpaceItem struct {
 	isLocal bool
 }
 
+func countNonFirstSpacers(total int, isGroup func(int) bool) int {
+	n := 0
+	for i := 1; i < total; i++ {
+		if isGroup(i) {
+			n++
+		}
+	}
+	return n
+}
+
+func visualRowsBetween(start, end int, isGroup func(int) bool) int {
+	n := 0
+	for i := start; i <= end; i++ {
+		if i > start && isGroup(i) {
+			n++
+		}
+		n++
+	}
+	return n
+}
+
+func panelVisualFit(start, total, visible int, isGroup func(int) bool) (end, more int) {
+	if total <= 0 || visible <= 0 || start >= total {
+		return start, 0
+	}
+	fitsAll := visualRowsBetween(start, total-1, isGroup) <= visible
+	budget := visible
+	if !fitsAll {
+		budget = max(1, visible-1)
+	}
+	used := 0
+	end = start
+	for end < total {
+		need := 1
+		if end > start && isGroup(end) {
+			need++
+		}
+		if end > start && used+need > budget {
+			break
+		}
+		used += need
+		end++
+	}
+	return end, max(0, total-end)
+}
+
+func panelMaxStart(total, visible int, isGroup func(int) bool) int {
+	if total <= 0 || visible <= 0 {
+		return 0
+	}
+	for s := range total {
+		if end, _ := panelVisualFit(s, total, visible, isGroup); end == total {
+			return s
+		}
+	}
+	return total - 1
+}
+
+func panelVisualWindow(sc *listScroll, total, visible int, isGroup func(int) bool) (start, budget, more int) {
+	if total == 0 || visible <= 0 {
+		sc.offset = 0
+		return 0, 0, 0
+	}
+	maxStart := panelMaxStart(total, visible, isGroup)
+	start = max(0, min(sc.offset, maxStart))
+	sc.offset = start
+	_, more = panelVisualFit(start, total, visible, isGroup)
+	budget = visible
+	if more > 0 {
+		budget = max(1, visible-1)
+	}
+	return start, budget, more
+}
+
+func (p *panelState) drawSidebarSpacer(scr uv.Screen, x, y, w int, hits *HitMap) {
+	fillRect(scr, uv.Rect(x, y, w, 1), uv.Style{Bg: p.app.theme.RailBg})
+	hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) {})
+}
+
 func (p *panelState) drawSidebar(scr uv.Screen, area, gap uv.Rectangle, hits *HitMap) {
 	if area.Empty() || area.Dx() < 6 || area.Dy() < 6 {
 		return
 	}
 	items := p.sidebarSpacesList()
-	rowCount := len(p.spaces.buildRows(items))
+	rows := p.spaces.buildRows(items)
+	rowCount := len(rows) + countNonFirstSpacers(len(rows), func(i int) bool { return rows[i].kind == spacesRowGroup })
 	spRect, herdRect := allocateSidebarBoxes(area, rowCount, p.spacesFolded, p.herdFolded)
 	p.drawSpacesBox(scr, spRect, items, hits)
 	p.drawHerdBox(scr, herdRect, hits)
@@ -149,31 +229,6 @@ type listScrollSync struct {
 	focused   bool
 }
 
-func (ls *listScroll) sync(opts listScrollSync) {
-	if opts.activeKey != ls.lastActive {
-		ls.lastActive = opts.activeKey
-		ls.manual = false
-		if opts.activeIdx >= 0 {
-			ensureScrollShowsCursor(&ls.offset, opts.activeIdx, opts.total, opts.visible)
-		}
-	}
-	if ls.syncNext {
-		ls.manual = false
-		ensureScrollShowsCursor(&ls.offset, opts.cursor, opts.total, opts.visible)
-		ls.syncNext = false
-		return
-	}
-	if !ls.manual {
-		sel := opts.activeIdx
-		if opts.focused {
-			sel = opts.cursor
-		}
-		if sel >= 0 {
-			ensureScrollShowsCursor(&ls.offset, sel, opts.total, opts.visible)
-		}
-	}
-}
-
 func (ls *listScroll) syncCursorOnly(cursor, total, visible int) {
 	if ls.syncNext {
 		ensureScrollShowsCursor(&ls.offset, cursor, total, visible)
@@ -183,6 +238,57 @@ func (ls *listScroll) syncCursorOnly(cursor, total, visible int) {
 
 func (ls *listScroll) window(total, visible int) (start, itemRows, more int) {
 	return drawerListWindow(&ls.offset, total, visible)
+}
+
+func (ls *listScroll) ensureSpacerTarget(target, total, visible int, isGroup func(int) bool) {
+	maxStart := panelMaxStart(total, visible, isGroup)
+	ls.offset = max(0, min(ls.offset, maxStart))
+	if target < 0 || target >= total {
+		return
+	}
+	if target < ls.offset {
+		ls.offset = target
+		return
+	}
+	for ls.offset < maxStart {
+		if end, _ := panelVisualFit(ls.offset, total, visible, isGroup); target < end {
+			return
+		}
+		ls.offset++
+	}
+}
+
+func (ls *listScroll) syncWithSpacers(opts listScrollSync, isGroup func(int) bool) {
+	maxStart := panelMaxStart(opts.total, opts.visible, isGroup)
+	if opts.activeKey != ls.lastActive {
+		ls.lastActive = opts.activeKey
+		ls.manual = false
+		if opts.activeIdx >= 0 {
+			ls.ensureSpacerTarget(opts.activeIdx, opts.total, opts.visible, isGroup)
+		}
+	}
+	if ls.syncNext {
+		ls.manual = false
+		ls.ensureSpacerTarget(opts.cursor, opts.total, opts.visible, isGroup)
+		ls.syncNext = false
+		return
+	}
+	ls.offset = max(0, min(ls.offset, maxStart))
+	if !ls.manual {
+		sel := opts.activeIdx
+		if opts.focused {
+			sel = opts.cursor
+		}
+		if sel >= 0 {
+			ls.ensureSpacerTarget(sel, opts.total, opts.visible, isGroup)
+		}
+	}
+}
+
+func (ls *listScroll) wheelWithSpacers(delta, total, visible int, isGroup func(int) bool) {
+	maxStart := panelMaxStart(total, visible, isGroup)
+	ls.manual = true
+	ls.offset = max(0, min(maxStart, ls.offset-wheelScrollDelta(delta, visible)))
 }
 
 func (ls *listScroll) wheel(delta, total, visible int, markManual bool) {

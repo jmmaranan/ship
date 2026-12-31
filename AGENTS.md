@@ -21,8 +21,15 @@ Guide for coding agents contributing to **ship** v2 (`module github.com/jmmarana
 - `tui/` — Single-writer `ultraviolet` TUI shell (`App` decomposed across `loopQueue`, `timerBank`, `outerCompositor`, `coreSync`, `panelState`, `drawerState`, `inputState`), Bento card chrome, `SPACES`/`HERD`/`FILES`/`CHANGES` panels, `HitMap` mouse router, and Kitty graphics compositor.
 - `toml/` — TOML config persistence, keybindings, built-in & Omarchy live themes.
 - `cmd/ship/` — Binary entrypoint (`bin/ship2`) and `//go:build e2e` headless Sway + Ghostty E2E tests.
-- `specs/` & `plans/` — Milestone specifications (`000`–`005` implemented; `006`–`007` planned), architecture diagrams, and implementation plans.
+- `specs/` & `plans/` — Milestone specifications (`000`–`005` implemented; `006`–`007` planned), canonical TUI design specs (`specs/tui/modal.md`, `specs/tui/tabs.md`), architecture diagrams, and implementation plans.
 - `arch_test.go` — Stdlib AST budget gate enforced by `task layout:check`.
+
+---
+
+## TUI Design Specs (Mandatory for Modal & Tab Work)
+
+- [`specs/tui/modal.md`](specs/tui/modal.md) — Canonical modal frame, borders, spacers, `+2` item indentation, highlight span alignment, scrollbars, identity-safe mouse handling, contrast, and async rollback rules.
+- [`specs/tui/tabs.md`](specs/tui/tabs.md) — Canonical tabbed-modal header, borderless tab strip, `hubTabsSpan` highlight alignment, tab switching shortcuts, and state isolation rules.
 
 ---
 

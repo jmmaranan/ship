@@ -165,7 +165,10 @@ func drawSplitRowText(scr uv.Screen, r uv.Rectangle, x, maxW int, text string, s
 	}
 }
 
-const modalClearLabel = " × "
+const (
+	modalClearLabel     = " × "
+	modalHintSearchLock = "Enter lock · Esc clear"
+)
 
 type modalListControls struct {
 	full     uv.Rectangle

@@ -234,10 +234,10 @@ func assertSearchScrollBehavior(t *testing.T, a *App, s *hubSearchTab) {
 	if s.cursor != 1 || s.scroll != 0 {
 		t.Fatalf("Up from row 1: cursor=%d scroll=%d, want (1, 0)", s.cursor, s.scroll)
 	}
-	a.comp.width, a.comp.height = 60, 10
-	a.comp.scr.Resize(60, 10)
+	a.comp.width, a.comp.height = 60, 12
+	a.comp.scr.Resize(60, 12)
 	a.comp.renderFrame()
-	dragX, dragY := 6, 5
+	dragX, dragY := 6, 6
 	a.input.handleMouseClick(uv.MouseClickEvent{X: dragX, Y: dragY, Button: uv.MouseLeft})
 	a.input.handleMouseMotion(uv.MouseMotionEvent{X: dragX, Y: dragY - 1, Button: uv.MouseLeft})
 	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: dragX, Y: dragY - 1, Button: uv.MouseLeft})

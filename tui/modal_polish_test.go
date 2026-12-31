@@ -388,7 +388,7 @@ func assertHubHeaderSpacing(t *testing.T, name string, w, h int, wantBlank bool)
 	hm := a.input.modals[0].modal.(*hubModal)
 	a.comp.renderFrame()
 	full := uv.Rect(0, 0, w, h)
-	inner := modalInnerRect(full, hm.Bounds(full))
+	inner := modalFramedInnerRect(full, hm.Bounds(full))
 	rowAfterHeader := drawnRowSlice(a, inner.Min.Y+1, inner.Min.X, inner.Max.X)
 	if strings.Contains(rowAfterHeader, "─") {
 		t.Fatalf("%s hub header still has ─ separator: %q", name, rowAfterHeader)

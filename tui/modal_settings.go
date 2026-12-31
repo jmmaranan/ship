@@ -232,7 +232,7 @@ func (st *hubSettingsTab) statusBar() (badge modalBadgeKind, hints string) {
 	case st.capturingPrefix:
 		return modalBadgeCapture, "Press new prefix chord (e.g. ctrl+b, ctrl+a) · Esc cancel"
 	case st.filtering:
-		return modalBadgeSearch, "Enter lock · Esc clear"
+		return modalBadgeSearch, modalHintSearchLock
 	case st.filter.text != "":
 		return modalBadgeFiltered, "↑/↓ move · ←/→ change · / search · Esc clear"
 	default:

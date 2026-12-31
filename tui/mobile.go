@@ -29,7 +29,7 @@ type mobileMenuItem struct {
 
 var mobileMenuItems = [...]mobileMenuItem{
 	{id: panelSpaces, fullLabel: "SPACES", shortLabel: "SPC"},
-	{id: panelHerd, fullLabel: "HERD", shortLabel: "HRD"},
+	{id: panelHerd, fullLabel: "AGENTS", shortLabel: "AGT"},
 	{id: panelNone, fullLabel: "SEARCH", shortLabel: "SRC"},
 	{id: panelFiles, fullLabel: "FILES", shortLabel: "FIL"},
 	{id: panelChanges, fullLabel: "CHANGES", shortLabel: "CHG"},
@@ -85,22 +85,87 @@ func (a *App) actionSetLayoutMode(args map[string]any) (any, error) {
 	return map[string]any{"layout_mode": a.cfg.LayoutMode}, nil
 }
 
+func (p *panelState) cycleMobileFocus(delta int) {
+	p.closeOpenDrawerViewer()
+	p.stopInlineEditing()
+	if delta >= 0 {
+		switch p.focus {
+		case panelSpaces:
+			p.resetToTerminalPane()
+			p.app.input.openBoardModal()
+		case panelHerd:
+			p.resetToTerminalPane()
+			p.app.input.openHubModal(hubTabSearch)
+		case panelFiles, panelFileViewer:
+			p.focusMobilePanel(panelChanges)
+		case panelChanges, panelDiffViewer:
+			p.focusMobilePanel(panelSpaces)
+		default:
+			p.focusMobilePanel(panelSpaces)
+		}
+		return
+	}
+	switch p.focus {
+	case panelSpaces:
+		p.focusMobilePanel(panelChanges)
+	case panelHerd:
+		p.focusMobilePanel(panelSpaces)
+	case panelFiles, panelFileViewer:
+		p.resetToTerminalPane()
+		p.app.input.openHubModal(hubTabSettings)
+	case panelChanges, panelDiffViewer:
+		p.focusMobilePanel(panelFiles)
+	default:
+		p.focusMobilePanel(panelChanges)
+	}
+}
+
+func (p *panelState) resetToTerminalPane() {
+	p.closeOpenDrawerViewer()
+	p.stopInlineEditing()
+	p.focus = panelNone
+	p.app.syncPaneSizes()
+}
+
 func (p *panelState) handleMobileMenuTap(target panelID) {
 	a := p.app
 	if a.input.isHubCapturing() {
 		return
 	}
-	a.input.dismissNonHubModals()
-	if target == panelNone {
-		a.input.openHubModal(hubTabSearch)
-		return
-	}
-	if a.input.hasHubModal() {
+	switch target {
+	case panelHerd:
+		if a.input.hasBoardModal() {
+			a.input.drag = dragLatch{}
+			a.input.popModalNow(modalBoardID)
+			p.resetToTerminalPane()
+			a.loop.markFrameDirty()
+			return
+		}
+		a.input.dismissNonHubModals()
 		a.input.popModalNow(modalHubID)
-		p.focusMobilePanel(target)
-		return
+		p.resetToTerminalPane()
+		a.input.openBoardModal()
+	case panelNone:
+		if a.input.hasHubModal() {
+			a.input.drag = dragLatch{}
+			a.input.popModalNow(modalHubID)
+			p.resetToTerminalPane()
+			a.loop.markFrameDirty()
+			return
+		}
+		a.input.dismissNonHubModals()
+		p.resetToTerminalPane()
+		a.input.openHubModal(hubTabSearch)
+	default:
+		hadModal := a.input.hasBoardModal() || a.input.hasHubModal()
+		a.input.dismissNonHubModals()
+		a.input.popModalNow(modalHubID)
+		if hadModal {
+			p.focusMobilePanel(target)
+			return
+		}
+		p.toggleMobilePanel(target)
 	}
-	p.toggleMobilePanel(target)
 }
 
 func (p *panelState) toggleMobilePanel(target panelID) {
@@ -253,8 +318,15 @@ func (c *outerCompositor) drawMobileView(scr uv.Screen, layout *bentoLayout, hit
 	}
 }
 
-func (p *panelState) countBlockedHerd() int {
-	return countBlockedTerminals(p.sortedHerdTerminals())
+func (p *panelState) countBlockedAgents() int {
+	terms := p.app.session.Terminals()
+	agents := terms[:0]
+	for i := range terms {
+		if isAgentTerminal(&terms[i]) {
+			agents = append(agents, terms[i])
+		}
+	}
+	return countBlockedTerminals(agents)
 }
 
 type mobileBtnRender struct {
@@ -265,12 +337,12 @@ type mobileBtnRender struct {
 	alerted bool
 }
 
-func mobileButtonLabel(item mobileMenuItem, availW int, focus panelID, blocked int, pad, allowAlert bool) string {
+func mobileButtonLabel(item mobileMenuItem, availW, blocked int, boardOpen, pad, allowAlert bool) string {
 	lbl := item.fullLabel
-	if !pad && availW < 32 {
+	if !pad && availW < 34 {
 		lbl = item.shortLabel
 	}
-	if allowAlert && blocked > 0 && item.id == panelHerd && focus != panelHerd {
+	if allowAlert && blocked > 0 && item.id == panelHerd && !boardOpen {
 		lbl += " !" + strconv.Itoa(blocked)
 	}
 	if pad {
@@ -279,10 +351,16 @@ func mobileButtonLabel(item mobileMenuItem, availW int, focus panelID, blocked i
 	return lbl
 }
 
-func isMobileMenuActive(id, focus panelID, hubOpen bool) bool {
+func isMobileMenuActive(id, focus panelID, hubOpen, boardOpen bool) bool {
+	if boardOpen {
+		return id == panelHerd
+	}
+	if hubOpen {
+		return id == panelNone
+	}
 	switch id {
-	case panelNone:
-		return hubOpen
+	case panelHerd, panelNone:
+		return false
 	case panelFiles:
 		return focus == panelFiles || focus == panelFileViewer
 	case panelChanges:
@@ -293,23 +371,27 @@ func isMobileMenuActive(id, focus panelID, hubOpen bool) bool {
 }
 
 func buildMobileButtons(availW int, focus panelID, blocked int) (btns []mobileBtnRender, gap int) {
-	return buildMobileButtonsWithHub(availW, focus, blocked, false)
+	return buildMobileButtonsWithState(availW, focus, blocked, false, false)
 }
 
 func buildMobileButtonsWithHub(availW int, focus panelID, blocked int, hubOpen bool) (btns []mobileBtnRender, gap int) {
+	return buildMobileButtonsWithState(availW, focus, blocked, hubOpen, false)
+}
+
+func buildMobileButtonsWithState(availW int, focus panelID, blocked int, hubOpen, boardOpen bool) (btns []mobileBtnRender, gap int) {
 	btns = make([]mobileBtnRender, len(mobileMenuItems))
 	gap = 1
 	pad := availW >= 44
-	allowAlert := availW >= 48 && blocked > 0
-	total := fillMobileButtons(btns, availW, focus, blocked, pad, allowAlert)
+	allowAlert := availW >= 48 && blocked > 0 && !boardOpen
+	total := fillMobileButtons(btns, availW, blocked, boardOpen, pad, allowAlert)
 	if allowAlert && total > availW {
-		total = fillMobileButtons(btns, availW, focus, blocked, pad, false)
+		total = fillMobileButtons(btns, availW, blocked, boardOpen, pad, false)
 	}
 	if !pad && total > availW {
 		gap = 0
 	}
 	for i := range btns {
-		btns[i].active = isMobileMenuActive(mobileMenuItems[i].id, focus, hubOpen)
+		btns[i].active = isMobileMenuActive(mobileMenuItems[i].id, focus, hubOpen, boardOpen)
 		btns[i].alerted = blocked > 0 && mobileMenuItems[i].id == panelHerd && !btns[i].active
 	}
 	return btns, gap
@@ -326,10 +408,10 @@ func mobileButtonsTotalWidth(btns []mobileBtnRender, gap int) int {
 	return total
 }
 
-func fillMobileButtons(btns []mobileBtnRender, availW int, focus panelID, blocked int, pad, allowAlert bool) int {
+func fillMobileButtons(btns []mobileBtnRender, availW, blocked int, boardOpen, pad, allowAlert bool) int {
 	total := 0
 	for i, item := range mobileMenuItems {
-		lbl := mobileButtonLabel(item, availW, focus, blocked, pad, allowAlert)
+		lbl := mobileButtonLabel(item, availW, blocked, boardOpen, pad, allowAlert)
 		w := ansi.StringWidth(lbl)
 		btns[i] = mobileBtnRender{id: item.id, label: lbl, width: w}
 		total += w
@@ -349,8 +431,8 @@ func (c *outerCompositor) drawMobileMenuBar(scr uv.Screen, area uv.Rectangle, hi
 	// Absorb clicks on side margins and gaps so they never fall through to a modal backdrop.
 	hits.OnClick(area, func(_, _ int) {})
 
-	blocked := a.panels.countBlockedHerd()
-	btns, gap := buildMobileButtonsWithHub(area.Dx(), a.panels.focus, blocked, a.input.hasHubModal())
+	blocked := a.panels.countBlockedAgents()
+	btns, gap := buildMobileButtonsWithState(area.Dx(), a.panels.focus, blocked, a.input.hasHubModal(), a.input.hasBoardModal())
 	x := area.Min.X
 	if totalW := mobileButtonsTotalWidth(btns, gap); totalW < area.Dx() {
 		x += (area.Dx() - totalW) / 2

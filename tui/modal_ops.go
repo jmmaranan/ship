@@ -122,9 +122,9 @@ func (m *launcherModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv
 	if inner.Dy() < 4 || inner.Dx() < 16 {
 		return nil
 	}
-	title := " Launch Template "
+	title := "Launch Template "
 	if m.loading {
-		title = " Launch Template  (loading…) "
+		title = "Launch Template (loading…) "
 	}
 	bar := uv.Rect(inner.Min.X, inner.Min.Y, inner.Dx(), 1)
 	fillRect(scr, bar, uv.Style{Fg: mp.headerAccentFg, Bg: mp.headerBg})

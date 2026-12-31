@@ -114,6 +114,7 @@ func assertMobileButtonsClickable(t *testing.T, a *App, hits *HitMap, w int) {
 	}
 	for i, b := range btns {
 		a.input.popModalNow(modalHubID)
+		a.input.popModalNow(modalBoardID)
 		a.panels.focus = panelSpaces
 		if i == 0 {
 			a.panels.focus = panelNone
@@ -122,12 +123,19 @@ func assertMobileButtonsClickable(t *testing.T, a *App, hits *HitMap, w int) {
 		if _, _, ok := hits.dispatchClick(clickX, 0); !ok {
 			t.Fatalf("width %d button %d (%q) at x=%d not clickable", w, i, b.label, clickX)
 		}
-		if wantOrder[i] == panelNone {
+		switch wantOrder[i] {
+		case panelNone:
 			if !a.input.hasHubModal() {
 				t.Fatalf("width %d SEARCH button did not open hub modal", w)
 			}
-		} else if a.panels.focus != wantOrder[i] {
-			t.Fatalf("width %d button %d (%q) set focus=%v, want %v", w, i, b.label, a.panels.focus, wantOrder[i])
+		case panelHerd:
+			if !a.input.hasBoardModal() {
+				t.Fatalf("width %d AGENTS button did not open board modal", w)
+			}
+		default:
+			if a.panels.focus != wantOrder[i] {
+				t.Fatalf("width %d button %d (%q) set focus=%v, want %v", w, i, b.label, a.panels.focus, wantOrder[i])
+			}
 		}
 		x += b.width + gap
 	}
@@ -138,11 +146,13 @@ func TestMobileMenuBarButtonsClicksAndResponsiveTiers(t *testing.T) {
 		w          int
 		wantLabels []string
 	}{
-		{20, []string{"SPC", "HRD", "SRC", "FIL", "CHG"}},
-		{35, []string{"SPACES", "HERD", "SEARCH", "FILES", "CHANGES"}},
-		{44, []string{"SPACES", "HERD", "SEARCH", "FILES", "CHANGES"}},
-		{60, []string{"SPACES", "HERD", "!1", "SEARCH", "FILES", "CHANGES"}},
-		{79, []string{"SPACES", "HERD", "!1", "SEARCH", "FILES", "CHANGES"}},
+		{20, []string{"SPC", "AGT", "SRC", "FIL", "CHG"}},
+		{32, []string{"SPC", "AGT", "SRC", "FIL", "CHG"}},
+		{34, []string{"SPACES", "AGENTS", "SEARCH", "FILES", "CHANGES"}},
+		{44, []string{"SPACES", "AGENTS", "SEARCH", "FILES", "CHANGES"}},
+		{48, []string{"SPACES", "AGENTS", "!1", "SEARCH", "FILES", "CHANGES"}},
+		{60, []string{"SPACES", "AGENTS", "!1", "SEARCH", "FILES", "CHANGES"}},
+		{79, []string{"SPACES", "AGENTS", "!1", "SEARCH", "FILES", "CHANGES"}},
 	}
 	for _, tc := range widths {
 		a := seedMobileTwoPaneApp(t, tc.w, 10)
@@ -214,7 +224,7 @@ func TestMobileMenuBarContrastAcrossPaletteMatrix(t *testing.T) {
 			t.Fatalf("palette %d inactive contrast %.2f < %.1f", i, r, minInactiveContrast)
 		}
 		if r := contrastRatio(th.RedOnSubtle, th.RedSubtle); r < minPillContrast {
-			t.Fatalf("palette %d alerted HERD contrast %.2f < %.1f", i, r, minPillContrast)
+			t.Fatalf("palette %d alerted AGENTS contrast %.2f < %.1f", i, r, minPillContrast)
 		}
 	}
 }
@@ -371,15 +381,8 @@ func TestMobileChordsTabEscFoldGuardAndDrawerRefresh(t *testing.T) {
 		t.Fatal("mobile chords mutated desktop SidebarVisible or drawerOpen")
 	}
 
+	assertMobileTabRingRotation(t, a)
 	a.panels.focusMobilePanel(panelSpaces)
-	a.panels.handleKey(uv.KeyPressEvent{Code: uv.KeyTab})
-	if a.panels.focus != panelHerd {
-		t.Fatalf("Tab from SPACES got %v, want HERD", a.panels.focus)
-	}
-	a.panels.handleKey(uv.KeyPressEvent{Code: uv.KeyTab, Mod: uv.ModShift})
-	if a.panels.focus != panelSpaces {
-		t.Fatalf("Shift+Tab from HERD got %v, want SPACES", a.panels.focus)
-	}
 	a.panels.handleKey(uv.KeyPressEvent{Code: 'h'})
 	if a.panels.spacesFolded {
 		t.Fatal("mobile h/Left must not fold SPACES box")

@@ -91,34 +91,49 @@ Each entry action opens this same unified dialog pre-selected to its correspondi
 
 ## 3. Milestone `006b`: Agent Board (Kanban & Mobile Accordion)
 
-### 3.1 Entry Points
-- **`prefix+i`** (`toggle_board` action): opens or closes the Agent Board modal (`id = "board"`).
-- **1-Click from `HERD` (`AGENTS (N)`):** In `HERD` (`tui/herd.go`), clicking the left `▾`/`▸` chevron on the `AGENTS (N)` group row continues to collapse/expand the group in `HERD`, while clicking the **`AGENTS (N)`** label itself opens the Agent Board directly.
+### 3.1 Scope & Entry Points
+- **Agents only:** Displays every live agent terminal (`isAgentTerminal(t)`, including pinned agents — never plain shells).
+- **`prefix+i`** (`toggle_board` action): opens or closes the Agent Board modal (`id = "board"`), also discoverable via the Search tab (`toggle_board` action).
+- **1-Click from `HERD` (`AGENTS (N)`):** In `HERD` (`tui/herd.go`), clicking the left `▾`/`▸` chevron (`[x .. x+3)`) on the `AGENTS (N)` group header continues to collapse/expand the group in `HERD`, while clicking the **`AGENTS (N)`** label region (`[x+3 .. x+w)`) opens the Agent Board directly.
+- **Mobile Bottom Bar (`[AGENTS]`):** On mobile (`< 80` cols or `layout_mode="mobile"`), the bottom menu bar shows **`[AGENTS]`** (short label `AGT` `< 34` cols, with red `!N` badge when live agents are blocked) in place of `HERD`. All 5 bottom-bar pills (`[SPACES] [AGENTS] [SEARCH] [FILES] [CHANGES]`) are strictly mutually exclusive (at most one active pill at any time); tapping `[AGENTS]` or `[SEARCH]` dismisses any underlying modal or panel so only that modal is active, and tapping any active pill always closes it and returns directly to the active terminal pane (`panelNone`).
+- **Framed Focus Border:** Both the Agent Board (`boardModal`) and the Tabbed Dialog (`hubModal`) draw a rounded focus-colored border (`╭─╮│╰─╯`, matching `SPACES`, `FILES`, and `CHANGES` in mobile mode) sitting cleanly above the mobile menu bar whenever `box.Dx() >= 6 && box.Dy() >= 6`, degrading to borderless only on ultra-tiny viewports.
 
-### 3.2 Triage Buckets (4 Columns / Accordion Sections)
-Every live agent terminal (or all live terminals when `showAll` (`a`) is toggled on) is classified into one of 4 buckets:
-1. **`● NEEDS YOU`** (`triageBlocked` or `triageError`, not snoozed/settled) — Red accent
-2. **`◐ WORKING`** (`triageWorking`, not snoozed/settled) — Blue/Accent
-3. **`✓ DONE`** (`triageDone` and unseen, not snoozed/settled) — Green accent
-4. **`○ IDLE / SHELVED`** (idle, seen, or snoozed/settled when shown via `S`) — Muted
+### 3.2 Triage Buckets (4 Lists Only)
+Every live agent terminal is classified into one of 4 buckets via `Terminal.TriageState()` (no settled, shelved, or snooze states):
+1. **`● BLOCKED`** (`triageBlocked` or `triageError`) — Red accent
+2. **`◐ WORKING`** (`triageWorking`) — Blue/Accent
+3. **`✓ DONE`** (`triageDone`, i.e., finished & unseen: `HasUnseenDone()`) — Green accent
+4. **`○ IDLE`** (`triageIdle`, i.e., seen or idle) — Muted
+
+Within each bucket, pinned agents (`★`) sort first, followed by recency (`StatusMs` / `CreatedMs` descending) with address as a deterministic tie-breaker.
 
 ### 3.3 Responsive 3-Tier Layout
-- **Desktop (`>= 110` cols):** 4-column Kanban (`Needs You | Working | Done | Idle`) + a **live 4–6 line VT terminal tail preview** pane at the bottom displaying the highlighted card's actual live screen tail from `rt.vt` (sanitized, updates automatically as the agent outputs!).
-- **Tablet (`80..109` cols):** 2×2 Kanban grid + compact live terminal tail preview.
-- **Mobile (`< 80` cols or `layout_mode="mobile"`):** **Vertical Accordion**:
-  - Stacked collapsible sections: `▾ ● NEEDS YOU (N)` and `▾ ◐ WORKING (N)` expanded by default (when non-empty), `▸ ✓ DONE (N)` and `▸ ○ IDLE / SHELVED (N)` collapsed by default.
-  - Tap/Enter a section header to expand/collapse; tap a card to select and show its inline live tail preview + clickable action pills (`[Focus] [Reply] [Seen] [Pin] [Snooze]`); double-tap or `Enter` focuses the agent pane and closes the Board.
+- **Desktop (`>= 110` cols):** 4-column Kanban (`BLOCKED | WORKING | DONE | IDLE`), full height devoted to cards (no live tail preview or inline reply drawer), with per-column vertical scrollbar when overflowing and click/drag/wheel scrolling.
+- **Tablet (`80..109` cols):** 2×2 Kanban grid (`BLOCKED | WORKING` top row, `DONE | IDLE` bottom row) with per-column scrollbars.
+- **Mobile (`< 80` cols or `layout_mode="mobile"`):** **Vertical Accordion** (edge-to-edge above the mobile bottom bar with the standard 1-row bottom breathing spacer):
+  - Stacked collapsible sections: `▾ ● BLOCKED (N)` and `▾ ◐ WORKING (N)` expanded by default (when non-empty), `▸ ✓ DONE (N)` and `▸ ○ IDLE (N)` collapsed by default.
+  - Tap/Enter/Space on a section header expands or collapses it; tap/Enter on a card focuses/mounts that agent pane and closes the Board; quick inline/footer actions (`u` toggle seen, `*` pin) act on the highlighted card.
 
-### 3.4 Navigation, Search & Triage Actions
-- **Navigation:** `h`/`j`/`k`/`l` or arrow keys across columns/cards (or accordion sections/cards on mobile), `1`–`4` jump directly to bucket 1–4, mouse click/wheel supported everywhere.
-- **Live `/` Search:** Multi-token case-insensitive filter across terminal display name, address, detected program, space/tab breadcrumb, machine name, and live tail preview text; auto-jumps to the first column/section with matches; `Enter` locks query; 1st `Esc` clears query, 2nd `Esc` closes Board.
+### 3.4 Navigation, Search & Card Actions
+- **Navigation:**
+  - Desktop / Tablet: `h`/`l` or `Left`/`Right` move between columns; `j`/`k` or `Up`/`Down` move between cards within the active column; `PgUp`/`PgDn`/`Home`/`End` page/jump within the active column; `1`–`4` jump directly to bucket 1–4.
+  - Mobile Accordion: `j`/`k`/`Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End` move linearly across visible section headers and expanded cards; `Left`/`h` collapses an expanded section (or jumps to its header); `Right`/`l`/`Enter`/`Space` on a header toggles expand/collapse; `1`–`4` jump to and expand bucket 1–4.
+  - Selection stays anchored by terminal `Address` across live updates; mouse click, drag-scroll, and wheel use identity-safe press/release matching (no stale-index panics).
+- **Always-Visible Live `/` Search:**
+  - The search bar is always displayed below the Board header (matching `Search` / `Keybinds` / `Settings` tabs — muted clickable `Search: / to filter...` when inactive, active accent prompt + caret + `N/M` count when typing, clickable `×` clear when filtered), with a **1-row blank breathing spacer above** the search bar (below the header, when `inner.Dy() >= 8`) and a **1-row blank breathing spacer below** the search bar (above the columns/accordion, when `inner.Dy() >= 9`), compacting cleanly on short screens.
+  - Plain `/` (or clicking/tapping the search bar) enters search mode (displays lower-left `SEARCH` status-bar badge).
+  - Case-insensitive multi-token filter across terminal display name, address, detected program name, space/tab breadcrumb, machine name, and OSC 7501 status title/message.
+  - On Desktop/Tablet, typing auto-jumps focus to the first column with matches if the current column becomes empty; on Mobile, matching sections auto-expand while searching.
+  - `Enter` locks the filter (switches badge to `FILTERED` so navigation and card actions work on matching cards); 1st `Esc` clears the active/locked filter while keeping the Board open; 2nd `Esc` (or `q` when not typing, using `isPlainQ`) closes the Board.
 - **Card Actions:**
-  - `Enter` / `[Focus]`: focuses/mounts the terminal in `ship` and closes the Board.
-  - `r` / `[Reply]`: opens a clean bottom **inline reply composer** to send a quick response directly to the highlighted agent without leaving the Board!
-    - **Security guardrail:** Sending a reply requires a live terminal with an active stream AND `rt.vt.BracketedPasteEnabled()` (`?2004h`) for multi-line/paste safety (or refuses cleanly with a descriptive toast without clearing the draft when unsafe/disconnected), strips control chars, and sends via `EncodePaste` + optional `Enter` (`\r`).
-  - `*` / `[Pin]`: toggles `herdr.pinned` via `SetLabels`.
-  - `u` / `[Seen]`: marks highlighted terminal seen (`herdr.seen = turn`).
-  - `Shift+U`: **Mark all Done seen** (bulk-advances `herdr.seen` on every unseen `DONE` agent in one action).
-  - `z` / `[Snooze]`: cycles snooze (`15m` / `until next turn` / unsnooze); snoozed agents automatically unsnooze when their `Turn` advances or timer expires!
-  - `s` / `[Settle]`: shelves/unshelves a card; `S` toggles visibility of shelved cards; `a` toggles agents-only vs all live terminals.
-- **Card Metadata:** Program icon + display name, `space / tab` breadcrumb, remote machine marker (`◦ host`), relative idle/turn age, pin star `★`, snooze/settled badge (`zz12m`, `zz`, `settled`), and unread indicator.
+  - `Enter` (or card click/tap): focuses/mounts the agent terminal (switching machine/space/tab if needed) and closes the Board.
+  - `u`: **toggles seen / unseen** without closing the Board (checked against `TriageState()` first so `BLOCKED`/`ERROR`/`WORKING` agents never write `herdr.seen` even when `Turn > seen`):
+    - On `BLOCKED` / `ERROR` / `WORKING` cards: shows a descriptive toast with 0 RPCs.
+    - On an unseen `DONE` card (`HasUnseenDone()`): advances `herdr.seen = turn` (`DONE` → `IDLE`).
+    - On a seen `IDLE` card with a completed turn (`Turn > 0`, or `Turn == 0` with `Status.State == "done"`): sets `herdr.seen = turn - 1` (or clears `herdr.seen` when `Turn == 0`) and clears local `seenSentTurn[addr]` so focusing later re-marks it seen (`IDLE` → `DONE`).
+    - On a fresh `Turn == 0` idle agent with no completed turn: shows a descriptive toast with 0 RPCs.
+    - On Mobile Accordion, if the card moves into a collapsed section, the cursor stays in the current section so consecutive `u` presses can triage remaining cards cleanly.
+  - `Shift+U`: **Mark all Done seen** (bulk-advances `herdr.seen` on every unseen `DONE` agent currently visible — respecting an active filter if set — with a summary toast).
+  - `*`: toggles `herdr.pinned` (`SetLabels`, updating `★` optimistically with rollback on error).
+- **Card Metadata:** Program icon + display name, `space / tab` breadcrumb (or `"unmounted"`), remote machine marker (`◦ host` when remote), short address, status message snippet (when `BLOCKED`/`WORKING` and space permits), relative age, pin star `★`, and unread indicator on `DONE`.
+- **Visual & Chrome Consistency:** Follows `006a`/`006a2` modal standards — Kitty occlusion via `Bounds(full)`, backdrop click dismiss, 1-row blank breathing spacers above and below the always-visible search bar and above the modal status bar, active row highlight on mobile accordion aligned from the left edge of `Agent Board` (`inner.Min.X+1`) to the right edge of `Esc` (`inner.Max.X-1`, clamped before scrollbar), lower-left mode pills (`SEARCH` / `FILTERED`, `>= 4.5` contrast), primary text `>= 4.5` and muted text `>= 3.0` contrast across all 13 built-in themes.

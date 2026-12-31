@@ -231,7 +231,7 @@ func (kb *hubKeybindsTab) statusBar() (badge modalBadgeKind, hints string) {
 	case kb.capturing:
 		return modalBadgeCapture, "Press new key chord · Alt+P toggle prefix+ · Esc cancel"
 	case kb.filtering:
-		return modalBadgeSearch, "Enter lock · Esc clear"
+		return modalBadgeSearch, modalHintSearchLock
 	case kb.confirmResetAll:
 		return modalBadgeConfirm, "Press Shift+R again to reset ALL keybinds to defaults"
 	case kb.filter.text != "":
