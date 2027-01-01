@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"math"
 	"strings"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -637,6 +638,9 @@ func (m *boardModal) jumpToBucket(b int) {
 	m.selectedAddr = ""
 	m.selectedHeader = b
 	m.hasSelected = true
+	// Anchor accScroll past the end so clampBoardScroll places the jumped section
+	// header at the top of the viewport, revealing its cards alongside the header.
+	m.accScroll = math.MaxInt
 	m.syncAccCursorToHeader(target)
 }
 

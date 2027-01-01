@@ -38,6 +38,74 @@ func accordionCardHeight(_ int) int {
 	return 1
 }
 
+// topBoardBucket returns the active bucket and whether it is expanded when
+// boardModal is the topmost modal.
+func (in *inputState) topBoardBucket() (bucket boardBucket, expanded, ok bool) {
+	if len(in.modals) == 0 {
+		return 0, false, false
+	}
+	bm, isBoard := in.modals[len(in.modals)-1].modal.(*boardModal)
+	if !isBoard {
+		return 0, false, false
+	}
+	col := max(0, min(int(boardBucketCount)-1, bm.col))
+	b := boardBucket(col)
+	return b, bm.expanded[b], true
+}
+
+func (in *inputState) activeBoardBucket() (boardBucket, bool) {
+	b, _, ok := in.topBoardBucket()
+	return b, ok
+}
+
+// popModalsAboveBoard dismisses any modals sitting on top of boardModal without
+// closing boardModal itself. Reports whether a boardModal was present.
+func (in *inputState) popModalsAboveBoard() bool {
+	boardIdx := -1
+	for i := len(in.modals) - 1; i >= 0; i-- {
+		if _, ok := in.modals[i].modal.(*boardModal); ok {
+			boardIdx = i
+			break
+		}
+	}
+	if boardIdx < 0 {
+		return false
+	}
+	for len(in.modals)-1 > boardIdx {
+		top := in.modals[len(in.modals)-1]
+		if sm, isScroll := top.modal.(*scrollSearchModal); isScroll && !sm.locked {
+			sm.restoreOffset()
+		}
+		in.popModalBySeq(top.seq)
+	}
+	return true
+}
+
+func (in *inputState) openBoardBucket(b boardBucket) {
+	for i := len(in.modals) - 1; i >= 0; i-- {
+		existing, ok := in.modals[i].modal.(*boardModal)
+		if !ok {
+			continue
+		}
+		existing.filtering = false
+		existing.prefixArmed = false
+		existing.filter.clear()
+		existing.refresh()
+		existing.jumpToBucket(int(b))
+		in.app.loop.markFrameDirty()
+		return
+	}
+	in.popModalNow(modalBoardID)
+	m := &boardModal{
+		app:            in.app,
+		filter:         modalLineInput{maxRunes: maxModalQueryRunes},
+		selectedHeader: -1,
+	}
+	m.refresh()
+	m.jumpToBucket(int(b))
+	in.pushModalNow(m)
+}
+
 func (m *boardModal) drawMobileAccordion(scr uv.Screen, area uv.Rectangle, mp *modalPalette, hits *HitMap) {
 	acc := m.accordionRows()
 	viewH := max(1, area.Dy())

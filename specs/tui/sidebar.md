@@ -24,7 +24,7 @@ Canonical layout, visual, grouping, scrolling, filtering, viewer, and mobile nav
 | `>= 140` cols (`desktopRailViewerMin`) | **Desktop Wide** | `[Left Rail]` \| `[TabBar + Panes (>= 28)]` \| `[Drawer List (24..28)]` \| `[Viewer (~44%, min 32/24)]` (left rail kept when `SidebarVisible` and `availW >= SidebarWidth + 1 + 90`) |
 | `110 .. 139` cols (`desktopViewerMinCols` .. `139`) | **Desktop Auto-Tuck** | Left rail auto-tucks; `[TabBar + Panes (>= 28)]` \| `[Drawer List (24..28)]` \| `[Viewer]` |
 | `80 .. 109` cols (`mobileBreakpointCols` .. `109`) | **Tablet Split** | `[Drawer List (24..26)]` \| 1-col gap \| `[Viewer (remaining)]` (main panes yield while viewer is open) |
-| `< 80` cols (or `layout_mode = "mobile"`) | **Mobile** | Single full-body `mobilePanel` above the mobile bottom menu bar (`2` rows when `full.Dy() >= 14` with 1-row `BarBg` spacer; `1` row at `5..13`; omitted below `5`); opening a file or diff replaces the list with full-screen `FILE VIEWER` / `DIFF VIEWER` |
+| `< 80` cols (or `layout_mode = "mobile"`) | **Mobile** | Single full-body `mobilePanel` above the mobile bottom menu bar (`3` rows when `full.Dy() >= 14` with 1-row `BarBg` top and bottom spacers; `1` row at `5..13`; omitted below `5`); opening a file or diff replaces the list with full-screen `FILE VIEWER` / `DIFF VIEWER` |
 
 ### 1.3 Vertical Box Allocation & Fold Chevrons
 - Each desktop/tablet column stacks two rounded Bento boxes (`SPACES`/`HERD` on the left; `FILES`/`CHANGES` on the right).
@@ -162,15 +162,21 @@ Consistent with [`specs/tui/modal.md`](./modal.md), grouped sidebar sections fol
 
 ## 8. Mobile Bottom Menu Bar (`tui/mobile.go`, `tui/compositor.go`)
 
-- **Position & layering:** Height comes from `mobileBottomBarHeight(full.Dy())`: `2` rows when `full.Dy() >= minMobileMenuSpacerRows (14)` (centered pills on `full.Max.Y - 2`, 1-row blank `theme.BarBg` breathing spacer on `full.Max.Y - 1`), `1` row when `full.Dy()` is `5..13` (`full.Max.Y - 1`), and omitted below `5`. Each pill's hitbox spans `area.Dy()` rows so tapping the blank spacer cell directly beneath a pill activates it, while side margins and inter-pill gaps remain absorbed no-ops. Drawn **above** open modals.
-- **All-modal tap handling:** Tapping `SPACES`/`FILES`/`CHANGES` while ANY modal (`len(a.input.modals) > 0`) is open dismisses the modal and focuses the tapped panel on the first tap instead of toggling it off.
-- **Centered 5-pill bar:** `[SPACES] [AGENTS] [SEARCH] [FILES] [CHANGES]`.
-  - Full labels with 1-col padding (`" SPACES "`) when `availW >= 44`; unpadded full labels at `34..43` cols; abbreviated 3-char labels (`SPC`, `AGT`, `SRC`, `FIL`, `CHG`) below `34` cols; 1-col inter-pill gap collapses to `0` if unpadded pills still exceed `availW`.
-- **Strict 1-active-pill invariant (`isMobileMenuActive`):**
-  - At most one pill is active (`contrastInk(pal.Focus)` on `pal.Focus`, bold): `AGENTS` when `boardModal` is open, `SEARCH` when `hubModal` is open, `FILES` for `panelFiles`/`panelFileViewer`, `CHANGES` for `panelChanges`/`panelDiffViewer`, `SPACES` for `panelSpaces`.
-  - Inactive pills use `pal.Subtext` on `theme.ChipBg` (contrast-checked `>= 3.0:1`).
-  - Tapping the already-active pill closes it and returns directly to the terminal pane (`panelNone`). Taps are ignored during active hub key-chord capture (`isHubCapturing()`).
-- **Blocked agents badge:** When `countBlockedAgents() > 0` and `AGENTS` is not active, the `AGENTS` pill switches to bold `theme.RedOnSubtle` on `theme.RedSubtle` and appends `" !<N>"` whenever `availW >= 48` (dropping `" !<N>"` if total bar width would overflow `availW`).
+- **Position & layering:** Height comes from `mobileBottomBarHeight(full.Dy())`: `3` rows when `full.Dy() >= minMobileMenuSpacerRows (14)` (1-row `theme.BarBg` top breathing spacer on `full.Max.Y - 3`, centered pills on `full.Max.Y - 2`, 1-row `theme.BarBg` bottom breathing spacer on `full.Max.Y - 1`), `1` row when `full.Dy()` is `5..13` (`full.Max.Y - 1`), and omitted below `5`. Horizontal padding reserves `mobileMenuPadX = 1` cell of `theme.BarBg` on both left and right (`innerW = area.Dx() - 2`), so pills never paint into `area.Min.X` or `area.Max.X - 1`. Each pill's hitbox spans `uv.Rect(x, area.Min.Y, w, area.Dy())` across all 3 rows so tapping the spacer cell directly above or below a pill activates it, while side margins/padding columns and inter-pill gaps remain absorbed no-ops. Drawn **above** open modals.
+- **All-modal tap handling:** Tapping `FILES`/`CHANGES` while ANY modal (`len(a.input.modals) > 0`) is open dismisses the modal and focuses the tapped panel on the first tap instead of toggling it off.
+- **Centered 6-pill bar:** `[⠖ N] [! N] [● N] [SEARCH] [FILES] [CHANGES]` (replaces `[SPACES]` and `[AGENTS]`).
+  - Dynamic 4-tier width-fit cascade (`buildMobileMenuButtons`, picking the richest tier fitting `availW`):
+    1. Tier 1 (`gap = 1`): `" ⠖ 2 "`, `" ! 1 "`, `" ● 3 "`, `" SEARCH "`, `" FILES "`, `" CHANGES "`
+    2. Tier 2 (`gap = 1`): `"⠖ 2"`, `"! 1"`, `"● 3"`, `"SEARCH"`, `"FILES"`, `"CHANGES"`
+    3. Tier 3 (`gap = 1`): `" 2 "`, `" 1 "`, `" 3 "`, `"SRC"`, `"FIL"`, `"CHG"`
+    4. Tier 4 (`gap = 1` → `0`): `"2"`, `"1"`, `"3"`, `"SRC"`, `"FIL"`, `"CHG"`
+  - Agent-only triage counts via `mobileAgentTriageCounts(sess)` (`t.IsLive() && isAgentTerminal(&t)` + `classifyBoardBucket`), matching `boardModal`'s `WORKING (N)`, `BLOCKED (N)`, and `DONE (N)` headers 1:1.
+  - Working spinner uses `workingSpinnerGlyph(a.cfg.AnimateSpinner && counts.working > 0, a.panels.spinnerFrame)` (remains visible when `icon_style = "off"`).
+- **Strict 1-active-pill invariant (`isMobileBarActionActive`):**
+  - At most one pill is active (`modePillFg(pal.Focus)` on `pal.Focus`, bold, `>= 4.5:1`): the matching triage pill (`WORKING`/`BLOCKED`/`DONE`) when `boardModal` is open on that bucket (`bm.col`; none active if on `IDLE`), `SEARCH` when `hubModal` is open, `FILES` for `panelFiles`/`panelFileViewer`, `CHANGES` for `panelChanges`/`panelDiffViewer`.
+  - Inactive triage pills with count `> 0` render bold `Blue`/`Red`/`GreenOnSubtle` on `Blue`/`Red`/`GreenSubtle` (`>= 4.5:1`). Inactive count `== 0` triage pills render color-coded `pal.Blue`/`pal.Red`/`pal.Green` on `theme.ChipBg` (`>= 4.5:1` bold in compact numeric Tiers 3–4; `>= 3.0:1` in glyph Tiers 1–2). Inactive panel pills use `pal.Subtext` on `theme.ChipBg` (`>= 3.0:1`).
+  - Tapping a triage pill opens `boardModal` expanded and focused at the top of that section (or switches/expands in place if open on another section, collapsed, or buried under another modal), and toggles closed back to `panelNone` strictly when `boardModal` is the topmost modal on that expanded section. Tapping active `SEARCH`/`FILES`/`CHANGES` closes it back to `panelNone`. Taps are ignored during active hub key-chord capture (`isHubCapturing()`).
+- **Accessing `SPACES` on mobile:** Remains directly reachable via `prefix+w` (`toggle_spaces`), `prefix+(`/`prefix+)`, `[SEARCH]`, and `Tab`/`Shift+Tab` (`cycleMobileFocus`).
 - **Mobile `Tab` / `Shift+Tab` ring (`cycleMobileFocus`):**
   - Forward (`Tab`): `SPACES` → `AGENTS` (`boardModal`) → `SEARCH` (`hubModal`: `Search → Keybinds → Settings`) → `FILES` → `CHANGES` → `SPACES`.
   - Backward (`Shift+Tab`): reverses the exact ring, entering `hubModal` on `Settings` when stepping back from `FILES`.

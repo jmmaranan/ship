@@ -256,6 +256,9 @@ func (c *outerCompositor) drawModeStatusBar(scr uv.Screen, area uv.Rectangle, pi
 	a := c.app
 	x := area.Min.X
 	y := area.Min.Y
+	if area.Dy() >= 3 {
+		y = area.Min.Y + 1
+	}
 	x += drawPill(scr, x, y, area.Max.X-x, &pillSpec{
 		text:    pillText,
 		fg:      pillFg,

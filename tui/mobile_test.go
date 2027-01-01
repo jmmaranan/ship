@@ -99,45 +99,61 @@ func TestMobileBreakpointAndSetLayoutModeAction(t *testing.T) {
 
 func assertMobileButtonsClickable(t *testing.T, a *App, hits *HitMap, w int) {
 	t.Helper()
-	wantOrder := []panelID{panelSpaces, panelHerd, panelNone, panelFiles, panelChanges}
-	btns, gap := buildMobileButtons(w, panelNone, 1)
-	totalW := 0
-	for i := range btns {
-		totalW += btns[i].width
-		if i > 0 {
-			totalW += gap
-		}
+	wantOrder := []mobileMenuAction{
+		mobileActWorking, mobileActBlocked, mobileActDone,
+		mobileActSearch, mobileActFiles, mobileActChanges,
 	}
-	x := 0
-	if totalW < w {
-		x = (w - totalW) / 2
+	st := mobileBarState{
+		focus:   panelNone,
+		counts:  mobileTriageCounts{blocked: 1},
+		spinner: spinnerFrames[0],
+	}
+	innerW := w - 2*mobileMenuPadX
+	btns, gap := buildMobileMenuButtons(innerW, &st)
+	totalW := mobileButtonsTotalWidth(btns, gap)
+	x := mobileMenuPadX
+	if totalW < innerW {
+		x += (innerW - totalW) / 2
 	}
 	for i, b := range btns {
 		a.input.popModalNow(modalHubID)
 		a.input.popModalNow(modalBoardID)
 		a.panels.focus = panelSpaces
-		if i == 0 {
-			a.panels.focus = panelNone
-		}
-		clickX := min(x+b.width/2, w-1)
+		clickX := min(x+b.width/2, w-mobileMenuPadX-1)
 		if _, _, ok := hits.dispatchClick(clickX, 0); !ok {
 			t.Fatalf("width %d button %d (%q) at x=%d not clickable", w, i, b.label, clickX)
 		}
-		switch wantOrder[i] {
-		case panelNone:
-			if !a.input.hasHubModal() {
-				t.Fatalf("width %d SEARCH button did not open hub modal", w)
-			}
-		case panelHerd:
-			if !a.input.hasBoardModal() {
-				t.Fatalf("width %d AGENTS button did not open board modal", w)
-			}
-		default:
-			if a.panels.focus != wantOrder[i] {
-				t.Fatalf("width %d button %d (%q) set focus=%v, want %v", w, i, b.label, a.panels.focus, wantOrder[i])
-			}
-		}
+		assertMobileBtnResult(t, a, w, b.label, wantOrder[i])
 		x += b.width + gap
+	}
+}
+
+func assertMobileBtnResult(t *testing.T, a *App, w int, label string, act mobileMenuAction) {
+	t.Helper()
+	triageTargets := map[mobileMenuAction]boardBucket{
+		mobileActWorking: boardWorking,
+		mobileActBlocked: boardBlocked,
+		mobileActDone:    boardDone,
+	}
+	if want, isTriage := triageTargets[act]; isTriage {
+		if bucket, ok := a.input.activeBoardBucket(); !ok || bucket != want {
+			t.Fatalf("width %d %q got (%v,%v), want (%v,true)", w, label, bucket, ok, want)
+		}
+		return
+	}
+	switch act {
+	case mobileActSearch:
+		if !a.input.hasHubModal() {
+			t.Fatalf("width %d %q did not open hub modal", w, label)
+		}
+	case mobileActFiles:
+		if a.panels.focus != panelFiles {
+			t.Fatalf("width %d %q set focus=%v, want panelFiles", w, label, a.panels.focus)
+		}
+	case mobileActChanges:
+		if a.panels.focus != panelChanges {
+			t.Fatalf("width %d %q set focus=%v, want panelChanges", w, label, a.panels.focus)
+		}
 	}
 }
 
@@ -146,13 +162,13 @@ func TestMobileMenuBarButtonsClicksAndResponsiveTiers(t *testing.T) {
 		w          int
 		wantLabels []string
 	}{
-		{20, []string{"SPC", "AGT", "SRC", "FIL", "CHG"}},
-		{32, []string{"SPC", "AGT", "SRC", "FIL", "CHG"}},
-		{34, []string{"SPACES", "AGENTS", "SEARCH", "FILES", "CHANGES"}},
-		{44, []string{"SPACES", "AGENTS", "SEARCH", "FILES", "CHANGES"}},
-		{48, []string{"SPACES", "AGENTS", "!1", "SEARCH", "FILES", "CHANGES"}},
-		{60, []string{"SPACES", "AGENTS", "!1", "SEARCH", "FILES", "CHANGES"}},
-		{79, []string{"SPACES", "AGENTS", "!1", "SEARCH", "FILES", "CHANGES"}},
+		{16, []string{"0", "1", "0", "SRC", "FIL", "CHG"}},
+		{20, []string{"0", "1", "0", "SRC", "FIL", "CHG"}},
+		{32, []string{" 0 ", " 1 ", " 0 ", "SRC", "FIL", "CHG"}},
+		{34, []string{"⠖ 0", "! 1", "● 0", "SEARCH", "FILES", "CHANGES"}},
+		{46, []string{" ⠖ 0 ", " ! 1 ", " ● 0 ", " SEARCH ", " FILES ", " CHANGES "}},
+		{60, []string{" ⠖ 0 ", " ! 1 ", " ● 0 ", " SEARCH ", " FILES ", " CHANGES "}},
+		{79, []string{" ⠖ 0 ", " ! 1 ", " ● 0 ", " SEARCH ", " FILES ", " CHANGES "}},
 	}
 	for _, tc := range widths {
 		a := seedMobileTwoPaneApp(t, tc.w, 10)

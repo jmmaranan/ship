@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"strconv"
 	"strings"
 
@@ -19,13 +20,14 @@ const (
 	mobileBreakpointCols    = 80
 	minMobileMenuRows       = 5
 	minMobileMenuSpacerRows = 14
+	mobileMenuPadX          = 1
 	minInactiveContrast     = 3.0
 )
 
 func mobileBottomBarHeight(fullH int) int {
 	switch {
 	case fullH >= minMobileMenuSpacerRows:
-		return 2
+		return 3
 	case fullH >= minMobileMenuRows:
 		return 1
 	default:
@@ -33,18 +35,49 @@ func mobileBottomBarHeight(fullH int) int {
 	}
 }
 
-type mobileMenuItem struct {
-	id         panelID
-	fullLabel  string
-	shortLabel string
+type mobileMenuAction uint8
+
+const (
+	mobileActWorking mobileMenuAction = iota
+	mobileActBlocked
+	mobileActDone
+	mobileActSearch
+	mobileActFiles
+	mobileActChanges
+)
+
+type mobileTriageCounts struct {
+	working int
+	blocked int
+	done    int
 }
 
-var mobileMenuItems = [...]mobileMenuItem{
-	{id: panelSpaces, fullLabel: "SPACES", shortLabel: "SPC"},
-	{id: panelHerd, fullLabel: "AGENTS", shortLabel: "AGT"},
-	{id: panelNone, fullLabel: "SEARCH", shortLabel: "SRC"},
-	{id: panelFiles, fullLabel: "FILES", shortLabel: "FIL"},
-	{id: panelChanges, fullLabel: "CHANGES", shortLabel: "CHG"},
+type mobileBarState struct {
+	focus       panelID
+	counts      mobileTriageCounts
+	spinner     string
+	hubOpen     bool
+	boardOpen   bool
+	boardBucket boardBucket
+}
+
+type mobileBtnRender struct {
+	act     mobileMenuAction
+	label   string
+	width   int
+	active  bool
+	count   int
+	compact bool
+}
+
+var mobilePanelLabels = [...]struct {
+	act   mobileMenuAction
+	full  string
+	short string
+}{
+	{mobileActSearch, "SEARCH", "SRC"},
+	{mobileActFiles, "FILES", "FIL"},
+	{mobileActChanges, "CHANGES", "CHG"},
 }
 
 func isMobileViewport(w, _ int, mode string) bool {
@@ -137,6 +170,43 @@ func (p *panelState) resetToTerminalPane() {
 	p.stopInlineEditing()
 	p.focus = panelNone
 	p.app.syncPaneSizes()
+}
+
+func (p *panelState) handleMobileBarTap(act mobileMenuAction) {
+	switch act {
+	case mobileActWorking:
+		p.handleMobileTriageTap(boardWorking)
+	case mobileActBlocked:
+		p.handleMobileTriageTap(boardBlocked)
+	case mobileActDone:
+		p.handleMobileTriageTap(boardDone)
+	case mobileActSearch:
+		p.handleMobileMenuTap(panelNone)
+	case mobileActFiles:
+		p.handleMobileMenuTap(panelFiles)
+	case mobileActChanges:
+		p.handleMobileMenuTap(panelChanges)
+	}
+}
+
+func (p *panelState) handleMobileTriageTap(target boardBucket) {
+	a := p.app
+	if a.input.isHubCapturing() {
+		return
+	}
+	a.input.drag = dragLatch{}
+	if cur, expanded, top := a.input.topBoardBucket(); top && cur == target && expanded {
+		a.input.popModalNow(modalBoardID)
+		p.resetToTerminalPane()
+		a.loop.markFrameDirty()
+		return
+	}
+	if !a.input.popModalsAboveBoard() {
+		a.input.dismissNonHubModals()
+		a.input.popModalNow(modalHubID)
+	}
+	p.resetToTerminalPane()
+	a.input.openBoardBucket(target)
 }
 
 func (p *panelState) handleMobileMenuTap(target panelID) {
@@ -330,83 +400,121 @@ func (c *outerCompositor) drawMobileView(scr uv.Screen, layout *bentoLayout, hit
 	}
 }
 
-func (p *panelState) countBlockedAgents() int {
-	terms := p.app.session.Terminals()
-	agents := terms[:0]
+// mobileAgentTriageCounts counts live coding-agent terminals using the exact
+// same classification rules as boardModal (1:1 parity with WORKING/BLOCKED/DONE).
+func mobileAgentTriageCounts(sess *ship.Session) mobileTriageCounts {
+	if sess == nil {
+		return mobileTriageCounts{}
+	}
+	var counts mobileTriageCounts
+	terms := sess.Terminals()
 	for i := range terms {
-		if isAgentTerminal(&terms[i]) {
-			agents = append(agents, terms[i])
+		t := &terms[i]
+		if !t.IsLive() || !isAgentTerminal(t) {
+			continue
+		}
+		switch classifyBoardBucket(t.TriageState()) {
+		case boardWorking:
+			counts.working++
+		case boardBlocked:
+			counts.blocked++
+		case boardDone:
+			counts.done++
 		}
 	}
-	return countBlockedTerminals(agents)
+	return counts
 }
 
-type mobileBtnRender struct {
-	id      panelID
-	label   string
-	width   int
-	active  bool
-	alerted bool
-}
-
-func mobileButtonLabel(item mobileMenuItem, availW, blocked int, boardOpen, pad, allowAlert bool) string {
-	lbl := item.fullLabel
-	if !pad && availW < 34 {
-		lbl = item.shortLabel
+func isMobileBarActionActive(act mobileMenuAction, st *mobileBarState) bool {
+	if st.boardOpen {
+		switch act {
+		case mobileActWorking:
+			return st.boardBucket == boardWorking
+		case mobileActBlocked:
+			return st.boardBucket == boardBlocked
+		case mobileActDone:
+			return st.boardBucket == boardDone
+		default:
+			return false
+		}
 	}
-	if allowAlert && blocked > 0 && item.id == panelHerd && !boardOpen {
-		lbl += " !" + strconv.Itoa(blocked)
+	if st.hubOpen {
+		return act == mobileActSearch
 	}
-	if pad {
-		return " " + lbl + " "
-	}
-	return lbl
-}
-
-func isMobileMenuActive(id, focus panelID, hubOpen, boardOpen bool) bool {
-	if boardOpen {
-		return id == panelHerd
-	}
-	if hubOpen {
-		return id == panelNone
-	}
-	switch id {
-	case panelHerd, panelNone:
-		return false
-	case panelFiles:
-		return focus == panelFiles || focus == panelFileViewer
-	case panelChanges:
-		return focus == panelChanges || focus == panelDiffViewer
+	switch act {
+	case mobileActFiles:
+		return st.focus == panelFiles || st.focus == panelFileViewer
+	case mobileActChanges:
+		return st.focus == panelChanges || st.focus == panelDiffViewer
 	default:
-		return focus == id
+		return false
 	}
 }
 
-func buildMobileButtons(availW int, focus panelID, blocked int) (btns []mobileBtnRender, gap int) {
-	return buildMobileButtonsWithState(availW, focus, blocked, false, false)
-}
-
-func buildMobileButtonsWithHub(availW int, focus panelID, blocked int, hubOpen bool) (btns []mobileBtnRender, gap int) {
-	return buildMobileButtonsWithState(availW, focus, blocked, hubOpen, false)
-}
-
-func buildMobileButtonsWithState(availW int, focus panelID, blocked int, hubOpen, boardOpen bool) (btns []mobileBtnRender, gap int) {
-	btns = make([]mobileBtnRender, len(mobileMenuItems))
-	gap = 1
-	pad := availW >= 44
-	allowAlert := availW >= 48 && blocked > 0 && !boardOpen
-	total := fillMobileButtons(btns, availW, blocked, boardOpen, pad, allowAlert)
-	if allowAlert && total > availW {
-		total = fillMobileButtons(btns, availW, blocked, boardOpen, pad, false)
+func buildMobileMenuButtons(availW int, st *mobileBarState) (btns []mobileBtnRender, gap int) {
+	btns = make([]mobileBtnRender, 6)
+	spinner := st.spinner
+	if spinner == "" {
+		spinner = spinnerFrames[0]
 	}
-	if !pad && total > availW {
-		gap = 0
+	// 4-tier responsive compaction cascade (richest tier that fits availW wins).
+	for tier := range 4 {
+		fillMobileTier(btns, st.counts, spinner, tier)
+		if mobileButtonsTotalWidth(btns, 1) <= availW {
+			gap = 1
+			break
+		}
+		if tier == 3 {
+			gap = 0
+		}
 	}
 	for i := range btns {
-		btns[i].active = isMobileMenuActive(mobileMenuItems[i].id, focus, hubOpen, boardOpen)
-		btns[i].alerted = blocked > 0 && mobileMenuItems[i].id == panelHerd && !btns[i].active
+		btns[i].active = isMobileBarActionActive(btns[i].act, st)
 	}
 	return btns, gap
+}
+
+func fillMobileTier(btns []mobileBtnRender, counts mobileTriageCounts, spinner string, tier int) {
+	triage := [3]struct {
+		act   mobileMenuAction
+		glyph string
+		count int
+	}{
+		{mobileActWorking, spinner, counts.working},
+		{mobileActBlocked, "!", counts.blocked},
+		{mobileActDone, "●", counts.done},
+	}
+	compact := tier >= 2
+	padded := tier == 0 || tier == 2
+	for i, tr := range triage {
+		lbl := strconv.Itoa(tr.count)
+		if !compact {
+			lbl = tr.glyph + " " + lbl
+		}
+		if padded {
+			lbl = " " + lbl + " "
+		}
+		btns[i] = mobileBtnRender{
+			act:     tr.act,
+			label:   lbl,
+			width:   ansi.StringWidth(lbl),
+			count:   tr.count,
+			compact: compact,
+		}
+	}
+	for i, pn := range mobilePanelLabels {
+		lbl := pn.full
+		if compact {
+			lbl = pn.short
+		} else if padded {
+			lbl = " " + lbl + " "
+		}
+		btns[3+i] = mobileBtnRender{
+			act:   pn.act,
+			label: lbl,
+			width: ansi.StringWidth(lbl),
+		}
+	}
 }
 
 func mobileButtonsTotalWidth(btns []mobileBtnRender, gap int) int {
@@ -420,18 +528,42 @@ func mobileButtonsTotalWidth(btns []mobileBtnRender, gap int) int {
 	return total
 }
 
-func fillMobileButtons(btns []mobileBtnRender, availW, blocked int, boardOpen, pad, allowAlert bool) int {
-	total := 0
-	for i, item := range mobileMenuItems {
-		lbl := mobileButtonLabel(item, availW, blocked, boardOpen, pad, allowAlert)
-		w := ansi.StringWidth(lbl)
-		btns[i] = mobileBtnRender{id: item.id, label: lbl, width: w}
-		total += w
-		if i > 0 {
-			total++
-		}
+func mobileBtnStyle(b *mobileBtnRender, pal *ship.Palette, th *themeTokens) uv.Style {
+	if b.active {
+		bg := pal.Focus
+		return uv.Style{Fg: modePillFg(bg), Bg: bg, Attrs: uv.AttrBold}
 	}
-	return total
+	if b.act == mobileActWorking || b.act == mobileActBlocked || b.act == mobileActDone {
+		return mobileTriageBtnStyle(b, pal, th)
+	}
+	bg := th.ChipBg
+	fg := ensureContrast(pal.Subtext, bg, pal.Text, contrastInk(bg), minInactiveContrast)
+	return uv.Style{Fg: fg, Bg: bg}
+}
+
+func mobileTriageBtnStyle(b *mobileBtnRender, pal *ship.Palette, th *themeTokens) uv.Style {
+	var fgBase, zeroBase, subtleBg color.Color
+	switch b.act {
+	case mobileActWorking:
+		fgBase, zeroBase, subtleBg = th.BlueOnSubtle, pal.Blue, th.BlueSubtle
+	case mobileActBlocked:
+		fgBase, zeroBase, subtleBg = th.RedOnSubtle, pal.Red, th.RedSubtle
+	case mobileActDone:
+		fgBase, zeroBase, subtleBg = th.GreenOnSubtle, pal.Green, th.GreenSubtle
+	}
+	if b.count > 0 {
+		fg := ensureContrast(fgBase, subtleBg, pal.Text, contrastInk(subtleBg), minPillContrast)
+		return uv.Style{Fg: fg, Bg: subtleBg, Attrs: uv.AttrBold}
+	}
+	bg := th.ChipBg
+	minReq := minInactiveContrast
+	var attrs uint8
+	if b.compact {
+		minReq = minPillContrast
+		attrs = uv.AttrBold
+	}
+	fg := ensureContrast(zeroBase, bg, pal.Text, contrastInk(bg), minReq)
+	return uv.Style{Fg: fg, Bg: bg, Attrs: attrs}
 }
 
 func (c *outerCompositor) drawMobileMenuBar(scr uv.Screen, area uv.Rectangle, hits *HitMap) {
@@ -443,44 +575,43 @@ func (c *outerCompositor) drawMobileMenuBar(scr uv.Screen, area uv.Rectangle, hi
 	// Absorb clicks on side margins and gaps so they never fall through to a modal backdrop.
 	hits.OnClick(area, func(_, _ int) {})
 
-	blocked := a.panels.countBlockedAgents()
-	btns, gap := buildMobileButtonsWithState(area.Dx(), a.panels.focus, blocked, a.input.hasHubModal(), a.input.hasBoardModal())
-	x := area.Min.X
-	if totalW := mobileButtonsTotalWidth(btns, gap); totalW < area.Dx() {
-		x += (area.Dx() - totalW) / 2
+	counts := mobileAgentTriageCounts(a.session)
+	bucket, boardOpen := a.input.activeBoardBucket()
+	st := mobileBarState{
+		focus:       a.panels.focus,
+		counts:      counts,
+		spinner:     workingSpinnerGlyph(a.cfg.AnimateSpinner && counts.working > 0, a.panels.spinnerFrame),
+		hubOpen:     a.input.hasHubModal(),
+		boardOpen:   boardOpen,
+		boardBucket: bucket,
+	}
+	innerMinX := area.Min.X + mobileMenuPadX
+	innerMaxX := area.Max.X - mobileMenuPadX
+	innerW := innerMaxX - innerMinX
+	btns, gap := buildMobileMenuButtons(innerW, &st)
+	x := innerMinX
+	if totalW := mobileButtonsTotalWidth(btns, gap); totalW < innerW {
+		x += (innerW - totalW) / 2
 	}
 	y := area.Min.Y
-
-	activeBg := a.pal.Focus
-	activeFg := modePillFg(activeBg)
-	inactiveBg := a.theme.ChipBg
-	inactiveFg := ensureContrast(a.pal.Subtext, inactiveBg, a.pal.Text, contrastInk(inactiveBg), minInactiveContrast)
+	if area.Dy() >= 3 {
+		y = area.Min.Y + 1
+	}
 
 	for i := range btns {
 		b := &btns[i]
-		rem := area.Max.X - x
+		rem := innerMaxX - x
 		if rem <= 0 {
 			break
 		}
 		w := min(b.width, rem)
-		fg, bg, bold := inactiveFg, inactiveBg, false
-		switch {
-		case b.active:
-			fg, bg, bold = activeFg, activeBg, true
-		case b.alerted:
-			fg, bg, bold = a.theme.RedOnSubtle, a.theme.RedSubtle, true
-		}
-		st := uv.Style{Fg: fg, Bg: bg}
-		if bold {
-			st.Attrs |= uv.AttrBold
-		}
-		btnRect := uv.Rect(x, y, w, 1)
-		fillRect(scr, btnRect, st)
-		drawTextAt(scr, x, y, w, truncateText(b.label, w), st)
+		style := mobileBtnStyle(b, &a.pal, &a.theme)
+		fillRect(scr, uv.Rect(x, y, w, 1), style)
+		drawTextAt(scr, x, y, w, truncateText(b.label, w), style)
 
-		target := b.id
-		hits.OnClick(uv.Rect(x, y, w, area.Dy()), func(_, _ int) {
-			a.panels.handleMobileMenuTap(target)
+		act := b.act
+		hits.OnClick(uv.Rect(x, area.Min.Y, w, area.Dy()), func(_, _ int) {
+			a.panels.handleMobileBarTap(act)
 		})
 		x += w + gap
 	}

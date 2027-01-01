@@ -158,7 +158,7 @@ Every newly recorded **notification** entry (agent alerts and explicit non-error
 ### 5.2 Tab Switching & State Isolation
 - Matches `hubModal` ([`specs/tui/tabs.md`](../tui/tabs.md) §4):
   - `Ctrl+Tab` / `Ctrl+Shift+Tab`: cycle forward / backward with wrap-around on both desktop and mobile.
-  - `Tab` / `Shift+Tab`: cycle forward / backward with wrap-around (`Notifications ↔ Errors`) on **both** desktop and mobile. *(Note: unlike `hubModal`, which is anchored to the mobile bottom-bar `[SEARCH]` pill and therefore flows out into `[AGENTS]` / `[FILES]`, `activityModal` is not one of the 5 mobile bottom-bar pills, so plain `Tab`/`Shift+Tab` stays self-contained inside `Notifications ↔ Errors` on mobile while tapping any mobile bottom-bar pill dismisses `activityModal` via `dismissNonHubModals()`.)*
+  - `Tab` / `Shift+Tab`: cycle forward / backward with wrap-around (`Notifications ↔ Errors`) on **both** desktop and mobile. *(Note: unlike `hubModal`, which is anchored to the mobile bottom-bar `[SEARCH]` pill and therefore flows out into the Agent Board / `[FILES]`, `activityModal` is not one of the 6 mobile bottom-bar pills, so plain `Tab`/`Shift+Tab` stays self-contained inside `Notifications ↔ Errors` on mobile while tapping any mobile bottom-bar pill dismisses `activityModal` via `dismissNonHubModals()`.)*
   - `Alt+1` / `Alt+2` (rejecting `Ctrl`/`Super`): jump directly to Notifications or Errors.
   - Clicking tab pills switches immediately.
 - On every tab switch: clears `a.input.drag`, exits filter typing, resets expanded error detail, and refreshes the destination tab's filtered dataset.

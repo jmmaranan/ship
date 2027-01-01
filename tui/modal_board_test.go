@@ -279,9 +279,9 @@ func TestBoardMobileAccordionTinyScreenAndDismiss(t *testing.T) {
 	if !bm.expanded[boardBlocked] || !bm.expanded[boardWorking] || bm.expanded[boardDone] || bm.expanded[boardIdle] {
 		t.Fatalf("unexpected default mobile accordion expand state: %+v", bm.expanded)
 	}
-	// Rounded bottom border above 2-row mobile bottom bar (y=21).
-	if bot := drawnRowSlice(a, 21, 0, 60); !strings.HasPrefix(bot, "╰") || !strings.HasSuffix(bot, "╯") {
-		t.Fatalf("mobile Board bottom border at y=21 missing: %q", bot)
+	// Rounded bottom border above 3-row mobile bottom bar (y=20).
+	if bot := drawnRowSlice(a, 20, 0, 60); !strings.HasPrefix(bot, "╰") || !strings.HasSuffix(bot, "╯") {
+		t.Fatalf("mobile Board bottom border at y=20 missing: %q", bot)
 	}
 	// Jump 3 expands DONE and moves cursor to DONE header; Space collapses it.
 	a.input.handleKeyPress(uv.KeyPressEvent{Code: '3', Text: "3"})

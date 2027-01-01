@@ -21,8 +21,8 @@ func TestMobileBottomBarHeightAndSpacerSync(t *testing.T) {
 		}
 	}
 	for _, h := range []int{14, 20, 40} {
-		if got := mobileBottomBarHeight(h); got != 2 {
-			t.Fatalf("h=%d: got %d want 2", h, got)
+		if got := mobileBottomBarHeight(h); got != 3 {
+			t.Fatalf("h=%d: got %d want 3", h, got)
 		}
 	}
 
@@ -30,11 +30,11 @@ func TestMobileBottomBarHeightAndSpacerSync(t *testing.T) {
 	cfg.LayoutMode = layoutModeMobile
 	full := uv.Rect(0, 0, 60, 24)
 	lay := computeResponsiveLayout(full, &cfg, false, 28)
-	if lay.bottom != uv.Rect(0, 22, 60, 2) {
-		t.Fatalf("mobile layout.bottom = %v, want (0,22)-(60,24)", lay.bottom)
+	if lay.bottom != uv.Rect(0, 21, 60, 3) {
+		t.Fatalf("mobile layout.bottom = %v, want (0,21)-(60,24)", lay.bottom)
 	}
 	mb := modalBounds(full, true, 0, 0)
-	if mb != uv.Rect(0, 0, 60, 22) || !isEdgeToEdgeModal(full, mb) {
+	if mb != uv.Rect(0, 0, 60, 21) || !isEdgeToEdgeModal(full, mb) {
 		t.Fatalf("modalBounds=%v edgeToEdge=%v", mb, isEdgeToEdgeModal(full, mb))
 	}
 	a := seedMobileTwoPaneApp(t, 60, 24)
@@ -43,20 +43,34 @@ func TestMobileBottomBarHeightAndSpacerSync(t *testing.T) {
 		t.Fatalf("confirmModal overlaps mobile bottom bar: %v vs bottom %v", cb, lay.bottom)
 	}
 
-	// Verify spacer row (y=23) is painted BarBg; side margins absorb no-op, below a pill triggers that pill.
+	// Verify both top (y=21) and bottom (y=23) spacers are painted BarBg; side margins absorb no-op,
+	// and tapping directly above (y=21) or below (y=23) a pill activates it.
+	assertMobileSpacerRowsAndHits(t, a)
+}
+
+func assertMobileSpacerRowsAndHits(t *testing.T, a *App) {
+	t.Helper()
 	a.panels.focus = panelSpaces
 	a.comp.renderFrame()
-	if c := a.comp.scr.CellAt(0, 23); c == nil || c.Style.Bg != a.theme.BarBg {
-		t.Fatalf("mobile bottom spacer bg=%+v, want BarBg=%v", c, a.theme.BarBg)
-	}
-	_, _, handled := a.input.hitmap.dispatchClick(0, 23)
-	if !handled || a.panels.focus != panelSpaces {
-		t.Fatalf("side margin spacer click handled=%v focus=%v", handled, a.panels.focus)
+	for _, sy := range []int{21, 23} {
+		if c := a.comp.scr.CellAt(0, sy); c == nil || c.Style.Bg != a.theme.BarBg {
+			t.Fatalf("mobile spacer row y=%d bg=%+v, want BarBg=%v", sy, c, a.theme.BarBg)
+		}
+		_, _, handled := a.input.hitmap.dispatchClick(0, sy)
+		if !handled || a.panels.focus != panelSpaces {
+			t.Fatalf("side margin spacer y=%d click handled=%v focus=%v", sy, handled, a.panels.focus)
+		}
 	}
 	fx := findColInRow(drawnRowSlice(a, 22, 0, 60), "FILES")
+	a.input.hitmap.dispatchClick(fx+1, 21)
+	if a.panels.focus != panelFiles {
+		t.Fatalf("tapping top spacer directly above [FILES] got focus=%v, want panelFiles", a.panels.focus)
+	}
+	a.panels.focus = panelSpaces
+	a.comp.renderFrame()
 	a.input.hitmap.dispatchClick(fx+1, 23)
 	if a.panels.focus != panelFiles {
-		t.Fatalf("tapping spacer directly below [FILES] got focus=%v, want panelFiles", a.panels.focus)
+		t.Fatalf("tapping bottom spacer directly below [FILES] got focus=%v, want panelFiles", a.panels.focus)
 	}
 }
 
@@ -155,12 +169,12 @@ func TestMobileTapReliabilityFixes(t *testing.T) {
 	a := seedMobileTwoPaneApp(t, 60, 20)
 	a.comp.renderFrame()
 
-	// 1. Toast anchors directly above bottom menu bar (y=17) and never swallows pill taps (y=18).
+	// 1. Toast anchors directly above 3-row bottom menu bar (y=16) and never swallows pill taps (y=18).
 	a.showToastNow("SYNC_OK", false)
 	a.comp.renderFrame()
 	row, _ := findBadgePos(dumpScreen(a.comp.scr), "SYNC_OK")
-	if row != 17 {
-		t.Fatalf("expected mobile toast at y=17, got y=%d", row)
+	if row != 16 {
+		t.Fatalf("expected mobile toast at y=16, got y=%d", row)
 	}
 	fx := findColInRow(drawnRowSlice(a, 18, 0, 60), "FILES")
 	tapAt(a, fx+1, 18)

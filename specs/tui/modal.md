@@ -9,7 +9,7 @@ Canonical visual, layout, interaction, and accessibility standard for every moda
 ### 1.1 Sizing & Kitty Occlusion
 - Every modal MUST implement `Bounds(full uv.Rectangle) uv.Rectangle` so the Kitty graphics compositor occludes underlying terminal images cleanly behind the dialog.
 - **Desktop / Tablet (`!isMobile()`):** Centered box (`modalBounds`) inset by at least 2 cells on each edge when space permits.
-- **Mobile (`isMobile()`):** Full-width box spanning `[full.Min.X .. full.Max.X)` and `[full.Min.Y .. full.Max.Y - mobileBottomBarHeight(full.Dy()))` (reserving `2` rows when `full.Dy() >= 14`, `1` row at `5..13`, and `0` below `5`). `isEdgeToEdgeModal` compares against `full.Max.Y - mobileBottomBarHeight(full.Dy())`.
+- **Mobile (`isMobile()`):** Full-width box spanning `[full.Min.X .. full.Max.X)` and `[full.Min.Y .. full.Max.Y - mobileBottomBarHeight(full.Dy()))` (reserving `3` rows when `full.Dy() >= 14`, `1` row at `5..13`, and `0` below `5`). `isEdgeToEdgeModal` compares against `full.Max.Y - mobileBottomBarHeight(full.Dy())`.
 
 ### 1.2 Borders
 - **Borders honor `cfg.BorderStyle`** (`drawStyledBox`): `rounded` (`╭─╮│╰─╯`, default), `square` (`┌─┐│└─┘`), or `none` (borderless filled box keeping identical `inner` rail margins and `" x "` close pill alignment).
@@ -28,8 +28,8 @@ Canonical visual, layout, interaction, and accessibility standard for every moda
 
 ### 1.3 Backdrop & Mobile Bottom Bar Interop
 - Clicking the backdrop outside `Bounds(full)` dismisses the modal (suppressed during active key-chord capture).
-- On mobile, the bottom menu bar draws **above** open modals with full-bar click absorption on margins/gaps.
-- All 5 mobile menu pills (`[SPACES] [AGENTS] [SEARCH] [FILES] [CHANGES]`) enforce a **strict 1-active-pill invariant**: at most one pill is active at any time, opening `[AGENTS]` or `[SEARCH]` clears underlying panel focus, and tapping any active pill closes it and returns directly to the active terminal pane (`panelNone`).
+- On mobile, the bottom menu bar draws **above** open modals (3 rows when `full.Dy() >= 14` with symmetric 1-row `BarBg` top and bottom spacers, pills on `full.Max.Y - 2`, 3-row pill hitboxes, and full-bar click absorption on margins/gaps).
+- All 6 mobile menu pills (`[⠖ N] [! N] [● N] [SEARCH] [FILES] [CHANGES]`) enforce a **strict 1-active-pill invariant**: at most one pill is active at any time (highlighting the matching triage pill only when `boardModal` is the topmost modal on that bucket), opening/switching triage buckets or `[SEARCH]` clears underlying panel focus, and tapping any active expanded pill closes it and returns directly to the active terminal pane (`panelNone`).
 
 ---
 

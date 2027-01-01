@@ -16,9 +16,9 @@ func TestMobileSearchButtonAndTapActiveToToggle(t *testing.T) {
 
 	// Verify [SEARCH] highlights active when hubModal is open and toggles off on 2nd tap.
 	a.input.openHubModal(hubTabSearch)
-	btns, _ := buildMobileButtonsWithHub(60, a.panels.focus, 0, a.input.hasHubModal())
-	if !btns[2].active || btns[2].label != " SEARCH " {
-		t.Fatalf("expected [SEARCH] active when hub open, got %+v", btns[2])
+	btns, _ := buildMobileMenuButtons(60, &mobileBarState{focus: a.panels.focus, hubOpen: a.input.hasHubModal()})
+	if !btns[3].active || btns[3].label != " SEARCH " {
+		t.Fatalf("expected [SEARCH] active when hub open, got %+v", btns[3])
 	}
 	a.input.openHubModal(hubTabSearch)
 	if a.input.hasHubModal() {
@@ -28,9 +28,9 @@ func TestMobileSearchButtonAndTapActiveToToggle(t *testing.T) {
 	// [FILES] active on panelFileViewer and tapping it closes viewer and returns to panelNone.
 	a.panels.drawer.viewer.open = true
 	a.panels.focus = panelFileViewer
-	btns, _ = buildMobileButtonsWithHub(60, a.panels.focus, 0, false)
-	if !btns[3].active {
-		t.Fatalf("expected [FILES] active on panelFileViewer, got %+v", btns[3])
+	btns, _ = buildMobileMenuButtons(60, &mobileBarState{focus: a.panels.focus})
+	if !btns[4].active {
+		t.Fatalf("expected [FILES] active on panelFileViewer, got %+v", btns[4])
 	}
 	a.panels.toggleMobilePanel(panelFiles)
 	if a.panels.focus != panelNone || a.panels.drawer.viewer.open {
@@ -40,9 +40,9 @@ func TestMobileSearchButtonAndTapActiveToToggle(t *testing.T) {
 	// [CHANGES] active on panelDiffViewer and tapping it closes diff viewer and returns to panelNone.
 	a.panels.drawer.diff.open = true
 	a.panels.focus = panelDiffViewer
-	btns, _ = buildMobileButtonsWithHub(60, a.panels.focus, 0, false)
-	if !btns[4].active {
-		t.Fatalf("expected [CHANGES] active on panelDiffViewer, got %+v", btns[4])
+	btns, _ = buildMobileMenuButtons(60, &mobileBarState{focus: a.panels.focus})
+	if !btns[5].active {
+		t.Fatalf("expected [CHANGES] active on panelDiffViewer, got %+v", btns[5])
 	}
 	a.panels.toggleMobilePanel(panelChanges)
 	if a.panels.focus != panelNone || a.panels.drawer.diff.open {
@@ -85,8 +85,8 @@ func assertMobileBarTapFlow(t *testing.T, w int, searchLbl, filesLbl string) {
 		t.Fatalf("width %d 1st tap on %s did not open hub", w, searchLbl)
 	}
 	h := a.input.modals[0].modal.(*hubModal)
-	if h.tab != hubTabSearch || h.Bounds(uv.Rect(0, 0, w, 16)).Max.Y != barY {
-		t.Fatalf("width %d modal overlapped bottom bar: bounds=%+v barY=%d", w, h.Bounds(uv.Rect(0, 0, w, 16)), barY)
+	if h.tab != hubTabSearch || h.Bounds(uv.Rect(0, 0, w, 16)).Max.Y != barY-1 {
+		t.Fatalf("width %d modal overlapped bottom bar: bounds=%+v barTop=%d", w, h.Bounds(uv.Rect(0, 0, w, 16)), barY-1)
 	}
 	if cell := a.comp.scr.CellAt(sx+1, barY); cell == nil || cell.Style.Bg != a.pal.Focus {
 		t.Fatalf("width %d %s not lit with Focus bg above modal: %+v", w, searchLbl, cell)

@@ -214,8 +214,8 @@ func TestMobileR2ClicksFoldsToastAndWideningFocus(t *testing.T) {
 	a.showToastNow("BLOCKING_TOAST", false)
 	a.comp.renderFrame()
 	row, col := findBadgePos(dumpScreen(a.comp.scr), "BLOCKING_TOAST")
-	if row != 17 || col < 0 {
-		t.Fatalf("expected toast on row 17 (above 2-row mobile bottom bar), got (%d,%d)", row, col)
+	if row != 16 || col < 0 {
+		t.Fatalf("expected toast on row 16 (above 3-row mobile bottom bar), got (%d,%d)", row, col)
 	}
 	a.input.hitmap.dispatchClick(col+2, row)
 	if a.panels.focus != panelNone {
@@ -252,14 +252,13 @@ func clickRowContaining(t *testing.T, a *App, scr, needle string) {
 
 func assertDrawnMobileButtonContrast(t *testing.T, a *App, width, y int) {
 	t.Helper()
-	btns, gap := buildMobileButtons(width, panelNone, 1)
-	totalW := 0
-	for i := range btns {
-		totalW += btns[i].width
-		if i > 0 {
-			totalW += gap
-		}
+	st := mobileBarState{
+		focus:   panelNone,
+		counts:  mobileTriageCounts{blocked: 1},
+		spinner: spinnerFrames[0],
 	}
+	btns, gap := buildMobileMenuButtons(width, &st)
+	totalW := mobileButtonsTotalWidth(btns, gap)
 	x := (width - totalW) / 2
 	for _, b := range btns {
 		c := a.comp.scr.CellAt(x+1, y)
@@ -268,11 +267,11 @@ func assertDrawnMobileButtonContrast(t *testing.T, a *App, width, y int) {
 		}
 		r := contrastRatio(c.Style.Fg, c.Style.Bg)
 		minReq := minInactiveContrast
-		if b.active || b.alerted {
+		if b.active || b.count > 0 || (b.compact && (b.act == mobileActWorking || b.act == mobileActBlocked || b.act == mobileActDone)) {
 			minReq = minPillContrast
 		}
 		if r < minReq {
-			t.Fatalf("drawn button %q (active=%v alerted=%v) contrast %.2f < %.1f", b.label, b.active, b.alerted, r, minReq)
+			t.Fatalf("drawn button %q (active=%v count=%d) contrast %.2f < %.1f", b.label, b.active, b.count, r, minReq)
 		}
 		x += b.width + gap
 	}

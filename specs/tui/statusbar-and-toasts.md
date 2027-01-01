@@ -8,7 +8,7 @@ Canonical layout, mode-indicator, hint-clipping, modal-status, and toast-notific
 
 ### 1.1 Visibility & Height Floor
 - Drawn on row `full.Max.Y - 1` spanning `full.Dx()` on `theme.BarBg` whenever `!isMobile() && cfg.StatusBar && full.Dy() >= 12` (`tui/surface.go`).
-- On mobile viewports (`isMobile()`), `bottom` uses `mobileBottomBarHeight(full.Dy())` (`2` rows when `full.Dy() >= 14` with pills on `full.Max.Y - 2` and a `BarBg` spacer on `full.Max.Y - 1`, `1` row at `5..13`, omitted below `5`) **except** when `prefixArmed`, `resizeMode`, or `scrollMode` is active (those transient modes draw on `bottom.Min.Y` while keeping the `BarBg` spacer on `bottom.Min.Y + 1`).
+- On mobile viewports (`isMobile()`), `bottom` uses `mobileBottomBarHeight(full.Dy())` (`3` rows when `full.Dy() >= 14` with a `BarBg` top spacer on `full.Max.Y - 3`, pills on `full.Max.Y - 2`, and a `BarBg` bottom spacer on `full.Max.Y - 1`; `1` row at `5..13`; omitted below `5`) **except** when `prefixArmed`, `resizeMode`, or `scrollMode` is active (those transient modes center vertically on `area.Min.Y + 1` when `area.Dy() >= 3`, keeping matching 1-row `BarBg` top and bottom spacers).
 
 ### 1.2 Mode Precedence & Pills (`drawStatusBar`)
 Mode evaluation runs in strict top-down priority order:
@@ -18,7 +18,7 @@ Mode evaluation runs in strict top-down priority order:
 | 1 | `input.prefixArmed` | `<^B> PREFIX` | `pal.Focus` | Dynamically resolved from active `cfg.Keybinds`: split, tab, tabs, focus, zoom, sidebar, resize, scroll, close, detach |
 | 2 | `input.resizeMode` | `RESIZE` | `pal.Focus` | `h/← j/↓ k/↑ l/→ resize (2, Shift 6) · = equalize · Esc/Enter done` |
 | 3 | `input.scrollMode` | `SCROLL` or `SCROLL +N` | `pal.Accent` | `j/k line · d/u half-page · g/G top/end · drag copy · Esc/q exit` |
-| 4 | `isMobile()` | *(Mobile Menu Bar)* | — | Delegates to `drawMobileMenuBar` (see [`sidebar.md`](./sidebar.md) §8) |
+| 4 | `isMobile()` | *(Mobile Menu Bar)* | — | Delegates to `drawMobileMenuBar`: 6-pill `[⠖ N] [! N] [● N] [SEARCH] [FILES] [CHANGES]` (see [`sidebar.md`](./sidebar.md) §8) |
 | 5 | `panels.focus != panelNone` | `SPACES` / `HERD` / `FILES` / `CHANGES` / `VIEWER` / `DIFF` | `pal.Focus` | Contextual panel hints (`panelModeHints` + dynamic `Esc clear`/`Esc close`/`Esc/q hide` tail in `modeHints`) |
 | 6 | Idle (`default`) | *(Idle Status Bar)* | `theme.BarBg` | Left workspace context + right shortcut hints + clickable triage badges |
 

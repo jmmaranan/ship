@@ -57,47 +57,51 @@ func TestBoardR5MobileOneActiveInvariantShellAlertAndHighlightSpan(t *testing.T)
 	initTestBG(t, &a.loop)
 	a.sync.client = &modalOpsMockClient{}
 
-	// Blocked plain bash shell + 0 blocked agents -> NO !1 badge on [AGENTS].
+	// Blocked plain bash shell + 0 blocked agents -> ! 0 (NOT ! 1) on Blocked triage pill.
 	a.session.ApplyInitial(0, []ship.Terminal{
 		{Address: "t1", State: "live", Cwd: "/tmp", Argv: []string{"/bin/bash"}, Status: &ship.Status{State: triageBlocked}},
 		{Address: "t2", State: "live", Cwd: "/tmp", Argv: []string{"agy"}},
 	})
 	a.comp.renderFrame()
-	if bar := drawnRowSlice(a, 22, 0, 60); strings.Contains(bar, "!") {
-		t.Fatalf("blocked plain shell leaked alert onto [AGENTS]: %q", bar)
+	if bar := drawnRowSlice(a, 22, 0, 60); !strings.Contains(bar, "! 0") {
+		t.Fatalf("blocked plain shell leaked into blocked agent count: %q", bar)
 	}
 
-	// FILES -> tap AGENTS -> ONLY [AGENTS] active; 2nd tap AGENTS -> panelNone, 0 active buttons.
+	// FILES -> tap Blocked (! 0) -> ONLY Blocked active; 2nd tap Blocked -> panelNone, 0 active buttons.
 	fx := findColInRow(drawnRowSlice(a, 22, 0, 60), "FILES")
-	ax := findColInRow(drawnRowSlice(a, 22, 0, 60), "AGENTS")
+	ax := findColInRow(drawnRowSlice(a, 22, 0, 60), "! 0")
 	sx := findColInRow(drawnRowSlice(a, 22, 0, 60), "SEARCH")
-	spx := findColInRow(drawnRowSlice(a, 22, 0, 60), "SPACES")
 	tapAt(a, fx+1, 22)
 	if a.panels.focus != panelFiles {
 		t.Fatalf("expected panelFiles, got %v", a.panels.focus)
 	}
 	tapAt(a, ax+1, 22)
 	a.comp.renderFrame()
-	assertSingleActiveMobileBtn(t, a, panelHerd)
+	assertSingleActiveMobileBtn(t, a, mobileActBlocked)
 	assertMobileRoundedFrameAndHighlight(t, a)
+	// assertMobileRoundedFrameAndHighlight moved Board onto IDLE; tap Blocked to jump back, then tap again to close.
+	tapAt(a, ax+1, 22)
+	if bucket, ok := a.input.activeBoardBucket(); !ok || bucket != boardBlocked {
+		t.Fatalf("tapping Blocked from IDLE got (%v,%v), want (boardBlocked,true)", bucket, ok)
+	}
 	tapAt(a, ax+1, 22)
 	if a.input.hasBoardModal() || a.panels.focus != panelNone {
-		t.Fatalf("2nd [AGENTS] tap did not return to terminal pane: board=%v focus=%v", a.input.hasBoardModal(), a.panels.focus)
+		t.Fatalf("2nd blocked pill tap did not return to terminal pane: board=%v focus=%v", a.input.hasBoardModal(), a.panels.focus)
 	}
 
-	// FILES -> tap AGENTS -> tap FILES -> closes Board and focuses FILES.
+	// FILES -> tap Blocked -> tap FILES -> closes Board and focuses FILES.
 	tapAt(a, fx+1, 22)
 	tapAt(a, ax+1, 22)
 	tapAt(a, fx+1, 22)
 	if a.input.hasBoardModal() || a.panels.focus != panelFiles {
-		t.Fatalf("FILES->AGENTS->FILES failed: board=%v focus=%v", a.input.hasBoardModal(), a.panels.focus)
+		t.Fatalf("FILES->Blocked->FILES failed: board=%v focus=%v", a.input.hasBoardModal(), a.panels.focus)
 	}
 
-	// SPACES -> tap SEARCH -> ONLY [SEARCH] active; 2nd tap SEARCH -> panelNone.
-	tapAt(a, spx+1, 22)
+	// SPACES (via prefix+w / focusMobilePanel) -> tap SEARCH -> ONLY [SEARCH] active; 2nd tap SEARCH -> panelNone.
+	a.panels.focusMobilePanel(panelSpaces)
 	tapAt(a, sx+1, 22)
 	a.comp.renderFrame()
-	assertSingleActiveMobileBtn(t, a, panelNone)
+	assertSingleActiveMobileBtn(t, a, mobileActSearch)
 	if top := drawnRowSlice(a, 0, 0, 60); !strings.HasPrefix(top, "╭") || !strings.HasSuffix(top, "╮") {
 		t.Fatalf("mobile hubModal missing rounded border: %q", top)
 	}
@@ -107,15 +111,24 @@ func TestBoardR5MobileOneActiveInvariantShellAlertAndHighlightSpan(t *testing.T)
 	}
 }
 
-func assertSingleActiveMobileBtn(t *testing.T, a *App, want panelID) {
+func assertSingleActiveMobileBtn(t *testing.T, a *App, want mobileMenuAction) {
 	t.Helper()
-	btns, _ := buildMobileButtonsWithState(60, a.panels.focus, a.panels.countBlockedAgents(), a.input.hasHubModal(), a.input.hasBoardModal())
+	bucket, boardOpen := a.input.activeBoardBucket()
+	st := mobileBarState{
+		focus:       a.panels.focus,
+		counts:      mobileAgentTriageCounts(a.session),
+		spinner:     spinnerFrames[0],
+		hubOpen:     a.input.hasHubModal(),
+		boardOpen:   boardOpen,
+		boardBucket: bucket,
+	}
+	btns, _ := buildMobileMenuButtons(60, &st)
 	active := 0
 	for i := range btns {
 		if btns[i].active {
 			active++
-			if btns[i].id != want {
-				t.Fatalf("wrong active mobile button: got %v want %v", btns[i].id, want)
+			if btns[i].act != want {
+				t.Fatalf("wrong active mobile button: got %v want %v", btns[i].act, want)
 			}
 		}
 	}
@@ -129,7 +142,7 @@ func assertMobileRoundedFrameAndHighlight(t *testing.T, a *App) {
 	if top := drawnRowSlice(a, 0, 0, 60); !strings.HasPrefix(top, "╭") || !strings.HasSuffix(top, "╮") {
 		t.Fatalf("mobile boardModal missing rounded top border: %q", top)
 	}
-	if bot := drawnRowSlice(a, 21, 0, 60); !strings.HasPrefix(bot, "╰") || !strings.HasSuffix(bot, "╯") {
+	if bot := drawnRowSlice(a, 20, 0, 60); !strings.HasPrefix(bot, "╰") || !strings.HasSuffix(bot, "╯") {
 		t.Fatalf("mobile boardModal missing rounded bottom border: %q", bot)
 	}
 	mp := modalTextStyles(&a.pal, &a.theme)

@@ -245,6 +245,16 @@ func TestRound5Fix4ZeroRenderForwardedKeyLeadingEchoAndKittyMode(t *testing.T) {
 		t.Fatalf("Fix 4: expected baseline Kitty flags =5;1u, got %q", initOut)
 	}
 
+	// A late startup frame can still follow the cursor reveal on a slow machine;
+	// wait for output to settle so it is not mistaken for a keystroke render.
+	lastLen, quietSince := -1, time.Now()
+	waitCond(t, 5*time.Second, func() bool {
+		if n := len(hb.out.String()); n != lastLen {
+			lastLen, quietSince = n, time.Now()
+		}
+		return time.Since(quietSince) >= 150*time.Millisecond
+	}, "startup output settled")
+
 	// Forwarded keystrokes trigger ZERO renders before PTY echoes.
 	hb.out.Reset()
 	hb.send(uv.KeyPressEvent{Code: 'a', Text: "a"})

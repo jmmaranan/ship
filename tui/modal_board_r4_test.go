@@ -115,42 +115,38 @@ func TestBoardR4MobileAgentsButtonCrossModalAndCapture(t *testing.T) {
 	a.sync.client = &modalOpsMockClient{}
 	a.comp.renderFrame()
 
-	// Tap [AGENTS] opens Board and lights [AGENTS] (no alert while open).
-	ax := findColInRow(drawnRowSlice(a, 18, 0, 60), "AGENTS")
+	// Tap Blocked triage pill (! 1) opens Board on BLOCKED and lights the pill active.
+	ax := findColInRow(drawnRowSlice(a, 18, 0, 60), "! 1")
 	if ax < 0 {
-		t.Fatalf("missing AGENTS button in mobile bar:\n%s", drawnRowSlice(a, 18, 0, 60))
+		t.Fatalf("missing blocked triage button in mobile bar:\n%s", drawnRowSlice(a, 18, 0, 60))
 	}
 	tapAt(a, ax+1, 18)
-	if !a.input.hasBoardModal() {
-		t.Fatal("[AGENTS] tap did not open Board")
+	if bucket, ok := a.input.activeBoardBucket(); !ok || bucket != boardBlocked {
+		t.Fatalf("blocked pill tap got (%v,%v), want (boardBlocked,true)", bucket, ok)
 	}
 	a.comp.renderFrame()
-	barOpen := drawnRowSlice(a, 18, 0, 60)
-	if strings.Contains(barOpen, "!1") {
-		t.Fatalf("expected !1 hidden while Board open: %q", barOpen)
-	}
-	// Verify [AGENTS] cell is rendered with active Focus background.
+	// Verify Blocked pill is rendered with active Focus background.
 	c := a.comp.scr.CellAt(ax+1, 18)
 	if c == nil || c.Style.Bg != a.pal.Focus {
-		t.Fatalf("[AGENTS] button not highlighted active while Board open: cell=%+v", c)
+		t.Fatalf("blocked pill not highlighted active while Board open on BLOCKED: cell=%+v", c)
 	}
 	// 2nd tap closes Board.
 	tapAt(a, ax+1, 18)
 	if a.input.hasBoardModal() {
-		t.Fatal("2nd [AGENTS] tap did not close Board")
+		t.Fatal("2nd blocked pill tap did not close Board")
 	}
 
 	// [SEARCH] and [FILES] over Board close Board cleanly first.
 	assertAgentsCrossModalSwitch(t, a, ax)
 
-	// Capture guard in hub ignores [AGENTS] tap.
+	// Capture guard in hub ignores blocked pill tap.
 	_, _ = a.dispatchAction("command_palette", nil)
 	h := a.input.modals[0].modal.(*hubModal)
 	h.keybinds.capturing = true
 	a.comp.renderFrame()
 	tapAt(a, ax+1, 18)
 	if !a.input.hasHubModal() || a.input.hasBoardModal() || !h.isCapturing() {
-		t.Fatal("capture guard failed on [AGENTS] tap")
+		t.Fatal("capture guard failed on blocked pill tap")
 	}
 	h.keybinds.capturing = false
 }

@@ -138,27 +138,30 @@ func TestMobileDialogBottomSpacerAboveMenuBar(t *testing.T) {
 
 	full := uv.Rect(0, 0, 60, 24)
 	box := a.input.modals[0].modal.(*hubModal).Bounds(full)
-	if box.Max.Y != 22 {
-		t.Fatalf("expected mobile modal box Max.Y=22, got %v", box)
+	if box.Max.Y != 21 {
+		t.Fatalf("expected mobile modal box Max.Y=21, got %v", box)
 	}
 	if top := drawnRowSlice(a, 0, 0, 60); !strings.HasPrefix(top, "╭") || !strings.HasSuffix(top, "╮") {
 		t.Fatalf("expected rounded top border at y=0 on mobile hubModal, got %q", top)
 	}
-	if status := drawnRowSlice(a, 20, 0, 60); !strings.Contains(status, "SEARCH") {
-		t.Fatalf("expected dialog status bar at y=20, got %q", status)
+	if status := drawnRowSlice(a, 19, 0, 60); !strings.Contains(status, "SEARCH") {
+		t.Fatalf("expected dialog status bar at y=19, got %q", status)
 	}
-	if bot := drawnRowSlice(a, 21, 0, 60); !strings.HasPrefix(bot, "╰") || !strings.HasSuffix(bot, "╯") {
-		t.Fatalf("expected rounded bottom border at y=21 above mobile bar, got %q", bot)
+	if bot := drawnRowSlice(a, 20, 0, 60); !strings.HasPrefix(bot, "╰") || !strings.HasSuffix(bot, "╯") {
+		t.Fatalf("expected rounded bottom border at y=20 above mobile bar, got %q", bot)
 	}
-	if menu := drawnRowSlice(a, 22, 0, 60); !strings.Contains(menu, "SPACES") || !strings.Contains(menu, "SEARCH") {
+	if topSpacer := drawnRowSlice(a, 21, 0, 60); strings.TrimSpace(topSpacer) != "" {
+		t.Fatalf("expected blank mobile top spacer at y=21, got %q", topSpacer)
+	}
+	if menu := drawnRowSlice(a, 22, 0, 60); !strings.Contains(menu, "SEARCH") || !strings.Contains(menu, "FILES") || !strings.Contains(menu, "CHANGES") {
 		t.Fatalf("expected mobile menu bar at y=22, got %q", menu)
 	}
 	if spacer := drawnRowSlice(a, 23, 0, 60); strings.TrimSpace(spacer) != "" {
 		t.Fatalf("expected blank mobile bottom spacer at y=23, got %q", spacer)
 	}
-	// Tapping the bottom border row (y=21) MUST NOT dismiss the modal.
-	a.input.handleMouseClick(uv.MouseClickEvent{X: 30, Y: 21, Button: uv.MouseLeft})
-	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: 30, Y: 21, Button: uv.MouseLeft})
+	// Tapping the bottom border row (y=20) MUST NOT dismiss the modal.
+	a.input.handleMouseClick(uv.MouseClickEvent{X: 30, Y: 20, Button: uv.MouseLeft})
+	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: 30, Y: 20, Button: uv.MouseLeft})
 	if !a.input.hasHubModal() {
 		t.Fatal("tapping mobile bottom border row dismissed the modal")
 	}
