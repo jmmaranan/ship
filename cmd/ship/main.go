@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +12,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -166,10 +170,11 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 		return 0
 	}
 	if f.version {
-		if commit != "none" {
-			_, _ = fmt.Fprintf(stdout, "ship %s (%s, %s)\n", version, commit, buildDate)
+		v, c, d := resolveVersionInfo(version, commit, buildDate, debug.ReadBuildInfo)
+		if c != "none" {
+			_, _ = fmt.Fprintf(stdout, "ship %s (%s, %s)\n", v, c, d)
 		} else {
-			_, _ = fmt.Fprintf(stdout, "ship %s\n", version)
+			_, _ = fmt.Fprintf(stdout, "ship %s\n", v)
 		}
 		return 0
 	}
@@ -563,11 +568,13 @@ func newTUIOptions(
 				Session: lp.effSession,
 			})
 		},
-		Config:  *cfg,
-		Palette: *pal,
-		DocName: docName,
-		Caller:  caller,
-		Version: version,
+		Config:          *cfg,
+		Palette:         *pal,
+		DocName:         docName,
+		Caller:          caller,
+		Version:         version,
+		ControlSocket:   lp.ctlSock,
+		ActivityLogPath: activityLogPath(lp.effSession, lp.effSocket, os.Getenv),
 		OnReload: func() (ship.Config, ship.Palette, error) {
 			_, nc, np, loadErr := loadConfigAndPalette(f)
 			return nc, np, loadErr
@@ -581,6 +588,58 @@ func newTUIOptions(
 		NormalizeKey:    toml.NormalizeKeySpec,
 		ValidActions:    toml.ValidActions,
 	}
+}
+
+func activityLogPath(session, hcSocket string, getenv func(string) string) string {
+	var stateRoot string
+	if xdg := getenv("XDG_STATE_HOME"); xdg != "" {
+		stateRoot = xdg
+	} else if home := getenv("HOME"); home != "" {
+		stateRoot = filepath.Join(home, ".local", "state")
+	} else {
+		return ""
+	}
+	key := control.NormalizeKey(session, hcSocket, getenv)
+	sum := sha256.Sum256([]byte(key))
+	hash := hex.EncodeToString(sum[:8])
+	return filepath.Join(stateRoot, "ship", "activity-"+hash+".jsonl")
+}
+
+func resolveVersionInfo(
+	ver, sha, bdate string,
+	readInfo func() (*debug.BuildInfo, bool),
+) (outVer, outCommit, outDate string) {
+	outVer, outCommit, outDate = ver, sha, bdate
+	if outCommit != "none" || readInfo == nil {
+		return outVer, outCommit, outDate
+	}
+	info, ok := readInfo()
+	if !ok || info == nil {
+		return outVer, outCommit, outDate
+	}
+	var modified bool
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev := strings.TrimSpace(s.Value)
+			if len(rev) > 7 {
+				rev = rev[:7]
+			}
+			if rev != "" {
+				outCommit = rev
+			}
+		case "vcs.time":
+			if t := strings.TrimSpace(s.Value); t != "" {
+				outDate = t
+			}
+		case "vcs.modified":
+			modified = s.Value == "true"
+		}
+	}
+	if modified && !strings.HasSuffix(outVer, "-dirty") {
+		outVer += "-dirty"
+	}
+	return outVer, outCommit, outDate
 }
 
 func runAppWithWatch(runFn func(context.Context) error, app *tui.App, f *cliFlags, cfgPath string, stderr io.Writer) int {

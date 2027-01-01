@@ -588,7 +588,7 @@ func (v *fileViewerState) openFileInEditor(cwd, relPath string, line int) {
 	}
 	_, absPath, err := preview.ConfinedPath(cwd, relPath, false)
 	if err != nil {
-		a.showToastNow("Open editor failed: "+err.Error(), true)
+		a.activity.recordErrorAndToast("viewer.open", "Open editor failed: "+err.Error(), err, "", a.showToastNow)
 		return
 	}
 	var argv []string

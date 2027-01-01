@@ -160,7 +160,7 @@ func (o controlOps) lsSnapshot() map[string]any {
 		"active_machine":  activeM,
 		"active_space_id": activeSp,
 		"spaces":          spaces,
-		"unmounted":       unmounted,
+		labelUnmounted:    unmounted,
 	}
 }
 
@@ -265,10 +265,27 @@ func (o controlOps) handleDo(req *ship.ControlRequest) (any, error) {
 		return o.doFocus(req.Args)
 	case actDeleteSpace, actSelectSpace, actTogglePinSpace, actRenameSpace:
 		return o.doSpaceOp(req.Action, req.Args)
+	case actClosePane:
+		o.app.sync.closeFocusedPane()
+		return map[string]any{"ok": true}, nil
+	case actCloseTab:
+		o.app.sync.closeActiveTab()
+		return map[string]any{"ok": true}, nil
 	case actToast:
 		msg := argString(req.Args, "message")
 		isErr := argBool(req.Args, "error", false)
-		o.app.showToastNow(msg, isErr)
+		if isErr {
+			o.app.activity.recordError("toast", msg, nil, "")
+			o.app.activity.suppressToastErr = true
+			o.app.showToastNow(msg, true)
+			o.app.activity.suppressToastErr = false
+		} else {
+			o.app.showToastNow(msg, false)
+			if msg != "" {
+				o.app.activity.recordNotification(activityEntry{Level: activityLevelInfo, Message: msg})
+				o.app.comp.emitHostNotification("ship", msg, "")
+			}
+		}
 		return map[string]any{"ok": true}, nil
 	default:
 		return o.app.dispatchAction(req.Action, req.Args)

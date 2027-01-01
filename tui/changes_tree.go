@@ -438,7 +438,7 @@ func (d *drawerState) handleChangeDirKey(k uv.Key, r *changeTreeRow) {
 		d.stepToParentOrFold(r.depth)
 	case isKeyRune(k, 'O') || (k.Code == 'o' && k.Mod.Contains(uv.ModShift)):
 		if err := openFolderExternalDefault(d.effectiveRepoRoot(), r.path); err != nil {
-			d.app.showToastNow("Open failed: "+err.Error(), true)
+			d.app.activity.recordErrorAndToast("git.diff", "Open failed: "+err.Error(), err, "", d.app.showToastNow)
 		}
 	}
 }

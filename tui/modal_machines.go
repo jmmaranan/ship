@@ -177,7 +177,7 @@ func (m *machinesModal) applyMachinesResult(gen uint64, ms []ship.Machine, err e
 	a := m.app
 	m.loading = false
 	if err != nil {
-		a.showToastNow(fmt.Sprintf("ListMachines failed: %v", err), true)
+		a.activity.recordErrorAndToast("machine.list", fmt.Sprintf("ListMachines failed: %v", err), err, "", a.showToastNow)
 		a.loop.markFrameDirty()
 		return
 	}
@@ -218,7 +218,7 @@ func (m *machinesModal) connectSelected() {
 			}
 			m.loading = false
 			if err != nil {
-				a.showToastNow(fmt.Sprintf("Connect %s failed: %v", name, err), true)
+				a.activity.recordErrorAndToast("machine.connect", fmt.Sprintf("Connect %s failed: %v", name, err), err, "", a.showToastNow)
 			} else {
 				a.session.UpsertMachine(&updated)
 				a.showToastNow(fmt.Sprintf("Connected %s", name), false)

@@ -217,7 +217,7 @@ func (s *coreSync) spawnTerminalForAction(target *spawnTarget) {
 				}
 			}
 			if err != nil {
-				a.showToastNow(fmt.Sprintf("Spawn failed: %v", err), true)
+				a.activity.recordErrorAndToast("terminal.run", fmt.Sprintf("Spawn failed: %v", err), err, "", a.showToastNow)
 				s.pruneEmptySpacesAndMaybeQuit()
 				return
 			}
@@ -463,11 +463,15 @@ func (s *coreSync) replaceLeafTerminal(target *spawnTarget, newLocalID string) {
 }
 
 func (s *coreSync) closeFocusedPane() {
-	a := s.app
-	machine, _, _, nodeID := a.session.ActiveCursor()
+	machine, _, _, nodeID := s.app.session.ActiveCursor()
+	s.closeNodeByID(machine, nodeID)
+}
+
+func (s *coreSync) closeNodeByID(machine, nodeID string) {
 	if nodeID == "" {
 		return
 	}
+	a := s.app
 	addr, ok := a.session.CloseNode(machine, nodeID)
 	if !ok {
 		return
@@ -501,12 +505,6 @@ func (s *coreSync) closeTabByID(machine, tabID string) {
 	a.syncPaneSizes()
 	a.syncTimers()
 	a.loop.markFrameDirty()
-}
-
-func (s *coreSync) deleteActiveSpace() {
-	_, spaceID, _, _ := s.app.session.ActiveCursor()
-	machine, _, _, _ := s.app.session.ActiveCursor()
-	s.deleteSpaceByID(machine, spaceID)
 }
 
 func (s *coreSync) deleteSpaceByID(machine, spaceID string) bool {

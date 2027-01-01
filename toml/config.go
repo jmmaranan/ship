@@ -46,6 +46,9 @@ type rawConfig struct {
 	PillStyle        *string      `toml:"pill_style,omitempty"`
 	LayoutMode       *string      `toml:"layout_mode,omitempty"`
 	StatusBar        *bool        `toml:"status_bar,omitempty"`
+	ConfirmClose     *string      `toml:"confirm_close,omitempty"`
+	Notifications    *string      `toml:"notifications,omitempty"`
+	BellOnAlert      *bool        `toml:"bell_on_alert,omitempty"`
 	Keybinds         []rawKeybind `toml:"keybinds,omitempty"`
 }
 
@@ -63,6 +66,9 @@ type encodeConfig struct {
 	PillStyle        string       `toml:"pill_style"`
 	LayoutMode       string       `toml:"layout_mode"`
 	StatusBar        bool         `toml:"status_bar"`
+	ConfirmClose     string       `toml:"confirm_close,omitempty"`
+	Notifications    string       `toml:"notifications,omitempty"`
+	BellOnAlert      bool         `toml:"bell_on_alert,omitempty"`
 	Keybinds         []rawKeybind `toml:"keybinds,omitempty"`
 }
 
@@ -170,6 +176,9 @@ func Encode(cfg ship.Config) ([]byte, error) {
 		PillStyle:        cfg.PillStyle,
 		LayoutMode:       cfg.LayoutMode,
 		StatusBar:        cfg.StatusBar,
+		ConfirmClose:     cfg.ConfirmClose,
+		Notifications:    cfg.Notifications,
+		BellOnAlert:      cfg.BellOnAlert,
 		Keybinds:         make([]rawKeybind, 0, len(cfg.Keybinds)),
 	}
 	for _, kb := range cfg.Keybinds {
@@ -328,6 +337,19 @@ func applyRawScalars(cfg *ship.Config, raw *rawConfig) {
 	if raw.StatusBar != nil {
 		cfg.StatusBar = *raw.StatusBar
 	}
+	applyRawBehaviorScalars(cfg, raw)
+}
+
+func applyRawBehaviorScalars(cfg *ship.Config, raw *rawConfig) {
+	if raw.ConfirmClose != nil {
+		cfg.ConfirmClose = *raw.ConfirmClose
+	}
+	if raw.Notifications != nil {
+		cfg.Notifications = *raw.Notifications
+	}
+	if raw.BellOnAlert != nil {
+		cfg.BellOnAlert = *raw.BellOnAlert
+	}
 }
 
 func validateConfigFields(cfg *ship.Config) error {
@@ -363,6 +385,41 @@ func validateConfigFields(cfg *ship.Config) error {
 	cfg.ScrollbackLines = max(minScrollbackLines, min(maxScrollbackLines, cfg.ScrollbackLines))
 	if err := validateVisualFields(cfg); err != nil {
 		return err
+	}
+	return validateBehaviorFields(cfg)
+}
+
+func validateBehaviorFields(cfg *ship.Config) error {
+	cc := strings.ToLower(strings.TrimSpace(cfg.ConfirmClose))
+	if cc == "" {
+		cc = "smart"
+	}
+	switch cc {
+	case "smart", "always", "never":
+		cfg.ConfirmClose = cc
+	default:
+		return &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opDecode,
+			Message: fmt.Sprintf("invalid confirm_close %q", cfg.ConfirmClose),
+			Hint:    `use "smart", "always", or "never"`,
+		}
+	}
+
+	nf := strings.ToLower(strings.TrimSpace(cfg.Notifications))
+	if nf == "" {
+		nf = themeAuto
+	}
+	switch nf {
+	case themeAuto, "osc", "desktop", "off":
+		cfg.Notifications = nf
+	default:
+		return &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opDecode,
+			Message: fmt.Sprintf("invalid notifications %q", cfg.Notifications),
+			Hint:    `use "auto", "osc", "desktop", or "off"`,
+		}
 	}
 	return nil
 }

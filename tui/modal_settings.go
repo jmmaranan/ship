@@ -26,6 +26,9 @@ const (
 	setMouse
 	setKittyGraphics
 	setScrollbackLines
+	setConfirmClose
+	setNotifications
+	setBellOnAlert
 	setPrefixKey
 	settingsCount
 )
@@ -49,6 +52,9 @@ var settingsRows = []settingRow{
 	{setMouse, "Mouse", "Forward mouse events and clicks"},
 	{setKittyGraphics, "Kitty Graphics", "Inline images via Kitty protocol"},
 	{setScrollbackLines, "Scrollback Lines", "History lines per pane (100..100000)"},
+	{setConfirmClose, "Confirm Close", "smart / always / never"},
+	{setNotifications, "Notifications", "auto / osc / desktop / off"},
+	{setBellOnAlert, "Alert Bell", "Emit BEL on alert notifications"},
 	{setPrefixKey, "Prefix Key", "Multiplexer leader chord"},
 }
 
@@ -129,6 +135,25 @@ func (st *hubSettingsTab) valueLabel(a *App, id settingID) string {
 			return "Press chord…"
 		}
 		return a.cfg.PrefixKey
+	default:
+		return st.behaviorValueLabel(a, id)
+	}
+}
+
+func (st *hubSettingsTab) behaviorValueLabel(a *App, id settingID) string {
+	switch id {
+	case setConfirmClose:
+		if a.cfg.ConfirmClose == "" {
+			return confirmSmart
+		}
+		return a.cfg.ConfirmClose
+	case setNotifications:
+		if a.cfg.Notifications == "" {
+			return layoutModeAuto
+		}
+		return a.cfg.Notifications
+	case setBellOnAlert:
+		return boolLabel(a.cfg.BellOnAlert)
 	default:
 		return ""
 	}
@@ -442,7 +467,7 @@ func applyNonThemeSetting(next *ship.Config, id settingID, dir int) {
 	case setPillStyle:
 		next.PillStyle = cycleOption([]string{pillStyleTonal, pillStyleNerd, pillStylePlain}, next.PillStyle, dir)
 	case setLayoutMode:
-		next.LayoutMode = cycleOption([]string{"auto", "desktop", "mobile"}, next.LayoutMode, dir)
+		next.LayoutMode = cycleOption([]string{layoutModeAuto, layoutModeDesktop, "mobile"}, next.LayoutMode, dir)
 	case setStatusBar:
 		next.StatusBar = !next.StatusBar
 	case setSidebarVisible:
@@ -459,6 +484,12 @@ func applyNonThemeSetting(next *ship.Config, id settingID, dir int) {
 		next.KittyGraphics = !next.KittyGraphics
 	case setScrollbackLines:
 		next.ScrollbackLines = cycleIntStep(scrollbackSteps, next.ScrollbackLines, dir)
+	case setConfirmClose:
+		next.ConfirmClose = cycleOption([]string{confirmSmart, confirmAlways, confirmNever}, next.ConfirmClose, dir)
+	case setNotifications:
+		next.Notifications = cycleOption([]string{layoutModeAuto, "osc", layoutModeDesktop, iconStyleOff}, next.Notifications, dir)
+	case setBellOnAlert:
+		next.BellOnAlert = !next.BellOnAlert
 	}
 }
 

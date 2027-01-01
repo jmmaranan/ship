@@ -46,6 +46,9 @@ type Config struct {
 	PillStyle        string
 	LayoutMode       string
 	StatusBar        bool
+	ConfirmClose     string
+	Notifications    string
+	BellOnAlert      bool
 	Keybinds         []Keybind
 }
 
@@ -65,6 +68,9 @@ func DefaultConfig() Config {
 		PillStyle:        "tonal",
 		LayoutMode:       "auto",
 		StatusBar:        true,
+		ConfirmClose:     "smart",
+		Notifications:    "auto",
+		BellOnAlert:      false,
 	}
 }
 

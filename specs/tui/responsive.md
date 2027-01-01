@@ -78,5 +78,5 @@ On every `uv.WindowSizeEvent(w, h)` (`handleWindowResize`):
 ## 6. Observed Drift (For Follow-Up)
 
 1. ~~**`launcherModal` lacks compact-height spacer dropping:**~~ *(Resolved in Issue #19 — `tui/modal_ops.go` compacts `filterY`/`listTop` to `inner.Min.Y+1`/`inner.Min.Y+2` when `inner.Dy() < 8` so entries remain visible at `60x6`.)*
-2. **Header `" Esc "` hide thresholds diverge across modals:** `hubModal` omits `" Esc "` when `< 10` cols remain after the last tab, `boardModal` omits `" Esc "` below `bar.Dx() < 22`, and `launcherModal` omits `" Esc "` from its header altogether.
+2. **Header `" x "` hide thresholds diverge across modals:** `hubModal` and `activityModal` omit `" x "` when `< 10` cols remain after the last tab, `boardModal` omits `" x "` below `bar.Dx() < 22`, and `launcherModal` omits `" x "` from its header altogether.
 3. **Asymmetric bottom-bar height floors:** Desktop/tablet hides the bottom status bar below `full.Dy() < 12`, whereas mobile retains the bottom menu bar down to `full.Dy() >= 5` (and at `bodyH == 6`, desktop sidebars/drawers remain visible while the workspace tab bar compacts to 1 row at `bodyH < 7`).

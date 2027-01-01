@@ -23,7 +23,18 @@ const (
 	modalRenameID       = "rename"
 	modalScrollSearchID = "scroll_search"
 	modalBoardID        = "board"
+	modalConfirmID      = "confirm"
+	modalActivityID     = "activity"
 	actToggleBoard      = "toggle_board"
+	actOpenNotifs       = "open_notifications"
+	actOpenErrors       = "open_errors"
+	actClosePane        = "close_pane"
+	confirmSmart        = "smart"
+	confirmAlways       = "always"
+	confirmNever        = "never"
+	modalCloseLabel     = " x "
+	labelUnmounted      = "unmounted"
+	errOpTUI            = "tui"
 
 	modalKey         = "modal"
 	tabNameSearch    = "search"
@@ -74,6 +85,12 @@ func (in *inputState) dispatchModalAction(action string, args map[string]any) (a
 	case actToggleBoard:
 		in.toggleBoardModal()
 		return map[string]any{"ok": true, modalKey: modalBoardID}, true
+	case actOpenNotifs:
+		in.openActivityModal(activityTabNotifications)
+		return map[string]any{"ok": true, modalKey: modalActivityID, hintLabelTab: "notifications"}, true
+	case actOpenErrors:
+		in.openActivityModal(activityTabErrors)
+		return map[string]any{"ok": true, modalKey: modalActivityID, hintLabelTab: "errors"}, true
 	default:
 		return nil, false
 	}
@@ -84,6 +101,8 @@ type modalPalette struct {
 	headerBg       color.Color
 	headerAccentFg color.Color
 	headerMutedFg  color.Color
+	closeBg        color.Color
+	closeFg        color.Color
 	rowBg          color.Color
 	cursorBg       color.Color
 	inputBg        color.Color
@@ -114,6 +133,7 @@ func modalTextStyles(pal *ship.Palette, th *themeTokens) modalPalette {
 	}
 	boxBg := firstColor(th.RailBg, pal.Surface)
 	headerBg := firstColor(th.BarBg, pal.SurfaceHi)
+	closeBg := mixRGB(headerBg, pal.Red, 0.20)
 	inputBg := firstColor(th.ChipBg, pal.SurfaceHi)
 	cursorBg := firstColor(th.CursorRowBg, pal.SurfaceHi)
 	activeBg := firstColor(pal.Focus, pal.Accent)
@@ -122,6 +142,8 @@ func modalTextStyles(pal *ship.Palette, th *themeTokens) modalPalette {
 		headerBg:       headerBg,
 		headerAccentFg: ensureContrast(pal.Accent, headerBg, pal.Text, pole, minModalTextContrast),
 		headerMutedFg:  ensureContrast(pal.Subtext, headerBg, pal.Text, pole, minModalMutedContrast+0.2),
+		closeBg:        closeBg,
+		closeFg:        ensureContrast(firstColor(th.RedOnSubtle, pal.Red), closeBg, pal.Text, pole, minModalTextContrast),
 		rowBg:          boxBg,
 		cursorBg:       cursorBg,
 		inputBg:        inputBg,
@@ -224,6 +246,19 @@ func modalContentRail(inner uv.Rectangle, topY, h int) uv.Rectangle {
 		return uv.Rect(inner.Min.X+1, topY, max(1, inner.Dx()-2), max(1, h))
 	}
 	return uv.Rect(inner.Min.X, topY, inner.Dx(), max(1, h))
+}
+
+// drawModalClosePill renders the borderless header close pill (" x ") with a
+// subtle pastel-red tint flush with bar.Max.X - 1.
+func drawModalClosePill(scr uv.Screen, bar uv.Rectangle, mp *modalPalette, hits *HitMap, onClose func()) {
+	cw := ansi.StringWidth(modalCloseLabel)
+	cx := bar.Max.X - cw - 1
+	drawTextAt(scr, cx, bar.Min.Y, cw, modalCloseLabel, uv.Style{Fg: mp.closeFg, Bg: mp.closeBg})
+	if hits != nil && onClose != nil {
+		hits.OnClick(uv.Rect(cx, bar.Min.Y, cw, 1), func(_, _ int) {
+			onClose()
+		})
+	}
 }
 
 func modalInnerRect(full, box uv.Rectangle) uv.Rectangle {
@@ -598,7 +633,7 @@ func (in *inputState) saveConfigWithRollback(nextCfg *ship.Config, nextPal *ship
 		}
 		if err := a.opts.OnSaveConfig(toSave); err != nil {
 			a.applyConfig(&prevCfg, &prevPal)
-			a.showToastNow(fmt.Sprintf("Save failed: %v", err), true)
+			a.activity.recordErrorAndToast("config.save", fmt.Sprintf("Save failed: %v", err), err, "", a.showToastNow)
 			a.loop.markFrameDirty()
 			return err
 		}

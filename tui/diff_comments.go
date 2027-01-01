@@ -493,7 +493,7 @@ func commentBadgeText(count int, iconStyle string) string {
 	switch iconStyle {
 	case "nerd":
 		return fmt.Sprintf("\uf075 %d", count)
-	case "off":
+	case iconStyleOff:
 		return fmt.Sprintf("c:%d", count)
 	default:
 		return fmt.Sprintf("◈ %d", count)

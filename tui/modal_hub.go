@@ -166,17 +166,11 @@ func (h *hubModal) drawHeaderTabs(scr uv.Screen, inner uv.Rectangle, mp *modalPa
 		x += w + 1
 	}
 	if bar.Max.X-x >= 10 {
-		closeLbl := " Esc "
-		cw := ansi.StringWidth(closeLbl)
-		cx := bar.Max.X - cw - 1
-		drawTextAt(scr, cx, bar.Min.Y, cw, closeLbl, uv.Style{Fg: mp.headerMutedFg, Bg: mp.headerBg})
-		if hits != nil {
-			hits.OnClick(uv.Rect(cx, bar.Min.Y, cw, 1), func(_, _ int) {
-				if !h.isCapturing() {
-					h.app.input.popModalNow(modalHubID)
-				}
-			})
-		}
+		drawModalClosePill(scr, bar, mp, hits, func() {
+			if !h.isCapturing() {
+				h.app.input.popModalNow(modalHubID)
+			}
+		})
 	}
 }
 

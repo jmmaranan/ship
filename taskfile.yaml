@@ -349,8 +349,32 @@ tasks:
       - go build ./...
       - |
         if [ -d ./cmd/ship ]; then
-          go build -trimpath -o {{.BIN}} ./cmd/ship
+          ver="${SHIP_VERSION:-}"
+          if [ -z "$ver" ]; then
+            ver="$(git describe --tags --always --dirty 2>/dev/null || echo v2.0.0-dev)"
+            if git describe --tags --exact-match >/dev/null 2>&1; then
+              case "$ver" in
+                *-dirty|*-dev) ;;
+                *) ver="${ver}-dev" ;;
+              esac
+            fi
+          fi
+          sha="$(git rev-parse --short=7 HEAD 2>/dev/null || echo none)"
+          bdate="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          go build -trimpath \
+            -ldflags "-X main.version=${ver} -X main.commit=${sha} -X main.buildDate=${bdate}" \
+            -o {{.BIN}} ./cmd/ship
         fi
+
+  install:
+    desc: Atomically install bin/ship2 to ~/.local/bin/ship (or INSTALL_BIN)
+    deps: [build]
+    cmds:
+      - |
+        target="${INSTALL_BIN:-$HOME/.local/bin/ship}"
+        mkdir -p "$(dirname "$target")"
+        install -m 0755 {{.BIN}} "${target}.tmp"
+        mv -f "${target}.tmp" "$target"
 
   build:cross:
     desc: Verify cross-compilation for linux/amd64, linux/arm64, darwin/amd64, and darwin/arm64

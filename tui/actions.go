@@ -57,7 +57,15 @@ func (a *App) dispatchAction(action string, args map[string]any) (any, error) {
 	case actToast:
 		msg := argString(args, "message")
 		isErr := argString(args, "error") == "true"
-		a.showToastNow(msg, isErr)
+		if isErr {
+			a.activity.recordErrorAndToast("toast", msg, nil, "", a.showToastNow)
+		} else {
+			a.showToastNow(msg, false)
+			if msg != "" {
+				a.activity.recordNotification(activityEntry{Level: activityLevelInfo, Message: msg})
+				a.comp.emitHostNotification("ship", msg, "")
+			}
+		}
 		return map[string]any{"ok": true}, nil
 	default:
 		return a.dispatchLayoutAction(action, args)
@@ -143,7 +151,7 @@ func (a *App) handleSpaceAction(action string, args map[string]any) {
 		a.panels.focus = panelNone
 		a.actionSelectSpace(argString(args, "machine"), argString(args, "space_id"))
 	case actDeleteSpace:
-		a.sync.deleteActiveSpace()
+		a.input.requestDeleteActiveSpace()
 	case actTogglePinSpace:
 		m, sID, _, _ := a.session.ActiveCursor()
 		if argS := argString(args, "space_id"); argS != "" {
@@ -177,7 +185,7 @@ func (a *App) handleTabAction(action string, args map[string]any) {
 			a.syncPaneSizes()
 			return
 		}
-		a.sync.closeActiveTab()
+		a.input.requestCloseActiveTab()
 	}
 }
 
@@ -202,7 +210,7 @@ func (a *App) dispatchFocusAndPaneAction(action string, args map[string]any) (an
 		}
 	case "scroll_mode":
 		a.input.toggleScrollMode()
-	case "close_pane":
+	case actClosePane:
 		handleClosePaneAction(a)
 	case "toggle_pin":
 		if addr := a.activeTerminalAddr(); addr != "" {
@@ -244,7 +252,7 @@ func handleClosePaneAction(a *App) {
 		a.syncPaneSizes()
 		return
 	}
-	a.sync.closeFocusedPane()
+	a.input.requestCloseFocusedPane()
 }
 
 func (a *App) handleFocusOrSwapAction(action string, args map[string]any) (bool, error) {
@@ -304,7 +312,7 @@ func (a *App) actionReloadConfig() (any, error) {
 	}
 	cfg, pal, err := a.opts.OnReload()
 	if err != nil {
-		a.showToastNow(fmt.Sprintf("Reload failed: %v", err), true)
+		a.activity.recordErrorAndToast("config.reload", fmt.Sprintf("Reload failed: %v", err), err, "", a.showToastNow)
 		return nil, err
 	}
 	a.applyConfig(&cfg, &pal)

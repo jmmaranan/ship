@@ -107,7 +107,7 @@ func (m *machinesModal) finishAdd(gen, formSeq uint64, req ship.MachineAddReques
 			m.errText = err.Error()
 		}
 		a.sync.fetchMachines()
-		a.showToastNow(fmt.Sprintf("Add machine failed: %v", err), true)
+		a.activity.recordErrorAndToast("machine.add", fmt.Sprintf("Add machine failed: %v", err), err, "", a.showToastNow)
 		a.loop.markFrameDirty()
 		return
 	}
@@ -194,7 +194,7 @@ func (m *machinesModal) finishRename(gen, formSeq uint64, oldName, newName strin
 		if sameForm {
 			m.errText = err.Error()
 		}
-		a.showToastNow(fmt.Sprintf("Rename %s failed: %v", oldName, err), true)
+		a.activity.recordErrorAndToast("machine.rename", fmt.Sprintf("Rename %s failed: %v", oldName, err), err, "", a.showToastNow)
 		a.loop.markFrameDirty()
 		return
 	}
@@ -249,7 +249,7 @@ func (m *machinesModal) finishRemove(gen, formSeq uint64, name string, err error
 		if sameForm {
 			m.errText = err.Error()
 		}
-		a.showToastNow(fmt.Sprintf("Remove %s failed: %v", name, err), true)
+		a.activity.recordErrorAndToast("machine.remove", fmt.Sprintf("Remove %s failed: %v", name, err), err, "", a.showToastNow)
 		a.loop.markFrameDirty()
 		return
 	}

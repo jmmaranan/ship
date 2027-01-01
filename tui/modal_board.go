@@ -232,7 +232,7 @@ func (m *boardModal) buildCard(t *ship.Terminal, crumb string, nowMs uint64) boa
 	machine, localID := ship.SplitAddr(t.Address)
 	icon, brand, shortProg := detectProgram(t, a.cfg.IconStyle, &a.theme, &a.pal)
 	if crumb == "" {
-		crumb = "unmounted"
+		crumb = labelUnmounted
 	}
 	statusTxt := boardStatusSnippet(t)
 	sortMs := t.CreatedMs

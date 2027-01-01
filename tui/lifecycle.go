@@ -24,6 +24,7 @@ func (a *App) teardown(panicking bool, bgCancel context.CancelFunc) {
 		rt.close()
 	}
 	clear(a.runtimes)
+	a.activity.close(shutdownFlushBudget)
 	a.comp.teardown()
 }
 
@@ -173,6 +174,9 @@ func (a *App) ShowToast(msg string, isError bool) {
 
 func (a *App) showToastNow(msg string, isError bool) {
 	a.toast = toastState{visible: true, text: msg, isError: isError}
+	if isError {
+		a.activity.recordErrorFromToast(msg)
+	}
 	a.timers.armToast()
 	a.loop.markFrameDirty()
 }

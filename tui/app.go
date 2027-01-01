@@ -62,6 +62,7 @@ type Options struct {
 	Version               string
 	ControlSocket         string
 	TerminalBrowserSocket string
+	ActivityLogPath       string
 	Backend               TerminalBackend
 	NoAutoSpawn           bool
 	OnReload              func() (ship.Config, ship.Palette, error)
@@ -136,6 +137,7 @@ type App struct {
 	theme    themeTokens
 	runtimes map[string]*paneRuntime
 	toast    toastState
+	activity *activityLog
 
 	loop   loopQueue
 	timers timerBank
@@ -167,6 +169,7 @@ func New(opts Options) (*App, error) {
 		docName = ship.DocHerdrApp
 	}
 	backend := opts.Backend
+	customBackend := opts.Backend != nil
 	if backend == nil {
 		backend = defaultTerminalBackend()
 	}
@@ -177,6 +180,7 @@ func New(opts Options) (*App, error) {
 		pal:      pal,
 		theme:    deriveTheme(&pal),
 		runtimes: make(map[string]*paneRuntime),
+		activity: newActivityLog(opts.ActivityLogPath),
 		loop:     newLoopQueue(),
 	}
 	a.comp = outerCompositor{
@@ -184,6 +188,7 @@ func New(opts Options) (*App, error) {
 		backend:      backend,
 		scr:          backend.Screen(),
 		outerFocused: true,
+		notifier:     hostNotifier{customBackend: customBackend},
 	}
 	a.comp.gfx = newHostGraphics(cfg.KittyGraphics, a.loop.markFrameDirty)
 	a.sync = newCoreSync(a, opts.Client)
@@ -221,6 +226,7 @@ func (a *App) Run(ctx context.Context) (retErr error) {
 	_, _ = a.comp.scr.WriteString(startupModeSequences)
 	_ = a.comp.scr.Flush()
 
+	a.activity.start()
 	a.sync.startBootstrap() //nolint:contextcheck // background bootstrap uses App's bgCtx
 	a.comp.renderFrame()    //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
 

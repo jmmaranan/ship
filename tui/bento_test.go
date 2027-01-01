@@ -85,10 +85,7 @@ func TestBentoY0To2HeaderAlignmentAndAccordionFolding(t *testing.T) {
 		t.Fatalf("active tab must be filled with Focus color, got %+v", claudeCell)
 	}
 	xIdx := strings.Index(row1, "×")
-	hits.dispatchClick(len([]rune(row1[:xIdx])), 1)
-	if md, ok := a.session.Doc(""); !ok || len(md.Doc.Spaces[0].Tabs) != 1 {
-		t.Fatal("clicking active tab '×' did not close tab")
-	}
+	assertConfirmAndCloseTab(t, a, &hits, len([]rune(row1[:xIdx])), 1)
 
 	// Accordion folding on SPACES '<'.
 	hits.dispatchClick(layout.side.Max.X-3, 1)
@@ -291,5 +288,17 @@ func TestBentoDrawerInteractionsFoldingAndChangesColors(t *testing.T) {
 	}
 	if a.panels.drawerWidth <= origDW {
 		t.Fatalf("dragging drawer gutter left did not widen drawer: before=%d after=%d", origDW, a.panels.drawerWidth)
+	}
+}
+
+func assertConfirmAndCloseTab(t *testing.T, a *App, hits *HitMap, x, y int) {
+	t.Helper()
+	hits.dispatchClick(x, y)
+	if len(a.input.modals) != 1 || a.input.modals[0].modal.ID() != modalConfirmID {
+		t.Fatalf("clicking active agent tab '×' must open confirm modal under smart policy, got %+v", a.input.modals)
+	}
+	a.input.modals[0].modal.HandleKey(uv.KeyPressEvent{Code: uv.KeyEnter})
+	if md, ok := a.session.Doc(""); !ok || len(md.Doc.Spaces[0].Tabs) != 1 {
+		t.Fatal("confirming active tab '×' did not close tab")
 	}
 }

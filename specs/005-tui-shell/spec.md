@@ -125,6 +125,9 @@ kitty_graphics = true
 scrollback_lines = 10000     # clamped to [100, 100000]
 icon_style = "unicode"       # "unicode", "nerd", or "off"
 pill_style = "tonal"         # "tonal", "nerd", or "plain"
+confirm_close = "smart"      # "smart", "always", or "never" (008)
+notifications = "auto"       # "auto", "osc", "desktop", or "off" (009)
+bell_on_alert = false        # emit BEL on alert notifications (009)
 status_bar = true            # 1-row contextual bottom status bar
 
 [[keybinds]]
@@ -162,6 +165,7 @@ func ValidateAction(action string) bool
   - **Panes & i3 Tree:** `prefix+v` & `prefix+%` (`split_right`), `prefix+-` & `prefix+"` (`split_down`), `prefix+s` (`stack_pane`), `prefix+shift+s` (`unstack_pane`), `prefix+}` & `prefix+]` (`stack_next`), `prefix+{` (`stack_prev`), `prefix+h`/`prefix+left` (`focus_left`), `prefix+j`/`prefix+down` (`focus_down`), `prefix+k`/`prefix+up` (`focus_up`), `prefix+l`/`prefix+right` (`focus_right`), `prefix+shift+h/j/k/l` (`swap_left`/`swap_down`/`swap_up`/`swap_right`), `prefix+z` (`toggle_zoom`), `prefix+=` (`equalize_panes`), `prefix+r` (`resize_mode`), `prefix+x` (`close_pane`), `prefix+[` (`scroll_mode`).
   - **Triage Labels:** `prefix+*` (`toggle_pin`), `prefix+u` (`mark_seen`).
   - **Reserved `006-modals-and-board` actions** (validated now so `config.toml` forward-compatibility holds): `prefix+ctrl+p` (`command_palette`), `prefix+t` (`open_launcher`), `prefix+m` (`open_machines`), `prefix+i` (`toggle_board`), `prefix+?` (`open_help`), `prefix+/` (`search_scrollback`), `prefix+shift+w` (`rename_space`), `prefix+shift+t` (`rename_tab`), `prefix+shift+p` (`rename_pane`).
+  - **`009-notifications-errors-modal` actions & state path:** `prefix+shift+o` (`open_notifications`), `prefix+shift+e` (`open_errors`); `tui.Options.ActivityLogPath` persists bounded private (`0700`/`0600`) per-session JSONL records (in-memory when empty).
 
 ### 1.3 Built-in Palettes, Live Omarchy Resolver & File Watcher (`toml/themes.go`, `toml/omarchy.go`, `toml/watch.go`)
 

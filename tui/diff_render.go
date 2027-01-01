@@ -473,7 +473,7 @@ func (d *diffReviewState) drawCommentCardRow(scr uv.Screen, row uv.Rectangle, r 
 	x := row.Min.X + 2
 	if !r.isCont {
 		prefix := fmt.Sprintf("◈ [%s] ", commentLineLabel(r.comment))
-		if a.cfg.IconStyle == "off" {
+		if a.cfg.IconStyle == iconStyleOff {
 			prefix = fmt.Sprintf("c [%s] ", commentLineLabel(r.comment))
 		}
 		x += drawTextAt(scr, x, row.Min.Y, max(1, row.Max.X-x-1), prefix, uv.Style{Fg: tagFg, Bg: bg, Attrs: uv.AttrBold})

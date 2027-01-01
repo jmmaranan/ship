@@ -237,7 +237,7 @@ func (m *renameModal) finishPaneRename(addr, val string, mySeq uint64, err error
 		if ok && tr != nil && tr.seq == mySeq && cur.Labels[ship.LabelTitle] == val {
 			setSingleTerminalLabel(a.session, addr, ship.LabelTitle, tr.baseVal, tr.hasBase)
 		}
-		a.showToastNow(fmt.Sprintf("Rename failed: %v", err), true)
+		a.activity.recordErrorAndToast("rename", fmt.Sprintf("Rename failed: %v", err), err, addr, a.showToastNow)
 		a.loop.markFrameDirty()
 	} else if tr != nil && mySeq > tr.lastAcceptedSeq {
 		tr.lastAcceptedSeq = mySeq

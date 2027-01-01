@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,50 @@ func TestVersionFlag(t *testing.T) {
 	want := "ship v2.0.0 (abc1234, 2026-12-30T22:00:00Z)\n"
 	if out.String() != want {
 		t.Fatalf("stamped --version = %q, want %q", out.String(), want)
+	}
+}
+
+func TestResolveVersionInfoBuildInfoFallback(t *testing.T) {
+	// Release-injected version is never modified even if BuildInfo reports modified=true.
+	rv, rc, rd := resolveVersionInfo("v0.2.0", "1234567", "2026-12-31T00:00:00Z", func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Settings: []debug.BuildSetting{
+			{Key: "vcs.revision", Value: "deadbeef01234567"},
+			{Key: "vcs.time", Value: "2026-12-31T12:00:00Z"},
+			{Key: "vcs.modified", Value: "true"},
+		}}, true
+	})
+	if rv != "v0.2.0" || rc != "1234567" || rd != "2026-12-31T00:00:00Z" {
+		t.Fatalf("release-injected version altered: (%q, %q, %q)", rv, rc, rd)
+	}
+
+	// Clean VCS fallback fills 7-char revision and time without -dirty.
+	cv, cc, cd := resolveVersionInfo("v2.0.0-dev", "none", "unknown", func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Settings: []debug.BuildSetting{
+			{Key: "vcs.revision", Value: "abcdef1234567890"},
+			{Key: "vcs.time", Value: "2026-12-31T15:00:00Z"},
+			{Key: "vcs.modified", Value: "false"},
+		}}, true
+	})
+	if cv != "v2.0.0-dev" || cc != "abcdef1" || cd != "2026-12-31T15:00:00Z" {
+		t.Fatalf("clean VCS fallback = (%q, %q, %q)", cv, cc, cd)
+	}
+
+	// Dirty VCS fallback appends -dirty (only once).
+	dv, dc, dd := resolveVersionInfo("v2.0.0-dev", "none", "unknown", func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Settings: []debug.BuildSetting{
+			{Key: "vcs.revision", Value: "998877665544"},
+			{Key: "vcs.time", Value: "2026-12-31T16:00:00Z"},
+			{Key: "vcs.modified", Value: "true"},
+		}}, true
+	})
+	if dv != "v2.0.0-dev-dirty" || dc != "9988776" || dd != "2026-12-31T16:00:00Z" {
+		t.Fatalf("dirty VCS fallback = (%q, %q, %q)", dv, dc, dd)
+	}
+	dv2, _, _ := resolveVersionInfo("v2.0.0-dirty", "none", "unknown", func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.modified", Value: "true"}}}, true
+	})
+	if dv2 != "v2.0.0-dirty" {
+		t.Fatalf("dirty suffix duplicated: %q", dv2)
 	}
 }
 

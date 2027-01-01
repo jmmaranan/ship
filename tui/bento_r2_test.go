@@ -329,6 +329,9 @@ func TestBentoR2B6SidebarKeyboardFoldAndB7RightClickGuard(t *testing.T) {
 		t.Fatal("MouseRight on tab '×' must NOT close the tab")
 	}
 	a.input.handleMouseClick(uv.MouseClickEvent(uv.Mouse{X: xCol, Y: 1, Button: uv.MouseLeft}))
+	if len(a.input.modals) == 1 && a.input.modals[0].modal.ID() == modalConfirmID {
+		a.input.modals[0].modal.HandleKey(uv.KeyPressEvent{Code: uv.KeyEnter})
+	}
 	if md, _ := a.session.Doc(""); len(md.Doc.Spaces[1].Tabs) != 1 {
 		t.Fatal("MouseLeft on tab '×' must close the tab")
 	}

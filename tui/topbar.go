@@ -351,7 +351,7 @@ func (c *outerCompositor) drawActiveTabSegment(scr uv.Screen, seg *tabSegDraw, h
 		closeX := seg.x + seg.w - closeW
 		drawTextAt(scr, closeX, seg.y, closeW, "× ", st)
 		hits.OnClick(uv.Rect(closeX, seg.y, closeW, 1), func(_, _ int) {
-			a.sync.closeTabByID(mCopy, tCopy)
+			a.input.requestCloseTab(mCopy, tCopy)
 		})
 	}
 }

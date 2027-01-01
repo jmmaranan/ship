@@ -73,20 +73,14 @@ func (m *boardModal) drawHeader(scr uv.Screen, bar uv.Rectangle, mp *modalPalett
 		cnt = fmt.Sprintf("%d/%d %s", m.matchCount, m.totalAgents, noun)
 	}
 	cx := bar.Min.X + 1 + drawTextAt(scr, bar.Min.X+1, bar.Min.Y, max(0, bar.Dx()-2), title, uv.Style{Fg: mp.headerAccentFg, Bg: mp.headerBg, Attrs: uv.AttrBold})
-	if rem := bar.Max.X - cx - 7; rem > 0 {
+	if rem := bar.Max.X - cx - 5; rem > 0 {
 		drawTextAt(scr, cx, bar.Min.Y, rem, cnt, uv.Style{Fg: mp.headerMutedFg, Bg: mp.headerBg})
 	}
 	if bar.Dx() >= 22 {
-		closeLbl := " Esc "
-		cw := ansi.StringWidth(closeLbl)
-		closeX := bar.Max.X - cw - 1
-		drawTextAt(scr, closeX, bar.Min.Y, cw, closeLbl, uv.Style{Fg: mp.headerMutedFg, Bg: mp.headerBg})
-		if hits != nil {
-			hits.OnClick(uv.Rect(closeX, bar.Min.Y, cw, 1), func(_, _ int) {
-				m.app.input.drag = dragLatch{}
-				m.app.input.popModalNow(modalBoardID)
-			})
-		}
+		drawModalClosePill(scr, bar, mp, hits, func() {
+			m.app.input.drag = dragLatch{}
+			m.app.input.popModalNow(modalBoardID)
+		})
 	}
 }
 
@@ -754,7 +748,7 @@ func (m *boardModal) finishOptimisticLabel(call *boardLabelCall, err error) {
 	}
 	if err != nil {
 		m.rollbackOptimisticLabel(tr, call)
-		a.showToastNow(fmt.Sprintf("%s failed: %v", call.opName, err), true)
+		a.activity.recordErrorAndToast("label.set", fmt.Sprintf("%s failed: %v", call.opName, err), err, call.addr, a.showToastNow)
 	} else if tr != nil && call.seq > tr.lastAcceptedSeq {
 		tr.lastAcceptedSeq = call.seq
 		tr.baseVal = call.val

@@ -12,12 +12,15 @@ Canonical visual, layout, interaction, and accessibility standard for every moda
 - **Mobile (`isMobile()`):** Full-width box spanning `[full.Min.X .. full.Max.X)` and `[full.Min.Y .. full.Max.Y - 1)` when `full.Dy() >= minMobileMenuRows` (reserving row `full.Max.Y - 1` for the mobile bottom menu bar).
 
 ### 1.2 Borders
-- **Primary Full Dialogs (`hubModal`, `boardModal`):**
+- **Primary Full Dialogs (`hubModal`, `boardModal`, `activityModal`):**
   - Draw a rounded focus-colored border (`╭─╮│╰─╯`, `pal.Focus` on `boxBg`, matching `SPACES`, `FILES`, and `CHANGES` in mobile mode) whenever `box.Dx() >= 6 && box.Dy() >= 6` (`drawModalFramedBox` / `modalFramedInnerRect`).
   - Degrade to borderless fill only on ultra-tiny viewports (`box.Dx() < 6 || box.Dy() < 6`, e.g., `40x5`, `60x6`) so content remains visible with zero panics.
 - **Compact Utility Modals (`launcherModal`, `machinesModal`, `renameModal`):**
   - Desktop: rounded muted border (`borderFg` on `boxBg`).
   - Mobile: edge-to-edge above the bottom menu bar with a 1-row blank bottom breathing spacer (`modalInnerRect`) when `box.Dy() >= 7`.
+- **Confirmation Modal (`confirmModal`):**
+  - Compact centered card on **both** Desktop and Mobile (up to `58` cols × `8` rows, taller when wrapped summary text needs more rows, clamped inside the area above the mobile bottom menu bar; never stretched full-height on mobile), rounded muted border when space permits, degrading cleanly on tiny viewports (`40x5`, `60x6`).
+  - Omits the bottom modal status bar; right-aligned `" Cancel "` and `" Confirm/y "` pills sit at `inner.Max.Y - 1` flush with `inner.Max.X - 1`.
 - **Floating Overlays (`scrollSearchModal`):**
   - Non-dimming 1-row bar anchored to top or bottom of the active pane so underlying matches stay visible.
 
@@ -33,14 +36,14 @@ Canonical visual, layout, interaction, and accessibility standard for every moda
 Every modal uses a single consistent padding grid inside `inner`:
 
 ### 2.1 Horizontal Padding (`padX = 1`)
-- **Outer content rail:** Every element inside `inner` — Header title/tabs, `Esc` pill, Search/Filter bar, Body (`Kanban` columns, `Accordion` rows, list highlight span, scrollbars), and Status bar — aligns cleanly to **`[inner.Min.X + 1 .. inner.Max.X - 1)`** (a uniform **1-column horizontal margin** inside the dialog border).
+- **Outer content rail:** Every element inside `inner` — Header title/tabs, `" x "` close pill, Search/Filter bar, Body (`Kanban` columns, `Accordion` rows, list highlight span, scrollbars), and Status bar — aligns cleanly to **`[inner.Min.X + 1 .. inner.Max.X - 1)`** (a uniform **1-column horizontal margin** inside the dialog border).
 - **Inner row padding:** Inside the `[inner.Min.X + 1 .. inner.Max.X - 1)` rail (or inside each Kanban column `[col.Min.X .. col.Max.X)`):
   - Text starts **1 column inside** the highlight/column edge (`rail.Min.X + 1`, i.e., `inner.Min.X + 2` for single-column modals; `col.Min.X + 1` for Kanban column headers) and leaves **1 column** on the right (`rail.Max.X - 1`) so text never touches the highlight edge or scrollbar.
 
 ### 2.2 Vertical Rhythm & Spacers (`padY = 1`)
 1. **Header Row (`inner.Min.Y`):** Full-width `headerBg` strip.
    - Left title / tab strip starts at `inner.Min.X + 1`.
-   - Right close pill `" Esc "` ends at `inner.Max.X - 1` (clickable to dismiss when not capturing).
+   - Right close pill `" x "` (borderless, subtle pale pastel-red tint from `headerBg` toward `pal.Red`, `>= 4.5:1` contrast across all 13 themes) ends at `inner.Max.X - 1` (clickable to dismiss when not capturing).
 2. **Header Breathing Spacer (`inner.Min.Y + 1`):** 1-row blank spacer below the header / tab bar (above the Search bar or body) when vertical space permits (`inner.Dy() >= 7` for hub tabs; `inner.Dy() >= 8` for Board).
 3. **Always-Visible Search Bar (searchable modals):**
    - Aligned strictly to `[inner.Min.X + 1 .. inner.Max.X - 1)`.
@@ -64,7 +67,7 @@ Every modal uses a single consistent padding grid inside `inner`:
 - **Non-First Grouped Sections:** Separated from the preceding section by a **1-row non-selectable blank spacer** above the section header (in `Search` between `SESSIONS` and `ACTIONS`, in `SPACES` above `OTHERS`, and in `HERD` above non-first `AGENTS`/`TERMINALS` groups).
 
 ### 3.2 Active Row Highlight Alignment
-- In single-column modals (`hubModal` tabs, `boardModal` Mobile Accordion), the active row highlight (`cursorBg`) spans strictly across the content rail: **`[inner.Min.X + 1 .. min(inner.Max.X - 1, content.Max.X))`** (left edge of header title / first tab to right edge of `Esc`, clamped before any vertical scrollbar), leaving `rowBg` on the 1-col outer margins.
+- In single-column modals (`hubModal` tabs, `boardModal` Mobile Accordion), the active row highlight (`cursorBg`) spans strictly across the content rail: **`[inner.Min.X + 1 .. min(inner.Max.X - 1, content.Max.X))`** (left edge of header title / first tab to right edge of `" x "`, clamped before any vertical scrollbar), leaving `rowBg` on the 1-col outer margins.
 
 ---
 

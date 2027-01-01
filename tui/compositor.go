@@ -33,6 +33,7 @@ type outerCompositor struct {
 	uiDirty           bool
 	lastRenderAt      time.Time
 	caps              outerCaps
+	notifier          hostNotifier
 }
 
 func (c *outerCompositor) cellPixels() (w, h uint32) {

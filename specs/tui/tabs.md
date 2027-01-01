@@ -1,6 +1,6 @@
 # TUI Tabbed Modal Specification
 
-Canonical specification for **tabbed modals** in **ship** (currently `hubModal`: `[ Search ] [ Keybinds ] [ Settings ]`, and any future multi-tab modal). Inherits all base rules from [`specs/tui/modal.md`](./modal.md).
+Canonical specification for **tabbed modals** in **ship** (`hubModal`: `[ Search ] [ Keybinds ] [ Settings ]`, `activityModal`: `[ Notifications ] [ Errors ]`, and any future multi-tab modal). Inherits all base rules from [`specs/tui/modal.md`](./modal.md).
 
 ---
 
@@ -13,7 +13,7 @@ Canonical specification for **tabbed modals** in **ship** (currently `hubModal`:
   - Active tab uses `activeBg` (`pal.Focus`) + `activeFg` (`>= 4.5` contrast) + `AttrBold`.
   - Inactive tabs use `headerMutedFg` on `headerBg` (`>= 3.0` contrast).
   - Clicking any tab switches immediately (suppressed while an inline key capture is active).
-- **Close Pill:** `" Esc "` right-aligned ending at `inner.Max.X - 1` (`cx = bar.Max.X - cw - 1`) whenever at least 10 columns remain after the last tab; clicking closes the modal (suppressed during capture).
+- **Close Pill:** Borderless `" x "` pill (`modalCloseLabel`, subtle pale pastel-red tint from `headerBg` toward `pal.Red`, `>= 4.5:1` contrast across all 13 themes) right-aligned ending at `inner.Max.X - 1` (`cx = bar.Max.X - cw - 1`) whenever at least 10 columns remain after the last tab; clicking closes the modal (suppressed during capture).
 
 ---
 
@@ -21,7 +21,7 @@ Canonical specification for **tabbed modals** in **ship** (currently `hubModal`:
 
 - Tabbed modals compute their row highlight span via `hubTabsSpan(inner)`:
   - `hlMinX = inner.Min.X + 1` (left edge of the first tab).
-  - `hlMaxX = max(hlMinX, inner.Max.X - 1)` (right edge of `Esc`).
+  - `hlMaxX = max(hlMinX, inner.Max.X - 1)` (right edge of `" x "`).
 - Every tab's active row highlight (`cursorBg`) spans strictly `[hlMinX .. min(hlMaxX, content.Max.X))` with `rowBg` outside and per-cell contrast split on both sides of `hlMaxX`.
 
 ---
@@ -44,10 +44,10 @@ Canonical specification for **tabbed modals** in **ship** (currently `hubModal`:
   - `Alt+1` .. `Alt+N`: jump directly to tab `1..N`.
   - `Tab` / `Shift+Tab`:
     - On Desktop/Tablet: cycle forward / backward across the dialog's tabs (wrapping around) when the active tab does not consume `Tab` for inline form navigation.
-    - On Mobile: flow through the tabs in order (`Search → Keybinds → Settings`) and continue seamlessly into the adjacent mobile bottom-bar destination (`Tab` from the last tab closes the dialog and focuses `FILES`; `Shift+Tab` from the first tab closes the dialog and opens `AGENTS`).
+    - On Mobile: `hubModal` (anchored to the `[SEARCH]` bottom-bar pill) flows through its tabs (`Search → Keybinds → Settings`) and continues into the adjacent mobile bottom-bar destination (`Tab` from the last tab closes the dialog and focuses `FILES`; `Shift+Tab` from the first tab closes the dialog and opens `AGENTS`). Non-bottom-bar tabbed modals such as `activityModal` keep `Tab`/`Shift+Tab` self-contained (wrapping across their own tabs), while tapping any mobile bottom-bar pill dismisses them cleanly.
 - **On Every Tab Switch (`switchTab`):**
   1. Clear `a.input.drag = dragLatch{}` so no held mouse drag leaks into the new tab.
   2. Cancel transient sub-modes on the leaving tab (key capture, pending conflict banner, confirmation prompts, active filter typing).
   3. Refresh the destination tab's live dataset before rendering.
 - **Paste Routing:** `HandlePaste` delegates strictly to the active tab (sanitized, bounded rune cap, never leaking across tabs).
-- **Capture Guard:** Expose `isCapturing() bool` so backdrop clicks, tab switches, `Esc` pill clicks, and mobile bottom-bar taps cannot interrupt an in-progress key-chord capture.
+- **Capture Guard:** Expose `isCapturing() bool` so backdrop clicks, tab switches, `" x "` pill clicks, and mobile bottom-bar taps cannot interrupt an in-progress key-chord capture.

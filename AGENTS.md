@@ -8,6 +8,7 @@ Guide for coding agents contributing to **ship** v2 (`module github.com/jmmarana
 
 - **Never edit an approved artifact or plan:** Once the user approves a plan or artifact, do **not** call `edit_file` or `write_file` on that artifact file in the artifact directory (`<appDataDir>/brain/<conversation-id>/...`). Editing an approved artifact triggers a feedback/permission dialog that blocks incoming inter-agent messages (`hc send`) and stalls the workflow. Record any approved decisions in repo files (e.g. `plans/<milestone>/plan.md` or `specs/`) instead, leaving the approved artifact untouched.
 - **Role separation:** Keep clear separation between coordination/planning, implementation/builds/tests, and independent adversarial review. The reviewer (`t9v`) is authorized to create or update `*_test.go` unit and E2E tests directly during review to lock down edge cases and regressions, reporting those test changes alongside its review findings; production non-test code stays with the implementer (`t9s`). Do not commit until the reviewer reports `LGTM` and the user directs the commit.
+- **Pre-review local build & install:** Whenever asking the user to review a build, rebuild with `mise exec -- task build`, atomically update the user's local binary (`~/.local/bin/ship` via `install -m 0755 bin/ship2 ~/.local/bin/ship.tmp && mv -f ~/.local/bin/ship.tmp ~/.local/bin/ship`, or `mise exec -- task install`), and report `ship --version`. Official release builds (`.github/workflows/release.yml`) report the release version tag; local source builds must report the git-described / dirty source version (including `-dirty` when the working tree has uncommitted changes).
 - **Keep code, comments, commit messages, and documentation professional and persona-free.**
 
 ---
@@ -21,7 +22,7 @@ Guide for coding agents contributing to **ship** v2 (`module github.com/jmmarana
 - `tui/` — Single-writer `ultraviolet` TUI shell (`App` decomposed across `loopQueue`, `timerBank`, `outerCompositor`, `coreSync`, `panelState`, `drawerState`, `inputState`), Bento card chrome, `SPACES`/`HERD`/`FILES`/`CHANGES` panels, `HitMap` mouse router, and Kitty graphics compositor.
 - `toml/` — TOML config persistence, keybindings, built-in & Omarchy live themes.
 - `cmd/ship/` — Binary entrypoint (`bin/ship2`) and `//go:build e2e` headless Sway + Ghostty E2E tests.
-- `specs/` & `plans/` — Milestone specifications (`000`–`005` implemented; `006`–`007` planned), canonical TUI design specs (`specs/tui/modal.md`, `specs/tui/tabs.md`), architecture diagrams, and implementation plans.
+- `specs/` & `plans/` — Milestone specifications (`000`–`007` implemented; `008`–`009` in progress), canonical TUI design specs (`specs/tui/*.md`), architecture diagrams, and implementation plans.
 - `arch_test.go` — Stdlib AST budget gate enforced by `task layout:check`.
 
 ---
@@ -48,8 +49,11 @@ All canonical TUI design specifications under `specs/tui/` double as evaluable c
 Use `mise exec --` for pinned toolchains (`go`, `task`, `golangci-lint`, `govulncheck`):
 
 ```sh
-# Local binary build (do NOT commit bin/ship2)
+# Local binary build with source/dirty version stamping (do NOT commit bin/ship2)
 mise exec -- task build
+
+# Atomically install local build to ~/.local/bin/ship for user review
+mise exec -- task install
 
 # Full pre-review / pre-commit gate (fmt, layout/AST budgets, vet, lint, gosec, bidichk, govulncheck, race tests, cross-builds)
 mise exec -- task check
@@ -82,7 +86,7 @@ mise exec -- task test:e2e
 
 ## Session Isolation & Git Conventions
 
-- **Never touch live sessions or real `~/`:** All live `herdr-core`, Ghostty, and `terminal-browser` tests must use an isolated temporary `HC_SESSION` (never `default`, `ship-v2`, or `ship-v2-dev`), private `HOME`, private `XDG_RUNTIME_DIR`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME`/`XDG_CACHE_HOME`, and clean up every spawned process/daemon and `/dev/shm` object on teardown.
+- **Never touch live sessions or real `~/` in tests or probes:** All live `herdr-core`, Ghostty, and `terminal-browser` tests must use an isolated temporary `HC_SESSION` (never `default`, `ship-v2`, or `ship-v2-dev`), private `HOME`, private `XDG_RUNTIME_DIR`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME`/`XDG_CACHE_HOME`, and clean up every spawned process/daemon and `/dev/shm` object on teardown. *(Explicit exception: updating `~/.local/bin/ship` via `mise exec -- task install` when explicitly handing off a verified build for live user review per the Pre-review local build & install rule above — never during automated tests.)*
 - **Signed commits:** Use Conventional Commit prefixes and signed commits (`git commit -S`). Never commit `bin/ship2` or temporary binaries (e.g. `vt.test`). Never `git push` unless explicitly ordered.
 - **Keep specs in sync:** Update the relevant `specs/` files whenever behavior, protocol handling, or public APIs change.
 - **GitHub Actions hardening:** Pin every `uses:` reference in `.github/workflows/` to a full 40-char commit SHA with a version comment, set `persist-credentials: false` on every `actions/checkout`, declare top-level `permissions: {}` with minimal job-level permissions, and pass `${{ ... }}` values via `env:` instead of interpolating them into shell strings.

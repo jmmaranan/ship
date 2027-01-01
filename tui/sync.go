@@ -13,6 +13,13 @@ import (
 
 const maxDocConflictRetries = 3
 
+type agentNotifState struct {
+	state   string
+	turn    uint64
+	msg     string
+	lastKey string
+}
+
 // coreSync owns herdr-core RPC synchronization, event subscription, reconnect
 // loops, CAS layout document persistence with backoff, label/seen dedup, and
 // terminal lifecycle/attachment reconciliation.
@@ -35,6 +42,7 @@ type coreSync struct {
 	labelSyncInFlight   map[string]bool
 	labelSyncSent       map[string]string
 	seenSentTurn        map[string]uint64
+	prevAgentState      map[string]agentNotifState
 	inFlightSpaceSpawns map[string]int
 	pendingSpawns       []pendingSpawn
 	hadSpaces           bool
@@ -64,6 +72,7 @@ func newCoreSync(app *App, client ship.CoreClient) coreSync {
 		labelSyncInFlight:   make(map[string]bool),
 		labelSyncSent:       make(map[string]string),
 		seenSentTurn:        make(map[string]uint64),
+		prevAgentState:      make(map[string]agentNotifState),
 		inFlightSpaceSpawns: make(map[string]int),
 	}
 }
@@ -92,6 +101,7 @@ func (s *coreSync) startBootstrap() {
 			s.reconnecting = false
 			s.evStream = es
 			a.session.ApplyInitial(initSeq, initTerms)
+			s.seedAgentNotifState()
 			s.fetchMachines()
 			s.fetchDoc("")
 			s.reconcileAttachments()
@@ -142,7 +152,7 @@ func (s *coreSync) handleCoreDisconnect(err error) {
 		return
 	}
 	s.reconnecting = true
-	a.showToastNow("herdr-core disconnected; reconnecting…", true)
+	a.activity.recordErrorAndToast("core.disconnect", "herdr-core disconnected; reconnecting…", err, "", a.showToastNow)
 	a.loop.spawnBG(func(ctx context.Context) {
 		s.runReconnectLoop(ctx)
 	})
@@ -200,7 +210,7 @@ func (s *coreSync) applyCoreEvent(ev *ship.Event) {
 	}
 	notices, err := a.session.ApplyEvent(ev)
 	if err != nil {
-		a.showToastNow(fmt.Sprintf("Event error: %v", err), true)
+		a.activity.recordErrorAndToast("event", fmt.Sprintf("Event error: %v", err), err, ev.Terminal, a.showToastNow)
 		return
 	}
 	s.maybeFetchLatePeer(ev)
@@ -213,8 +223,11 @@ func (s *coreSync) applyCoreEvent(ev *ship.Event) {
 			s.fetchDoc(n.Machine)
 		}
 	}
-	if ev.Method == "event" {
-		s.handleCoreTerminalEvent(ev)
+	switch ev.Method {
+	case eventMethodEvent:
+		s.dispatchCoreTerminalEvent(ev)
+	case "missed":
+		s.checkAllAgentTransitions()
 	}
 	s.reconcileAttachments()
 	if checkLayout && activeTileLayoutKey(a) != beforeLayout {
@@ -222,6 +235,13 @@ func (s *coreSync) applyCoreEvent(ev *ship.Event) {
 	}
 	a.syncTimers()
 	a.loop.markFrameDirty()
+}
+
+func (s *coreSync) dispatchCoreTerminalEvent(ev *ship.Event) {
+	s.handleCoreTerminalEvent(ev)
+	if ev.Terminal != "" && ev.Type != eventTypeRemoved {
+		s.checkAgentTransition(ev.Terminal)
+	}
 }
 
 func (s *coreSync) maybeFetchLatePeer(ev *ship.Event) {
@@ -257,6 +277,7 @@ func (s *coreSync) handleCoreTerminalEvent(ev *ship.Event) {
 	case "finished":
 		s.handleTerminalFinished(ev.Terminal)
 	case eventTypeRemoved:
+		delete(s.prevAgentState, ev.Terminal)
 		s.dropPendingSpawn(ev.Terminal)
 		if m, _ := ship.SplitAddr(ev.Terminal); m != "" {
 			s.fetchMachines()
@@ -388,7 +409,7 @@ func (s *coreSync) handleDocGetFailure(machine string, err error) {
 	s.docGetRetryAt[machine] = time.Now().Add(delay)
 	if !s.docGetToasted[machine] {
 		s.docGetToasted[machine] = true
-		s.app.showToastNow(fmt.Sprintf("DocGet %q failed: %v (retrying)", machine, err), true)
+		s.app.activity.recordErrorAndToast("doc.get", fmt.Sprintf("DocGet %q failed: %v (retrying)", machine, err), err, "", s.app.showToastNow)
 	}
 	s.app.timers.armDocGet(delay)
 }
@@ -417,7 +438,7 @@ func (s *coreSync) applyFetchedDoc(machine string, snap ship.DocSnapshot) {
 	focused := a.session.ActiveTerminalAddr()
 	applied, err := a.session.ApplyRemoteDoc(machine, snap)
 	if err != nil {
-		a.showToastNow(fmt.Sprintf("Doc apply error: %v", err), true)
+		a.activity.recordErrorAndToast("doc.apply", fmt.Sprintf("Doc apply error: %v", err), err, "", a.showToastNow)
 		return
 	}
 	if applied && s.reapplyPendingSpawns(machine) {
@@ -628,7 +649,7 @@ func (s *coreSync) handleDocSaveFailure(machine string, saveGen uint64, err erro
 	s.docSaveRetryAt[machine] = time.Now().Add(delay)
 	if !s.docSaveToasted[machine] {
 		s.docSaveToasted[machine] = true
-		s.app.showToastNow(fmt.Sprintf("Doc save failed: %v (retrying)", err), true)
+		s.app.activity.recordErrorAndToast("doc.set", fmt.Sprintf("Doc save failed: %v (retrying)", err), err, "", s.app.showToastNow)
 	}
 	s.app.timers.armDocSave(delay)
 }
@@ -640,7 +661,12 @@ func (s *coreSync) handleDocConflict(machine string, saveGen uint64) {
 	if tries > maxDocConflictRetries {
 		a.session.AbortSave(machine, saveGen)
 		s.docConflictTries[machine] = 0
-		a.showToastNow("Layout sync conflict persisted after 3 retries", true)
+		a.activity.recordErrorAndToast("doc.set", "Layout sync conflict persisted after 3 retries", &ship.Error{
+			Kind:    ship.ErrConflict,
+			Op:      "doc.set",
+			Message: "version mismatch after 3 retries",
+			Hint:    "Refetching latest layout from herdr-core",
+		}, "", a.showToastNow)
 		return
 	}
 	docName := a.session.DocName()
@@ -650,13 +676,13 @@ func (s *coreSync) handleDocConflict(machine string, saveGen uint64) {
 		a.loop.post(func() { //nolint:contextcheck // single-writer loop dispatches RPCs on App's bgCtx
 			if err != nil {
 				a.session.AbortSave(machine, saveGen)
-				a.showToastNow(fmt.Sprintf("Conflict refetch failed: %v", err), true)
+				a.activity.recordErrorAndToast("doc.get", fmt.Sprintf("Conflict refetch failed: %v", err), err, "", a.showToastNow)
 				return
 			}
 			beforeLayout := activeTileLayoutKey(a)
 			focused := a.session.ActiveTerminalAddr()
 			if err := a.session.ForceApplyRemoteDoc(machine, snap); err != nil {
-				a.showToastNow(fmt.Sprintf("ForceApplyRemoteDoc failed: %v", err), true)
+				a.activity.recordErrorAndToast("doc.apply", fmt.Sprintf("ForceApplyRemoteDoc failed: %v", err), err, "", a.showToastNow)
 				return
 			}
 			if s.reapplyPendingSpawns(machine) {
