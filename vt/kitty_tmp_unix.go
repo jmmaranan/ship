@@ -18,23 +18,9 @@ func readAndUnlinkTempImage(dir, base string, offset, size int, maxBytes int64) 
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	f, err := root.OpenFile(base, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	f, info, err := openVerifiedTempFile(root, base)
 	if err != nil {
 		return nil, err
-	}
-	info, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		_ = f.Close()
-		return nil, errors.New("temp file is not regular")
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(st.Uid) != os.Getuid() {
-		_ = f.Close()
-		return nil, errors.New("temp file owned by different uid")
 	}
 	defer func() { _ = root.Remove(base) }()
 	defer func() { _ = f.Close() }()
@@ -57,4 +43,33 @@ func readAndUnlinkTempImage(dir, base string, offset, size int, maxBytes int64) 
 		return nil, errors.New("temp file exceeds max size")
 	}
 	return io.ReadAll(io.LimitReader(f, limit))
+}
+
+func openVerifiedTempFile(root *os.Root, base string) (*os.File, os.FileInfo, error) {
+	lstatInfo, err := root.Lstat(base)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !lstatInfo.Mode().IsRegular() {
+		return nil, nil, errors.New("temp file is not regular")
+	}
+	f, err := root.OpenFile(base, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(lstatInfo, info) {
+		_ = f.Close()
+		return nil, nil, errors.New("temp file replaced or not regular")
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != os.Getuid() {
+		_ = f.Close()
+		return nil, nil, errors.New("temp file owned by different uid")
+	}
+	return f, info, nil
 }

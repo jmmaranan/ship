@@ -325,7 +325,7 @@ COMP_CWORD=3
 _ship_completions
 printf 'A:%s\n' "${COMPREPLY[@]}"
 `
-	runBashCheck(t, stubA, marker, []string{"A:main", "A:split-work"}, []string{"BAD_KIND", "A:split\n"})
+	runBashCheck(t, stubA, marker, []string{`A:\$\(touch`, "A:main", "A:split-work"}, []string{"BAD_KIND", "A:split\n"})
 
 	// Case B: "ship focus ws:sp<Tab>" splits COMP_WORDS=(ship focus ws : sp)
 	stubB := `ship() {

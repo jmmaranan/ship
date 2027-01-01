@@ -246,6 +246,13 @@ func (d *diffReviewState) headerPills(mode diffPillMode) []viewerPill {
 			pills = append(pills, viewerPill{label: pillLabel(" Clear ", "Clear", mode), onClick: func(_, _ int) { d.app.panels.drawer.clearAllReviewComments() }})
 		}
 	}
+	if !d.app.isMobile() {
+		pills = append(pills, viewerPill{
+			label:   drawerZoomPillLabel(d.app.cfg.IconStyle, mode == pillCompact),
+			active:  d.app.panels.drawerZoomed,
+			onClick: func(_, _ int) { d.app.panels.drawer.toggleZoom() },
+		})
+	}
 	return pills
 }
 

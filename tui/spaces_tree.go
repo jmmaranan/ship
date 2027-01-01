@@ -649,7 +649,7 @@ func (s *spacesTreeState) handleKey(k uv.Key) {
 	}
 	cur := s.syncCursor(rows)
 	row := &rows[cur]
-	if k.Text == "*" || k.ShiftedCode == '*' || k.Code == '*' {
+	if k.Text == "*" || (k.Mod.Contains(uv.ModShift) && k.ShiftedCode == '*') || k.Code == '*' {
 		s.togglePinRow(rows, row)
 		return
 	}

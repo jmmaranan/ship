@@ -250,6 +250,9 @@ func (c *outerCompositor) updateMouseMode() {
 
 func (c *outerCompositor) updateKeyboardMode() {
 	wantFlags := 0
+	if c.app.panels.focus != panelNone || len(c.app.input.modals) > 0 || c.app.input.suppressRepeatCode != 0 {
+		wantFlags |= ansi.KittyReportEventTypes
+	}
 	if rt := c.app.activeRuntime(); rt != nil {
 		kf, _ := rt.vt.KeyboardState()
 		if kf&ansi.KittyReportEventTypes != 0 {
@@ -270,6 +273,9 @@ func (c *outerCompositor) updateKeyboardMode() {
 		ReportAllKeysAsEscapeCodes: wantFlags&ansi.KittyReportAllKeysAsEscapeCodes != 0,
 		ReportAssociatedText:       wantFlags&ansi.KittyReportAssociatedKeys != 0,
 	})
+	if wantFlags&ansi.KittyReportEventTypes != 0 && !c.app.input.sawRelease {
+		_, _ = c.scr.WriteString(ansi.RequestKittyKeyboard)
+	}
 }
 
 func (c *outerCompositor) emitOSC52(text string) {
@@ -285,8 +291,13 @@ func (c *outerCompositor) renderFrame() {
 	full := uv.Rect(0, 0, c.width, c.height)
 	fillRect(c.scr, full, uv.Style{Bg: a.theme.CanvasBg})
 
-	layout := a.currentBentoLayout()
+	wasZoomed := a.panels.drawerZoomed
 	a.panels.reconcileFocus()
+	if wasZoomed && !a.panels.drawerZoomed {
+		c.gfxNeedsRehydrate = true
+		a.syncPaneSizes()
+	}
+	layout := a.currentBentoLayout()
 	var visPanes []visiblePanePlacement
 	var cur *uv.Cursor
 	if layout.mobile {
@@ -328,7 +339,11 @@ func (c *outerCompositor) drawDesktopBody(layout *bentoLayout, hits *HitMap) (vi
 		a.panels.drawSidebar(c.scr, layout.side, layout.sideGap, hits)
 	}
 	c.drawTabBar(c.scr, layout.tabBar, hits)
-	visPanes, cur = c.drawPaneLayer(c.scr, layout.panes, hits)
+	if layout.panes.Empty() {
+		updateRuntimeVisibility(a.runtimes, nil)
+	} else {
+		visPanes, cur = c.drawPaneLayer(c.scr, layout.panes, hits)
+	}
 	if !layout.drawer.Empty() {
 		a.panels.drawer.maybeRefresh()
 		a.panels.drawer.drawDrawer(c.scr, layout.drawer, layout.drawerGap, hits)

@@ -15,6 +15,7 @@ type StatusSnapshot struct {
 	ActiveNodeID   string `json:"active_node_id"`
 	ActiveTerminal string `json:"active_terminal"`
 	Zoomed         bool   `json:"zoomed"`
+	DrawerZoomed   bool   `json:"drawer_zoomed,omitempty"`
 	SidebarVisible bool   `json:"sidebar_visible"`
 	Theme          string `json:"theme"`
 	SpaceCount     int    `json:"space_count"`
@@ -52,7 +53,12 @@ func (a *App) Execute(ctx context.Context, req ship.ControlRequest) (any, error)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-a.loop.done:
-		return nil, &ship.Error{Kind: ship.ErrUnavailable, Op: opExecute, Message: msgAppExited}
+		select {
+		case r := <-ch:
+			return r.val, r.err
+		default:
+			return nil, &ship.Error{Kind: ship.ErrUnavailable, Op: opExecute, Message: msgAppExited}
+		}
 	case r := <-ch:
 		return r.val, r.err
 	}
@@ -113,6 +119,7 @@ func (a *App) statusSnapshot() StatusSnapshot {
 		ActiveNodeID:   nodeID,
 		ActiveTerminal: activeTerm,
 		Zoomed:         a.session.IsZoomed(),
+		DrawerZoomed:   a.panels.drawerZoomed,
 		SidebarVisible: a.cfg.SidebarVisible,
 		Theme:          a.pal.Name,
 		SpaceCount:     len(a.panels.sidebarSpacesList()),

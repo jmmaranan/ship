@@ -1,10 +1,13 @@
 package vt
 
 import (
+	"bytes"
 	"regexp"
 	"strings"
 	"unicode"
 
+	"charm.land/cvt"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -384,6 +387,10 @@ func (p *PaneVT) ensureSearchCacheLocked(query string) []SearchMatch {
 	if p.search.gen == gen && p.search.query == lower {
 		return p.search.matches
 	}
+	if !emuMaybeContainsASCIIFold(p.emu, lower) {
+		p.search = searchCache{gen: gen, query: lower, matches: nil}
+		return nil
+	}
 	re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(query))
 	if err != nil {
 		return nil
@@ -404,4 +411,117 @@ func (p *PaneVT) ensureSearchCacheLocked(query string) []SearchMatch {
 	}
 	p.search = searchCache{gen: gen, query: lower, matches: matches}
 	return matches
+}
+
+type asciiFoldScan struct {
+	needle          []byte
+	needUnicodeFold bool
+	rowBuf          []byte
+	overlap         []byte
+}
+
+// emuMaybeContainsASCIIFold performs a fast zero-regex pre-check over
+// scrollback and screen rows so large non-matching histories avoid regexp work.
+// It returns true conservatively whenever non-ASCII or long wrapped queries
+// could cross multiple rows.
+func emuMaybeContainsASCIIFold(emu *cvt.Emulator, lower string) bool {
+	if lower == "" || len(lower) > 64 || len(lower) >= max(1, emu.Width()) {
+		return true
+	}
+	for i := 0; i < len(lower); i++ {
+		if lower[i] >= 0x80 {
+			return true
+		}
+	}
+	sc := asciiFoldScan{
+		needle:          []byte(lower),
+		needUnicodeFold: strings.ContainsAny(lower, "ks"),
+	}
+	if !emu.IsAltScreen() {
+		sb := emu.Scrollback()
+		sbLen := sb.Len()
+		for y := range sbLen {
+			if sc.matchLine(sb.Line(y)) {
+				return true
+			}
+		}
+	}
+	h := emu.Height()
+	w := emu.Width()
+	for y := range h {
+		if sc.matchScreenRow(emu, y, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func (sc *asciiFoldScan) matchScreenRow(emu *cvt.Emulator, y, w int) bool {
+	buf := sc.rowBuf[:0]
+	buf = append(buf, sc.overlap...)
+	for x := range w {
+		c := emu.CellAt(x, y)
+		if c == nil || c.Content == "" {
+			continue
+		}
+		if sc.needUnicodeFold && hasNonASCIIByte(c.Content) {
+			return true
+		}
+		buf = appendLowerASCII(buf, c.Content)
+	}
+	sc.rowBuf = buf
+	if bytes.Contains(buf, sc.needle) {
+		return true
+	}
+	sc.overlap = keepTail(sc.overlap[:0], buf, len(sc.needle)-1)
+	return false
+}
+
+func hasNonASCIIByte(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
+}
+
+func (sc *asciiFoldScan) matchLine(line uv.Line) bool {
+	buf := sc.rowBuf[:0]
+	buf = append(buf, sc.overlap...)
+	for i := range line {
+		if line[i].Content != "" {
+			if sc.needUnicodeFold && hasNonASCIIByte(line[i].Content) {
+				return true
+			}
+			buf = appendLowerASCII(buf, line[i].Content)
+		}
+	}
+	sc.rowBuf = buf
+	if bytes.Contains(buf, sc.needle) {
+		return true
+	}
+	sc.overlap = keepTail(sc.overlap[:0], buf, len(sc.needle)-1)
+	return false
+}
+
+func appendLowerASCII(dst []byte, s string) []byte {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		dst = append(dst, b)
+	}
+	return dst
+}
+
+func keepTail(dst, src []byte, n int) []byte {
+	if n <= 0 || len(src) == 0 {
+		return dst[:0]
+	}
+	if len(src) > n {
+		src = src[len(src)-n:]
+	}
+	return append(dst[:0], src...)
 }

@@ -55,7 +55,7 @@ func (kb *hubKeybindsTab) refresh(a *App) {
 		meta := actionMetaFor(name)
 		matched := kb.bindingsForAction(a.cfg.Keybinds, name)
 		defChords := kb.chordsForAction(defaults, name)
-		if len(matched) == 0 {
+		if len(matched) == 0 && !hasParameterizedDefault(defaults, name) {
 			total++
 			hay := name + " " + meta.category + " " + meta.desc + " unbound"
 			if _, ok := fuzzyMatch(q, hay); ok {
@@ -83,12 +83,52 @@ func (kb *hubKeybindsTab) refresh(a *App) {
 				custom:   !hasMatchingDefault(defaults, name, b.Key, b.Args),
 			})
 		}
+		rows, total = appendUnboundParameterizedDefaults(rows, total, defaults, matched, &meta, q)
 	}
 	kb.rows = rows
 	kb.totalCount = total
 	if kb.cursor >= len(kb.rows) {
 		kb.cursor = max(0, len(kb.rows)-1)
 	}
+}
+
+func appendUnboundParameterizedDefaults(rows []keybindRow, total int, defaults, matched []ship.Keybind, meta *actionMeta, q string) (out []keybindRow, nextTotal int) {
+	for _, d := range defaults {
+		if d.Action != meta.name || len(d.Args) == 0 || hasBindingForArgs(matched, d.Args) {
+			continue
+		}
+		total++
+		argsTxt := formatKeybindArgs(d.Args)
+		hay := meta.name + " " + meta.category + " " + meta.desc + " " + argsTxt + " unbound"
+		if _, ok := fuzzyMatch(q, hay); ok {
+			rows = append(rows, keybindRow{
+				action:   meta.name,
+				category: meta.category,
+				args:     maps.Clone(d.Args),
+				argsText: argsTxt,
+				custom:   true,
+			})
+		}
+	}
+	return rows, total
+}
+
+func hasParameterizedDefault(defs []ship.Keybind, action string) bool {
+	for _, d := range defs {
+		if d.Action == action && len(d.Args) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func hasBindingForArgs(binds []ship.Keybind, args map[string]string) bool {
+	for _, b := range binds {
+		if maps.Equal(b.Args, args) {
+			return true
+		}
+	}
+	return false
 }
 
 func (kb *hubKeybindsTab) bindingsForAction(binds []ship.Keybind, action string) []ship.Keybind {
@@ -534,6 +574,12 @@ func (kb *hubKeybindsTab) applyChord(a *App, row *keybindRow, chord string) {
 		a.showToastNow(fmt.Sprintf("Bound %s → %s", chord, row.action), false)
 	}
 	kb.refresh(a)
+	for i := range kb.rows {
+		if kb.rows[i].action == row.action && kb.rows[i].chord == chord && maps.Equal(kb.rows[i].args, row.args) {
+			kb.cursor = i
+			break
+		}
+	}
 }
 
 func (kb *hubKeybindsTab) unbindSelected(a *App) {

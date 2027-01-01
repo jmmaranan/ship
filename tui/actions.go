@@ -85,6 +85,8 @@ func (a *App) dispatchPanelAction(action string, args map[string]any) (any, bool
 	case actToggleDrawer:
 		a.actionToggleDrawer()
 		return map[string]any{respDrawerOpen: a.panels.drawerOpen}, true
+	case actToggleDrawerZoom:
+		return map[string]any{respDrawerZoomed: a.panels.drawer.toggleZoom()}, true
 	case "focus_drawer":
 		a.panels.actionFocusDrawer(args)
 		return map[string]any{"ok": true}, true
@@ -145,12 +147,15 @@ func (a *App) handleSpaceAction(action string, args map[string]any) {
 		a.sync.actionNewSpace()
 	case actPrevSpace:
 		a.panels.focus = panelNone
+		a.panels.drawer.clearZoom()
 		a.cycleSpace(-1)
 	case actNextSpace:
 		a.panels.focus = panelNone
+		a.panels.drawer.clearZoom()
 		a.cycleSpace(1)
 	case actSelectSpace:
 		a.panels.focus = panelNone
+		a.panels.drawer.clearZoom()
 		a.actionSelectSpace(argString(args, "machine"), argString(args, "space_id"))
 	case actDeleteSpace:
 		a.input.requestDeleteActiveSpace()
@@ -174,12 +179,15 @@ func (a *App) handleTabAction(action string, args map[string]any) {
 		a.sync.actionNewTab()
 	case actNextTab:
 		a.panels.focus = panelNone
+		a.panels.drawer.clearZoom()
 		a.cycleTab(1)
 	case actPrevTab:
 		a.panels.focus = panelNone
+		a.panels.drawer.clearZoom()
 		a.cycleTab(-1)
 	case actSelectTab:
 		a.panels.focus = panelNone
+		a.panels.drawer.clearZoom()
 		a.actionSelectTabByArg(args)
 	case actCloseTab:
 		if a.isMobile() && a.panels.focus != panelNone {
@@ -201,8 +209,7 @@ func (a *App) dispatchFocusAndPaneAction(action string, args map[string]any) (an
 	}
 	switch action {
 	case "toggle_zoom":
-		a.session.ToggleZoom()
-		a.syncPaneSizes()
+		a.panels.drawer.handleToggleZoomAction()
 	case "equalize_panes":
 		a.session.EqualizeActiveTab()
 		a.syncPaneSizes()
@@ -328,7 +335,11 @@ func (a *App) actionToggleSidebar() {
 		a.panels.toggleMobilePanel(panelSpaces)
 		return
 	}
-	a.cfg.SidebarVisible = !a.cfg.SidebarVisible
+	a.cfg.SidebarVisible = a.panels.drawerZoomed || !a.cfg.SidebarVisible
+	if a.panels.drawerZoomed {
+		a.panels.drawerZoomed = false
+		a.comp.gfxNeedsRehydrate = true
+	}
 	a.panels.reconcileFocus()
 	a.syncPaneSizes()
 	a.loop.markFrameDirty()
@@ -343,6 +354,9 @@ func (a *App) actionToggleDrawer() {
 	if a.panels.drawerOpen {
 		a.panels.drawer.loaded = false // always show a fresh listing on open
 		a.panels.drawer.maybeRefresh()
+	} else {
+		a.panels.drawerZoomed = false
+		a.comp.gfxNeedsRehydrate = true
 	}
 	a.panels.reconcileFocus()
 	a.syncPaneSizes()
@@ -535,6 +549,7 @@ func (a *App) actionJumpAttention() {
 }
 
 func (a *App) focusOrMountTerminal(addr string) {
+	a.panels.drawer.clearZoom()
 	if a.session.FocusTerminal(addr) {
 		delete(a.sync.pendingCloses, addr)
 		a.sync.maybeAdvanceSeen(addr)
@@ -601,6 +616,7 @@ func selectMountSpaceID(doc *ship.LayoutDoc, activeMachine, activeSpaceID, targe
 }
 
 func (a *App) focusNodeByID(machine, nodeID string) {
+	a.panels.drawer.clearZoom()
 	md, ok := a.session.Doc(machine)
 	if !ok {
 		return

@@ -33,6 +33,7 @@ type panelState struct {
 	spacesFolded       bool
 	herdFolded         bool
 	drawerOpen         bool
+	drawerZoomed       bool
 	drawerWidth        int
 	filesFolded        bool
 	changesFolded      bool
@@ -142,6 +143,10 @@ func (p *panelState) reconcileFocus() {
 	wasMobile := p.lastMobile
 	p.lastMobile = layout.mobile
 	defer p.reconcileInlineEditing()
+	if (layout.mobile || !p.drawerOpen || p.focus == panelNone) && p.drawerZoomed {
+		p.drawerZoomed = false
+		p.app.comp.gfxNeedsRehydrate = true
+	}
 	if p.focus == panelNone {
 		return
 	}
@@ -196,6 +201,9 @@ func (p *panelState) focusPanel(id panelID) {
 	if id != p.focus {
 		p.stopInlineEditing()
 	}
+	if !isDrawerOrViewerPanel(id) && p.drawerZoomed {
+		p.drawer.clearZoom()
+	}
 	p.focus = id
 	if id == panelNone {
 		return
@@ -248,6 +256,7 @@ func (p *panelState) actionTogglePanel(target panelID) {
 
 func (p *panelState) toggleLeftSidebarPanel(target panelID) {
 	a := p.app
+	p.drawer.clearZoom()
 	if p.focus == target && p.isSidebarRendered() {
 		a.cfg.SidebarVisible = false
 		p.focus = panelNone
@@ -313,7 +322,10 @@ func (p *panelState) actionFocusSidebar(args map[string]any) {
 	}
 	if !p.app.cfg.SidebarVisible {
 		p.app.cfg.SidebarVisible = true
+		p.drawer.clearZoom()
 		p.app.syncPaneSizes()
+	} else if p.drawerZoomed {
+		p.drawer.clearZoom()
 	}
 	if !p.isSidebarRendered() {
 		p.reconcileFocus()
@@ -367,6 +379,7 @@ func (p *panelState) focusExplicitPanel(target panelID) {
 	case panelNone:
 		p.focus = panelNone
 	case panelSpaces, panelHerd:
+		p.drawer.clearZoom()
 		if !p.app.cfg.SidebarVisible {
 			p.app.cfg.SidebarVisible = true
 			p.app.syncPaneSizes()
@@ -570,29 +583,7 @@ func (p *panelState) handleKey(ev uv.KeyPressEvent) {
 }
 
 func (p *panelState) handleFoldedKey(k uv.Key) bool {
-	if p.app.isMobile() {
-		return false
-	}
-	folded := p.foldedPtr(p.focus)
-	if folded == nil || !*folded {
-		return false
-	}
-	switch k.Code {
-	case 'l', uv.KeyRight, 'j', uv.KeyDown, uv.KeyEnter:
-		*folded = false
-		if p.focus == panelFiles || p.focus == panelChanges {
-			p.drawer.scheduleAutoRefresh()
-		}
-	case 'n':
-		if p.focus == panelSpaces {
-			p.app.sync.actionNewSpace()
-		}
-	case 'r':
-		if p.focus == panelFiles || p.focus == panelChanges {
-			p.refreshDrawerForce()
-		}
-	}
-	return true
+	return handlePanelFoldedKey(p, k)
 }
 
 func (p *panelState) handleMotionKey(k uv.Key) bool {
@@ -603,7 +594,7 @@ func (p *panelState) handleMotionKey(k uv.Key) bool {
 	if id == panelHerd {
 		p.syncHerdCursor(p.buildHerdRows())
 	}
-	if k.Text == "G" || k.ShiftedCode == 'G' || k.Code == 'G' || (k.Code == 'g' && k.Mod.Contains(uv.ModShift)) || k.Code == uv.KeyEnd {
+	if k.Text == "G" || (k.Mod.Contains(uv.ModShift) && k.ShiftedCode == 'G') || k.Code == 'G' || (k.Code == 'g' && k.Mod.Contains(uv.ModShift)) || k.Code == uv.KeyEnd {
 		p.setCursor(id, max(0, p.itemCount(id)-1))
 		return true
 	}
@@ -640,7 +631,7 @@ func (p *panelState) handleHerdKey(k uv.Key) {
 		p.handleHerdGroupKey(k, rows, cur)
 		return
 	}
-	if k.Text == "*" || k.ShiftedCode == '*' || k.Code == '*' {
+	if k.Text == "*" || (k.Mod.Contains(uv.ModShift) && k.ShiftedCode == '*') || k.Code == '*' {
 		p.togglePinHerdRow(rows, row)
 		return
 	}
@@ -699,11 +690,7 @@ func (p *panelState) handleHerdGroupKey(k uv.Key, rows []herdRow, cur int) {
 func (p *panelState) handleFilesKey(k uv.Key) {
 	switch {
 	case isSlashTriggerKey(k):
-		if ok, reason := p.drawer.canEditFilter(panelFiles); ok {
-			p.drawer.filter.begin(panelFiles, p.drawer.currentFileRelPath())
-		} else if reason != "" {
-			p.app.showToastNow(reason, false)
-		}
+		p.drawer.beginPanelFilter(panelFiles, p.drawer.currentFileRelPath())
 	case k.Code == 'l' || k.Code == uv.KeyRight:
 		p.filesStepRight()
 	case k.Code == 'h' || k.Code == uv.KeyLeft:
@@ -712,6 +699,7 @@ func (p *panelState) handleFilesKey(k uv.Key) {
 		p.filesToggleOrToast()
 	case k.Code == 'r':
 		p.refreshDrawerForce()
+	case p.drawer.handleZoomShortcut(k):
 	case isKeyRune(k, '@'):
 		p.drawer.sendSelectedFileRef()
 	case k.Code == 'e':

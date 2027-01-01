@@ -28,6 +28,14 @@ func TestBoardR5UBlocksWithTurnGTSeenAndOlderFailurePending(t *testing.T) {
 	// 3-toggle race from unpinned (#1 "1", #2 "", #3 "1"): leave #1 UNANSWERED when #2 fails
 	// while #3 is still pending -> terminal MUST stay pinned ("1"), catching replacing the guard with true!
 	ch1, ch2, ch3 := make(chan error, 1), make(chan error, 1), make(chan error, 1)
+	t.Cleanup(func() {
+		for _, ch := range []chan error{ch1, ch2, ch3} {
+			select {
+			case ch <- nil:
+			default:
+			}
+		}
+	})
 	entered := make(chan int, 3)
 	a.sync.client = &boardSeqGateClient{chs: []chan error{ch1, ch2, ch3}, entered: entered}
 	selectBoardAddr(a, bm, "t_blk")

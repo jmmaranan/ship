@@ -480,12 +480,12 @@ func viewerScrollDelta(k uv.Key, page int) (delta int, ok bool) {
 }
 
 func isEndOrUpperG(k uv.Key) bool {
-	return k.Code == uv.KeyEnd || k.Text == "G" || k.ShiftedCode == 'G' || k.Code == 'G' || (k.Code == 'g' && k.Mod.Contains(uv.ModShift))
+	return k.Code == uv.KeyEnd || k.Text == "G" || (k.Mod.Contains(uv.ModShift) && k.ShiftedCode == 'G') || k.Code == 'G' || (k.Code == 'g' && k.Mod.Contains(uv.ModShift))
 }
 
 func isKeyRune(k uv.Key, ch rune) bool {
 	s := string(ch)
-	return k.Text == s || k.ShiftedCode == ch || k.Code == ch
+	return k.Text == s || (k.Mod.Contains(uv.ModShift) && k.ShiftedCode == ch) || k.Code == ch
 }
 
 func isSlashTriggerKey(k uv.Key) bool {

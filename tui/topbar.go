@@ -528,7 +528,8 @@ func (c *outerCompositor) drawActiveTabSegment(scr uv.Screen, seg *tabSegDraw, s
 
 func (c *outerCompositor) drawInactiveTabSegment(scr uv.Screen, seg *tabSegDraw, spans *[]tabHitSpan, hits *HitMap) {
 	a := c.app
-	st := uv.Style{Fg: a.pal.Subtext, Bg: a.theme.BarBg}
+	fg := ensureContrast(a.pal.Subtext, a.theme.BarBg, a.pal.Text, contrastInk(a.theme.BarBg), minInactiveContrast)
+	st := uv.Style{Fg: fg, Bg: a.theme.BarBg}
 	fillRect(scr, uv.Rect(seg.x, seg.y, seg.w, 1), st)
 	pad := 2
 	if seg.w < 5 {

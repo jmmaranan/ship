@@ -57,6 +57,7 @@ All foreground/background pairs MUST satisfy WCAG 2.1 relative-luminance contras
 
 - **`ensureContrast` progression:** Returns `fg` unchanged if already `>= minRatio`; otherwise steps `10%..100%` toward `text`, then `10%..100%` toward `pole` (`#ffffff` or `#11111b`).
 - **`contrastInk(bg)`:** Evaluates WCAG contrast against `#11111b` and `#ffffff` and returns whichever produces the higher ratio.
+- **Hardened floors (`022`):** Inactive tabs (`tui/topbar.go`) and inactive stack header pills (`tui/panes.go`) pass through `ensureContrast(..., minInactiveContrast)` (`>= 3.0:1`, covering `tokyo_night_day`), and `drawToast` (`tui/surface.go`) anchors fallback text to `contrastInk(bg)` so mid-tone custom `SurfaceHi` palettes stay `>= 4.5:1`.
 
 ---
 

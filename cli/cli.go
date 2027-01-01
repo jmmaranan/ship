@@ -125,6 +125,7 @@ var commandCatalog = []CommandSpec{
 	{Action: "toggle_sidebar", Args: "", Desc: "Toggle left sidebar"},
 	{Action: "focus_sidebar", Args: "--panel spaces|herd", Desc: "Focus left sidebar panel"},
 	{Action: "toggle_drawer", Args: "", Desc: "Toggle right drawer"},
+	{Action: "toggle_drawer_zoom", Args: "", Desc: "Toggle desktop zoom on code drawer and viewer"},
 	{Action: "focus_drawer", Args: "--panel files|changes|viewer|diff", Desc: "Focus right drawer panel"},
 	{Action: "toggle_spaces", Args: "", Desc: "Toggle SPACES sidebar panel"},
 	{Action: "toggle_herd", Args: "", Desc: "Toggle HERD sidebar panel"},

@@ -207,6 +207,16 @@ func resolveNotifyTransport(mode string, bgWhileFocused, canDesktop bool, backen
 	return false, true
 }
 
+func classifyFocusedAlert(outerFocused, activeHidden bool, terminalAddr, activeAddr string) (suppress, bgWhileFocused bool) {
+	if !outerFocused || terminalAddr == "" {
+		return false, false
+	}
+	if !activeHidden && terminalAddr == activeAddr {
+		return true, false
+	}
+	return false, true
+}
+
 // emitHostNotification delivers a recorded notification to the host terminal
 // (OSC 9 / 99 / 777) or OS desktop notifier according to cfg.Notifications and
 // cfg.BellOnAlert. Active-pane alerts while the outer window is focused are
@@ -220,11 +230,10 @@ func (c *outerCompositor) emitHostNotification(title, body, terminalAddr string,
 	if mode == iconStyleOff {
 		return
 	}
-	activeAddr := a.activeTerminalAddr()
-	if c.outerFocused && terminalAddr != "" && terminalAddr == activeAddr {
+	suppress, bgWhileFocused := classifyFocusedAlert(c.outerFocused, a.panels.drawerZoomed && !a.isMobile(), terminalAddr, a.activeTerminalAddr())
+	if suppress {
 		return
 	}
-	bgWhileFocused := c.outerFocused && terminalAddr != "" && terminalAddr != activeAddr
 	if bgWhileFocused {
 		if toastMsg := formatAlertToast(title, body); toastMsg != "" {
 			prev := a.activity.suppressToastErr

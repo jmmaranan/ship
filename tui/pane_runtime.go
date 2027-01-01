@@ -683,7 +683,10 @@ func (a *App) syncPaneSizes() {
 }
 
 func (a *App) syncPaneSizesMode(sendRemoteNow bool) {
-	paneArea := a.currentBentoLayout().panes
+	paneArea := a.panels.drawer.unzoomedPaneArea()
+	if paneArea.Empty() {
+		return
+	}
 	if a.isMobile() {
 		tiles, _, _ := a.activeMobileTiles(paneArea)
 		for _, tp := range tiles {
@@ -716,7 +719,7 @@ func (a *App) reclaimOwnedSizes() {
 }
 
 func (a *App) desiredPaneSize(addr string) (cols, rows int) {
-	paneArea := a.currentBentoLayout().panes
+	paneArea := a.panels.drawer.unzoomedPaneArea()
 	if a.isMobile() {
 		tiles, _, _ := a.activeMobileTiles(paneArea)
 		for _, tp := range tiles {

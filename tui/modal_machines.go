@@ -298,10 +298,13 @@ func (m *machinesModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv
 	if inner.Dy() < 4 || inner.Dx() < 16 {
 		return nil
 	}
-	m.drawHeader(scr, uv.Rect(inner.Min.X, inner.Min.Y, inner.Dx(), 1), &mp, hits)
+	headerDroppedAdd := m.drawHeader(scr, uv.Rect(inner.Min.X, inner.Min.Y, inner.Dx(), 1), &mp, hits)
 
 	listTop := inner.Min.Y + 2
 	footer := machinesListFooter
+	if headerDroppedAdd && m.mode == machineModeList {
+		footer = "a Add · " + footer
+	}
 	switch m.mode {
 	case machineModeAdd:
 		listTop, footer = m.drawAddForm(scr, inner, listTop, &mp, hits)
@@ -397,7 +400,7 @@ func (m *machinesModal) tapRowByName(name string) {
 	}
 }
 
-func (m *machinesModal) drawHeader(scr uv.Screen, bar uv.Rectangle, mp *modalPalette, hits *HitMap) {
+func (m *machinesModal) drawHeader(scr uv.Screen, bar uv.Rectangle, mp *modalPalette, hits *HitMap) (droppedAdd bool) {
 	fillRect(scr, bar, uv.Style{Fg: mp.headerAccentFg, Bg: mp.headerBg})
 	title := "Machines "
 	if m.loading || m.mutating {
@@ -411,19 +414,34 @@ func (m *machinesModal) drawHeader(scr uv.Screen, bar uv.Rectangle, mp *modalPal
 		{"[R Rename]", m.openRename},
 		{"[d Remove]", m.openRemove},
 	}
-	rightX := bar.Max.X - 1
-	titleMax := bar.Dx() - 2
 	if bar.Dx() < 46 {
 		pills[1].label = "[R Ren]"
 		pills[2].label = "[d Rm]"
 	}
-	pillSt := uv.Style{Fg: mp.inputAccentFg, Bg: mp.inputBg, Attrs: uv.AttrBold}
-	for i := len(pills) - 1; i >= 0; i-- {
+	// Decide which pills fit with priority: [a Add] > [R Rename] > [d Remove].
+	minTitleEnd := bar.Min.X + len([]rune(title)) + 1
+	avail := bar.Max.X - 1 - minTitleEnd
+	keepCount := 0
+	used := 0
+	for i := range pills {
 		pw := len([]rune(pills[i].label))
-		px := rightX - pw
-		if px <= bar.Min.X+len([]rune(title))+1 {
+		need := pw
+		if keepCount > 0 {
+			need++
+		}
+		if used+need > avail {
 			break
 		}
+		used += need
+		keepCount++
+	}
+	droppedAdd = keepCount == 0
+	rightX := bar.Max.X - 1
+	titleMax := bar.Dx() - 2
+	pillSt := uv.Style{Fg: mp.inputAccentFg, Bg: mp.inputBg, Attrs: uv.AttrBold}
+	for i := keepCount - 1; i >= 0; i-- {
+		pw := len([]rune(pills[i].label))
+		px := rightX - pw
 		drawTextAt(scr, px, bar.Min.Y, pw, pills[i].label, pillSt)
 		if hits != nil {
 			fn := pills[i].fn
@@ -436,6 +454,7 @@ func (m *machinesModal) drawHeader(scr uv.Screen, bar uv.Rectangle, mp *modalPal
 		titleMax = max(1, rightX-bar.Min.X-1)
 	}
 	drawTextAt(scr, bar.Min.X+1, bar.Min.Y, titleMax, truncateText(title, titleMax), uv.Style{Fg: mp.headerAccentFg, Bg: mp.headerBg, Attrs: uv.AttrBold})
+	return droppedAdd
 }
 
 func (m *machinesModal) drawRow(scr uv.Screen, r uv.Rectangle, row *machineRow, sel bool, mp *modalPalette) {

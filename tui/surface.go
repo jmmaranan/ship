@@ -226,6 +226,9 @@ func computeBentoLayout(
 func (a *App) currentBentoLayout() bentoLayout {
 	full := uv.Rect(0, 0, a.comp.width, a.comp.height)
 	viewerOpen := a.panels.drawer.viewer.open || a.panels.drawer.diff.open
+	if a.panels.drawerZoomed && a.panels.drawerOpen && !isMobileViewport(full.Dx(), full.Dy(), a.cfg.LayoutMode) {
+		return computeZoomedDesktopLayout(full, &a.cfg, a.panels.drawerWidth, viewerOpen)
+	}
 	return computeLayoutWithViewer(full, &a.cfg, a.panels.drawerOpen, a.panels.drawerWidth, viewerOpen)
 }
 
@@ -399,7 +402,7 @@ func (c *outerCompositor) drawToast(scr uv.Screen, full, bottom uv.Rectangle, hi
 		barFg = a.pal.Red
 	}
 	pole := contrastInk(bg)
-	fg := ensureContrast(a.pal.Text, bg, a.pal.Text, pole, 4.5)
+	fg := ensureContrast(a.pal.Text, bg, toastPole(bg), toastPole(bg), 4.5)
 	barFg = ensureContrast(barFg, bg, fg, pole, 3.0)
 	// Ensure lipgloss style helper stays wired for chrome theming.
 	_ = badgeStyle(fg, bg, a.toast.isError)
@@ -412,4 +415,12 @@ func (c *outerCompositor) drawToast(scr uv.Screen, full, bottom uv.Rectangle, hi
 		hits.OnClick(rect, func(_, _ int) {})
 	}
 	return rect
+}
+
+func toastPole(bg color.Color) color.Color {
+	black, white := color.RGBA{A: 255}, color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	if contrastRatio(black, bg) >= contrastRatio(white, bg) {
+		return black
+	}
+	return white
 }

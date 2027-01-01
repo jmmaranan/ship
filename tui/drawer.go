@@ -555,6 +555,9 @@ func (d *drawerState) drawDrawer(scr uv.Screen, area, gap uv.Rectangle, hits *Hi
 	filesBox, changesBox := allocateDrawerBoxes(area, p.filesFolded, p.changesFolded)
 	d.drawFilesBox(scr, filesBox, hits)
 	d.drawChangesBox(scr, changesBox, hits)
+	if p.drawerZoomed && !a.isMobile() {
+		return
+	}
 
 	dragX, dragW := area.Min.X, 1
 	if !gap.Empty() {
@@ -635,23 +638,10 @@ func (d *drawerState) drawFilesBox(scr uv.Screen, box uv.Rectangle, hits *HitMap
 	}
 	borderSt := uv.Style{Fg: borderFg, Bg: a.theme.RailBg}
 	drawStyledBox(scr, box, a.cfg.BorderStyle, borderSt, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
-	innerX, innerW, hdrY := box.Min.X+1, box.Dx()-2, box.Min.Y+1
-
-	drawTextAt(scr, innerX+1, hdrY, max(1, innerW-5), "FILES", uv.Style{Fg: hdrFg, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
-	if !a.isMobile() {
-		chevX := innerX + innerW - 3
-		drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.filesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
-		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) {
-			p.filesFolded = !p.filesFolded
-			if !p.filesFolded {
-				d.scheduleAutoRefresh()
-			}
-			a.loop.markFrameDirty()
-		})
-		if p.filesFolded {
-			d.filter.files.editing = false
-			return
-		}
+	d.drawFilesHeader(scr, box, hdrFg, hits)
+	if !a.isMobile() && p.filesFolded {
+		d.filter.files.editing = false
+		return
 	}
 	if box.Dy() < 4 {
 		d.filter.files.editing = false
@@ -677,6 +667,32 @@ func (d *drawerState) drawFilesBox(scr uv.Screen, box uv.Rectangle, hits *HitMap
 	default:
 		d.drawFilesList(scr, box, uv.Rect(cx, cy, cw, visible), focused, hits)
 	}
+}
+
+func (d *drawerState) drawFilesHeader(scr uv.Screen, box uv.Rectangle, hdrFg uvColor, hits *HitMap) {
+	a := d.app
+	p := &a.panels
+	innerX, innerW, hdrY := box.Min.X+1, box.Dx()-2, box.Min.Y+1
+	titleMax := max(1, innerW-5)
+	if !a.isMobile() && innerW >= 12 {
+		titleMax = max(1, innerW-9)
+	}
+	drawTextAt(scr, innerX+1, hdrY, titleMax, "FILES", uv.Style{Fg: hdrFg, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
+	if a.isMobile() {
+		return
+	}
+	chevX := innerX + innerW - 3
+	if innerW >= 12 {
+		d.drawZoomControl(scr, chevX-3, hdrY, hits)
+	}
+	drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.filesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
+	hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) {
+		p.filesFolded = !p.filesFolded
+		if !p.filesFolded {
+			d.scheduleAutoRefresh()
+		}
+		a.loop.markFrameDirty()
+	})
 }
 
 func (d *drawerState) drawFilesList(scr uv.Screen, box, content uv.Rectangle, focused bool, hits *HitMap) {

@@ -26,6 +26,8 @@ type scrollSearchModal struct {
 	cachedList    []vt.SearchMatch
 	lastScanAt    time.Time
 	rescanArmed   bool
+	lastCols      int
+	lastRows      int
 }
 
 func (in *inputState) openScrollSearchModal() {
@@ -192,6 +194,7 @@ func (m *scrollSearchModal) ensureMatchVisible(rt *paneRuntime, absRow int) {
 	}
 }
 
+//nolint:unparam // keeps jumpNearest toggle contract for callers and tests
 func (m *scrollSearchModal) refreshMatches(jumpNearest bool) {
 	rt := m.runtime()
 	if rt == nil {
@@ -324,6 +327,11 @@ func (m *scrollSearchModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap)
 	inner, visible := m.paneInner()
 	if !visible {
 		return nil
+	}
+	resized := (m.lastCols != 0 || m.lastRows != 0) && (inner.Dx() != m.lastCols || inner.Dy() != m.lastRows)
+	m.lastCols, m.lastRows = inner.Dx(), inner.Dy()
+	if resized && m.input.text != "" {
+		m.refreshMatches(true)
 	}
 	matches, curIdx := m.currentMatches(false)
 	bar := m.Bounds(full)

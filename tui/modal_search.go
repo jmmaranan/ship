@@ -82,6 +82,7 @@ var actionCatalog = []actionMeta{
 	{"toggle_spaces", catPanels, "Toggle SPACES panel"},
 	{"toggle_herd", catPanels, "Toggle HERD panel"},
 	{actToggleDrawer, catPanels, "Toggle right drawer"},
+	{"toggle_drawer_zoom", catPanels, "Toggle desktop zoom on drawer and viewer"},
 	{"focus_drawer", catPanels, "Focus right drawer"},
 	{actToggleFiles, catPanels, "Toggle FILES panel"},
 	{"toggle_changes", catPanels, "Toggle CHANGES panel"},

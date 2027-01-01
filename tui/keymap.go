@@ -163,24 +163,45 @@ func keyEventCandidates(ev uv.KeyPressEvent) []string {
 		out = append(out, cand)
 	}
 
-	if shift && k.ShiftedCode != 0 && k.ShiftedCode < utf8.RuneSelf {
-		addShiftedRune(&add, k.ShiftedCode, ctrl, alt, super)
-	}
-	if k.Text != "" && utf8.RuneCountInString(k.Text) == 1 {
-		addTextRune(&add, k.Text, mods)
-	}
+	addTextAndShiftedCandidates(&add, &k, mods)
 
-	name := specialKeyName(k.Code)
-	if name == "" && k.Code != 0 {
-		if k.Code >= 'A' && k.Code <= 'Z' {
-			shift = true
-			name = string(unicode.ToLower(k.Code))
-		} else if unicode.IsPrint(k.Code) {
-			name = string(k.Code)
-		}
-	}
+	name, shift := primaryKeyName(k.Code, shift)
 	add(ctrl, alt, shift, super, name)
+	if k.Code >= utf8.RuneSelf && k.BaseCode != 0 && k.BaseCode < utf8.RuneSelf && unicode.IsPrint(k.BaseCode) {
+		add(ctrl, alt, shift, super, string(unicode.ToLower(k.BaseCode)))
+	}
 	return out
+}
+
+func addTextAndShiftedCandidates(add *func(bool, bool, bool, bool, string), k *uv.Key, mods uv.KeyMod) {
+	singleText := k.Text != "" && utf8.RuneCountInString(k.Text) == 1
+	textIsSym := false
+	if singleText {
+		tr, _ := utf8.DecodeRuneInString(k.Text)
+		textIsSym = !unicode.IsLetter(tr)
+	}
+	if textIsSym {
+		addTextRune(add, k.Text, mods)
+	}
+	if mods.Contains(uv.ModShift) && k.ShiftedCode != 0 && k.ShiftedCode < utf8.RuneSelf && k.ShiftedCode != k.BaseCode {
+		addShiftedRune(add, k.ShiftedCode, mods.Contains(uv.ModCtrl), mods.Contains(uv.ModAlt), mods.Contains(uv.ModSuper))
+	}
+	if singleText && !textIsSym {
+		addTextRune(add, k.Text, mods)
+	}
+}
+
+func primaryKeyName(code rune, shift bool) (string, bool) {
+	if name := specialKeyName(code); name != "" {
+		return name, shift
+	}
+	if code >= 'A' && code <= 'Z' {
+		return string(unicode.ToLower(code)), true
+	}
+	if code != 0 && unicode.IsPrint(code) {
+		return string(code), shift
+	}
+	return "", shift
 }
 
 func addTextRune(add *func(bool, bool, bool, bool, string), text string, mods uv.KeyMod) {

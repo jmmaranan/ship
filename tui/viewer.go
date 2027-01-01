@@ -361,6 +361,7 @@ func (v *fileViewerState) handleViewActionKey(k uv.Key) bool {
 		if v.app.isMobile() {
 			v.close()
 		}
+	case v.app.panels.drawer.handleZoomShortcut(k):
 	case v.handleHScrollKey(k):
 	case isKeyRune(k, 'O') || (k.Code == 'o' && k.Mod.Contains(uv.ModShift)):
 		v.openExternalCurrent()
@@ -382,6 +383,7 @@ func (v *fileViewerState) handleSearchOrCloseKey(k uv.Key) bool {
 			v.app.loop.markFrameDirty()
 			return true
 		}
+		v.app.input.suppressRepeatCode = k.Code
 		v.close()
 	case isSlashTriggerKey(k):
 		viewerSearchOf(v, true).begin(v)

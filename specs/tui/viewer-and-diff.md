@@ -29,7 +29,7 @@ Canonical rendering, security, scrolling, search, review-comment, and send-guard
   - **Cleanup invariant:** `clearKittyImage()` clears `hg.viewerPlace` and emits `AppendHostDeleteSeq` on viewer close, file switch, non-image draw, mobile panel switch away from `panelFileViewer`, empty viewer rect, or resize rehydration.
 
 ### 2.2 Header, Wrap, Line Selection & Actions
-- **Header (`box.Min.Y + 1`):** Mobile prepends clickable `" ← Back "` (`contrastInk(pal.Focus)` on `pal.Focus`). Title shows filename (`pal.Focus` bold when focused, else `pal.Text`). Right pills: `Rendered`/`Source` (`v`), `Browser` (`b`), `Wrap` (`w`), `@Ref` (`@`).
+- **Header (`box.Min.Y + 1`):** Mobile prepends clickable `" ← Back "` (`contrastInk(pal.Focus)` on `pal.Focus`). Title shows filename (`pal.Focus` bold when focused, else `pal.Text`). Right pills: `Rendered`/`Source` (`v`), `Browser` (`b`), `Wrap` (`w`), `@Ref` (`@`), plus desktop zoom pill `" ⤢ "` (`" Z "` when `icon_style = "off"`, highlighted when `drawerZoomed`; toggled via `z` / `prefix+z` / `toggle_drawer_zoom`).
 - **Wrap default (`effectiveWrap`):** `false` on desktop/tablet; `true` on mobile until explicitly toggled (`wrapSet = true`). Toggling wrap or source mode resets cursor, vertical scroll, selection, and horizontal scroll offset.
 - **Line references (`@`) & selection (`V` / `Space` / mouse drag):** Highlights `[selAnchor .. cursor]` in `pal.SurfaceHi` and sends `@<relPath>`, `@<relPath>:L<n>`, or `@<relPath>:L<start>-L<end>` via `rt.vt.EncodePaste` (refusing on remote or stale CWD via `isRemoteOrStale()`).
 - **Editor & external open (`e`, `Shift+O`):** `e` opens `$VISUAL`/`$EDITOR` at current source line in a new tab (closing viewer on mobile/tablet); `Shift+O` launches detached OS opener.

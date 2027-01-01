@@ -326,6 +326,24 @@ func TestSessionAdditionalSyncAndEdgeCoverage(t *testing.T) {
 	}
 }
 
+func TestRenameMachineMigratesInFlightSave(t *testing.T) {
+	s := ship.NewSession(ship.SessionOptions{})
+	s.ApplyMachines([]ship.Machine{{Name: "old", State: "connected"}})
+	s.CreateSpace("old", "s1", "/tmp", "1", "t1")
+	s.CreateSpace("old", "extra", "/tmp", "1", "t2")
+	if _, _, saveGen, ok := s.SnapshotForSave("old"); !ok || saveGen == 0 {
+		t.Fatal("expected SnapshotForSave(old) to succeed")
+	}
+	s.RenameMachineInSession("old", "new")
+	md, exists := s.Doc("new")
+	if !exists || !md.Dirty {
+		t.Fatalf("expected migrated doc 'new' to remain Dirty: exists=%v md=%+v", exists, md)
+	}
+	if _, _, newGen, ok := s.SnapshotForSave("new"); !ok || newGen == 0 {
+		t.Fatal("expected SnapshotForSave(new) to succeed immediately after rename")
+	}
+}
+
 func TestSessionIDCollisionAndInvalidGuards(t *testing.T) {
 	t.Parallel()
 

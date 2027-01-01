@@ -23,6 +23,8 @@ type inputState struct {
 	prefixArmed        bool
 	prefixReleaseCode  rune
 	prefixChordRelease rune
+	suppressRepeatCode rune
+	sawRelease         bool
 	resizeMode         bool
 	scrollMode         bool
 	modals             []modalEntry
@@ -75,14 +77,14 @@ func (in *inputState) handleEvent(ev uv.Event) {
 		a.comp.handleKittyProbeReply(&e)
 	case uv.ModeReportEvent:
 		a.comp.handleModeReport(&e)
-	case uv.FocusEvent:
+	case uv.FocusEvent, uv.BlurEvent:
 		a.comp.uiDirty = true
-		in.handleFocusChange(true)
-	case uv.BlurEvent:
-		a.comp.uiDirty = true
-		in.handleFocusChange(false)
+		_, isFocus := ev.(uv.FocusEvent)
+		in.handleFocusChange(isFocus)
 	case uv.KeyPressEvent:
 		in.handleKeyPress(e)
+	case uv.KeyboardEnhancementsEvent:
+		in.sawRelease = in.sawRelease || e.SupportsKeyReleases()
 	case uv.KeyReleaseEvent:
 		in.forwardKeyRelease(e)
 	case uv.PasteEvent:
@@ -131,6 +133,7 @@ func (in *inputState) handleFocusChange(focused bool) {
 	} else {
 		in.drag = dragLatch{}
 		in.sel.active = false
+		in.suppressRepeatCode = 0
 		a.timers.syncDrawerPoll(false)
 	}
 	// S4: herdr-core emits ESC[I / ESC[O itself on stream.Focus(bool).
@@ -149,6 +152,10 @@ func (in *inputState) forwardKeyRelease(e uv.KeyReleaseEvent) {
 	}
 	if in.prefixChordRelease != 0 && code == in.prefixChordRelease {
 		in.prefixChordRelease = 0
+		return
+	}
+	if in.suppressRepeatCode != 0 && code == in.suppressRepeatCode {
+		in.suppressRepeatCode = 0
 		return
 	}
 	// S6: never forward or cancel prefix chords on key release events.
@@ -247,14 +254,27 @@ func (in *inputState) canCoalesceToPane(ev uv.KeyPressEvent) bool {
 	return ok && term.IsLive() && !term.IsLost()
 }
 
-func (in *inputState) handleKeyPress(ev uv.KeyPressEvent) {
-	a := in.app
-	a.stateStore.cancelPendingRestore()
+func shouldSuppressRepeat(in *inputState, k uv.Key) bool {
+	if in.suppressRepeatCode != 0 {
+		if k.Code == in.suppressRepeatCode && (k.IsRepeat || in.sawRelease) {
+			return true
+		}
+		in.suppressRepeatCode = 0
+	}
 	if !in.prefixArmed {
 		// Clear any pending suppressed releases on the next KeyPressEvent so an
 		// unreported key release never eats a later legitimate release.
 		in.prefixReleaseCode = 0
 		in.prefixChordRelease = 0
+	}
+	return false
+}
+
+func (in *inputState) handleKeyPress(ev uv.KeyPressEvent) {
+	a := in.app
+	a.stateStore.cancelPendingRestore()
+	if shouldSuppressRepeat(in, ev.Key()) {
+		return
 	}
 	if len(in.modals) > 0 {
 		a.comp.uiDirty = true
@@ -303,9 +323,13 @@ func (in *inputState) handleKeyPress(ev uv.KeyPressEvent) {
 func (in *inputState) handleModalKey(ev uv.KeyPressEvent) {
 	top := in.modals[len(in.modals)-1]
 	topSeq := top.seq
+	before := len(in.modals)
 	_, closeModal := top.modal.HandleKey(ev)
 	if closeModal {
 		in.popModalBySeq(topSeq)
+	}
+	if k := ev.Key(); len(in.modals) < before && (k.Code == uv.KeyEscape || isPlainQ(k)) {
+		in.suppressRepeatCode = k.Code
 	}
 }
 

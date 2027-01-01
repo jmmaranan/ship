@@ -137,7 +137,13 @@ func panelModeHints(p panelID) []statusHint {
 
 func (p *panelState) modeHints(id panelID) []statusHint {
 	hints := panelModeHints(id)
-	if len(hints) == 0 || (id != panelFiles && id != panelChanges) {
+	if len(hints) == 0 {
+		return hints
+	}
+	if !p.app.isMobile() && isDrawerOrViewerPanel(id) {
+		hints = appendZoomStatusHint(hints, p.drawerZoomed)
+	}
+	if id != panelFiles && id != panelChanges {
 		return hints
 	}
 	last := statusHint{hintKeyEscQ, "hide"}

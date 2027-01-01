@@ -284,6 +284,13 @@ func (s *Session) RenameMachineInSession(oldName, newName string) {
 	if md, ok := s.docs[oldName]; ok {
 		delete(s.docs, oldName)
 		md.Machine = newName
+		// Bump gen and clear inFlightGen so an in-flight save issued under oldName
+		// (even across an A->B->A rename) can never match the new doc state.
+		md.gen++
+		if md.inFlightGen != 0 {
+			md.inFlightGen = 0
+			md.Dirty = true
+		}
 		s.docs[newName] = md
 	}
 	prefix := oldName + "/"

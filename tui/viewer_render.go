@@ -78,10 +78,6 @@ func (v *fileViewerState) drawHeader(scr uv.Screen, hdr uv.Rectangle, focused bo
 	}
 
 	pills := v.headerPills()
-	rightW := 0
-	for i := range pills {
-		rightW += ansi.StringWidth(pills[i].label) + 1
-	}
 	title := v.relPath
 	if v.content != nil && v.content.Name != "" {
 		title = v.content.Name
@@ -89,21 +85,31 @@ func (v *fileViewerState) drawHeader(scr uv.Screen, hdr uv.Rectangle, focused bo
 	if title == "" {
 		title = "VIEWER"
 	}
+	// Drop lower-priority pills from the left while preserving the zoom pill last.
+	rightW := viewerPillsWidth(pills)
+	for len(pills) > 0 && maxX-x-rightW < 6 {
+		pills = pills[1:]
+		rightW = viewerPillsWidth(pills)
+	}
 	titleFg := a.pal.Text
 	if focused {
 		titleFg = focusTextFg(a.pal.Focus, a.theme.CanvasBg, a.pal.Text)
 	}
 	titleMax := max(1, maxX-x-rightW)
-	if titleMax < 6 {
-		rightW = 0
-		titleMax = max(1, maxX-x)
-	}
 	drawTextAt(scr, x, y, titleMax, truncateText(title, titleMax), uv.Style{Fg: titleFg, Bg: a.theme.CanvasBg, Attrs: uv.AttrBold})
 
 	if rightW == 0 {
 		return
 	}
 	v.drawHeaderPills(scr, pills, maxX-rightW+1, y, hits)
+}
+
+func viewerPillsWidth(pills []viewerPill) int {
+	w := 0
+	for i := range pills {
+		w += ansi.StringWidth(pills[i].label) + 1
+	}
+	return w
 }
 
 func (v *fileViewerState) drawHeaderPills(scr uv.Screen, pills []viewerPill, rx, y int, hits *HitMap) {
@@ -150,6 +156,13 @@ func (v *fileViewerState) headerPills() []viewerPill {
 			viewerPill{label: " Wrap ", active: v.effectiveWrap(), onClick: func(_, _ int) { v.toggleWrap() }},
 			viewerPill{label: " @Ref ", onClick: func(_, _ int) { v.sendReference() }},
 		)
+	}
+	if !v.app.isMobile() {
+		pills = append(pills, viewerPill{
+			label:   drawerZoomPillLabel(v.app.cfg.IconStyle, false),
+			active:  v.app.panels.drawerZoomed,
+			onClick: func(_, _ int) { v.app.panels.drawer.toggleZoom() },
+		})
 	}
 	return pills
 }

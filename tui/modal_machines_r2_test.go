@@ -474,8 +474,8 @@ func TestMachinesR3FetchMachinesCoalescesStaleReply(t *testing.T) {
 	mc.listResp = []ship.Machine{{Name: "vps", Target: "ssh://vps", State: machineStateConn}}
 	mc.mu.Unlock()
 	a.sync.fetchMachines()
-	if !a.sync.machineRefreshAgain {
-		t.Fatal("expected machineRefreshAgain set when fetchMachines called while in flight")
+	if !a.sync.machRefresh.again {
+		t.Fatal("expected machRefresh.again set when fetchMachines called while in flight")
 	}
 	// Release #1 -> must discard stale "connecting" and re-run #2 returning "connected".
 	mc.mu.Lock()

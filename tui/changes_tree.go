@@ -378,15 +378,14 @@ func (d *drawerState) handleChangesPanelKey(k uv.Key) {
 	a := d.app
 	p := &a.panels
 	if isSlashTriggerKey(k) {
-		if ok, reason := d.canEditFilter(panelChanges); ok {
-			d.filter.begin(panelChanges, d.currentChangePath())
-		} else if reason != "" {
-			a.showToastNow(reason, false)
-		}
+		d.beginPanelFilter(panelChanges, d.currentChangePath())
 		return
 	}
 	if k.Code == 'r' && !hasNonShiftMod(k) {
 		d.refreshChangesAndDiff()
+		return
+	}
+	if d.handleZoomShortcut(k) {
 		return
 	}
 	if isKeyRune(k, 'S') || (k.Code == 's' && k.Mod.Contains(uv.ModShift) && !hasNonShiftMod(k)) {

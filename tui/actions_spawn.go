@@ -158,8 +158,7 @@ func (s *coreSync) respawnFocusedPane() {
 
 func (s *coreSync) initialSpawnSize(target *spawnTarget) (cols, rows int) {
 	a := s.app
-	layout := a.currentBentoLayout()
-	tile := layout.panes
+	tile := a.panels.drawer.unzoomedPaneArea()
 	if tile.Empty() {
 		tile = uv.Rect(0, 0, max(20, a.comp.width), max(6, a.comp.height))
 	}

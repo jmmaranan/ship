@@ -49,8 +49,7 @@ type coreSync struct {
 	hadSpaces           bool
 	localDocLoaded      bool
 	autoSpawned         bool
-	machineRefreshRun   bool
-	machineRefreshAgain bool
+	machRefresh         machineRefreshState
 	reconnecting        bool
 	remoteSizeYielded   bool
 }
@@ -295,69 +294,6 @@ func (s *coreSync) handleCoreTerminalEvent(ev *ship.Event) {
 			a.attachTerminal(ev.Terminal, true)
 		}
 	}
-}
-
-func (s *coreSync) fetchMachines() {
-	if s.machineRefreshRun {
-		s.machineRefreshAgain = true
-		return
-	}
-	s.machineRefreshRun = true
-	a := s.app
-	client := s.client
-	a.loop.spawnBG(func(ctx context.Context) {
-		machines, err := client.ListMachines(ctx)
-		a.loop.post(func() { //nolint:contextcheck // single-writer loop dispatches RPCs on App's bgCtx
-			s.finishFetchMachines(machines, err)
-		})
-	})
-}
-
-func (s *coreSync) finishFetchMachines(machines []ship.Machine, err error) {
-	s.machineRefreshRun = false
-	if s.machineRefreshAgain {
-		s.machineRefreshAgain = false
-		s.fetchMachines()
-		return
-	}
-	if err != nil {
-		return
-	}
-	a := s.app
-	s.reconcilePeerVersions(machines)
-	a.session.ApplyMachines(machines)
-	if a.stateStore.handleMachinesLoaded(a.session, machines) {
-		syncLayoutAndModes(a)
-	}
-	for i := range machines {
-		if machines[i].State == machineStateConn {
-			if md, ok := a.session.Doc(machines[i].Name); !ok || !md.Loaded {
-				s.fetchDoc(machines[i].Name)
-			}
-		}
-	}
-	s.reconcileAttachments()
-	a.syncTimers()
-	a.loop.markFrameDirty()
-}
-
-func (s *coreSync) reconcilePeerVersions(machines []ship.Machine) {
-	present := make(map[string]string, len(machines))
-	for i := range machines {
-		m := &machines[i]
-		present[m.Name] = m.ID
-		if prevID, ok := s.knownMachineIDs[m.Name]; ok && prevID != m.ID {
-			s.maxSeenDocVersion[m.Name] = 0
-			s.docFollowupTries[m.Name] = 0
-		}
-	}
-	for name := range s.knownMachineIDs {
-		if _, ok := present[name]; !ok {
-			delete(s.maxSeenDocVersion, name)
-			delete(s.docFollowupTries, name)
-		}
-	}
-	s.knownMachineIDs = present
 }
 
 func (s *coreSync) fetchDoc(machine string) {
@@ -630,6 +566,9 @@ func (s *coreSync) saveDocAsync(machine string, doc ship.LayoutDoc, ver, saveGen
 		newVer, err := client.DocSet(ctx, docName, machine, doc, ver)
 		a.loop.post(func() { //nolint:contextcheck // single-writer loop dispatches RPCs on App's bgCtx
 			s.docSaveInFlight--
+			if _, ok := a.session.Doc(machine); !ok {
+				return
+			}
 			if err != nil {
 				if ship.IsErrorKind(err, ship.ErrConflict) {
 					s.handleDocConflict(machine, saveGen)

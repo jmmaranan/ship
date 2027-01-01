@@ -181,15 +181,24 @@ func TestPhase1SeparateProbesAndResizeClearsPlacements(t *testing.T) {
 	hb := newHeadlessBackend(100, 30)
 	_ = startApp(t, tui.Options{Client: core, Config: ship.DefaultConfig(), Backend: hb, NoAutoSpawn: true})
 	waitCond(t, 2*time.Second, func() bool { return len(core.Streams()) >= 1 }, "attached")
+	waitCond(t, 2*time.Second, func() bool {
+		out := hb.out.String()
+		return strings.Contains(out, "i=16777214") && strings.Contains(out, "i=16777215")
+	}, "startup Kitty probes emitted")
 
 	// Confirm only direct probe first.
 	hb.send(uv.KittyGraphicsEvent{Options: kitty.Options{ID: 16777214}, Payload: []byte("OK")})
 	// Confirm shm probe separately.
 	hb.send(uv.KittyGraphicsEvent{Options: kitty.Options{ID: 16777215}, Payload: []byte("OK")})
-	time.Sleep(50 * time.Millisecond)
+
+	// Terminal events are handled in order, so once the pane has seen this
+	// resize both replies above have been applied.
+	s := core.Streams()[0]
+	resizesBefore := len(s.Resizes())
+	hb.send(uv.WindowSizeEvent{Width: 104, Height: 30})
+	waitCond(t, 2*time.Second, func() bool { return len(s.Resizes()) > resizesBefore }, "probe replies processed")
 
 	// Send direct placement and verify re-emission after outer WindowSizeEvent.
-	s := core.Streams()[0]
 	s.PushData([]byte("\x1b_Ga=T,f=24,s=2,v=2,i=7,c=2,r=2;AAAAAAAAAAAAAAAA\x1b\\"))
 	waitCond(t, 2*time.Second, func() bool {
 		return strings.Contains(hb.out.String(), "a=p,q=2")

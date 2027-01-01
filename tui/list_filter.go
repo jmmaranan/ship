@@ -385,6 +385,9 @@ func (p *panelState) handleEscapeOrQuitKey(k uv.Key) {
 			return
 		}
 	}
+	if k.Code == uv.KeyEscape || isPlainQ(k) {
+		p.app.input.suppressRepeatCode = k.Code
+	}
 	p.dismissFocusedPanel()
 }
 
@@ -413,6 +416,7 @@ func (p *panelState) dismissFocusedPanel() {
 		}
 	}
 	p.focus = panelNone
+	p.drawer.clearZoom()
 	closed := false
 	if a.isMobile() || prev == panelFiles || prev == panelChanges {
 		if p.drawer.viewer.open {

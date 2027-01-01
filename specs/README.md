@@ -36,6 +36,8 @@ Greenfield specification series for **ship** (`github.com/jmmaranan/ship`), a fa
 18. **[018-focused-bg-notifications/spec.md](./018-focused-bg-notifications/spec.md)** — Focused background-pane notification delivery: in-app toast + local OS desktop fallback under `"auto"` so Ghostty/Kitty/WezTerm/foot do not swallow background-pane alerts while focused (`#35`).
 19. **[019-term-caps-color-and-teardown/spec.md](./019-term-caps-color-and-teardown/spec.md)** — Outer `colorprofile.Profile` downsampling in non-`?2027` row re-anchoring and reactive `?2027h` enablement so early exits preserve host terminal state (`#25`).
 20. **[020-drawer-live-refresh/spec.md](./020-drawer-live-refresh/spec.md)** — Live periodic (`2s`) + debounced event-driven refresh for `FILES`/`CHANGES` drawer with cached `repoRoot`/`gitPrefix`, adaptive backoff, flicker/scroll-safe diffing, and zero idle CPU when hidden or blurred (`#9`).
+21. **[021-desktop-drawer-zoom/spec.md](./021-desktop-drawer-zoom/spec.md)** — Desktop zoom for `FILES`/`CHANGES` drawer and open `FILE VIEWER`/`DIFF VIEWER` (`z` / `prefix+z` / `toggle_drawer_zoom` / `" ⤢ "` pill) with PTY preservation, Kitty occlusion, and auto-unzoom (`#17`).
+22. **[022-polish-hardening-backlog/spec.md](./022-polish-hardening-backlog/spec.md)** — Consolidated polish, hardening, contrast floors, non-US keymap/repeat fixes, intra-root symlink check, and test stability backlog (`#5`).
 
 ---
 

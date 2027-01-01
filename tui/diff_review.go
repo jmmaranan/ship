@@ -490,6 +490,8 @@ func (d *diffReviewState) handleDiffEditOrJumpKey(k uv.Key) bool {
 		d.openEditor()
 	case 'r':
 		d.reload()
+	case 'z':
+		d.app.panels.drawer.toggleZoom()
 	case ']':
 		d.jumpHunk(1)
 	case '[':
@@ -502,6 +504,9 @@ func (d *diffReviewState) handleDiffEditOrJumpKey(k uv.Key) bool {
 
 func (d *diffReviewState) handleNavOrSearchKey(k uv.Key) bool {
 	if k.Code == uv.KeyEscape || (k.Code == uv.KeyBackspace && d.app.isMobile()) {
+		if k.Code == uv.KeyEscape {
+			d.app.input.suppressRepeatCode = k.Code
+		}
 		d.handleEscOrQuit(k.Code == uv.KeyEscape)
 		return true
 	}
@@ -510,6 +515,7 @@ func (d *diffReviewState) handleNavOrSearchKey(k uv.Key) bool {
 	}
 	switch {
 	case isPlainQ(k):
+		d.app.input.suppressRepeatCode = k.Code
 		d.handleEscOrQuit(false)
 	case isSlashTriggerKey(k):
 		d.beginSearch()

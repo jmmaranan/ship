@@ -436,7 +436,7 @@ func (c *outerCompositor) drawStackHeaders(scr uv.Screen, groups []stackGroup, m
 				break
 			}
 			label := c.stackMemberLabel(&md.Doc, machine, memberID, idx+1)
-			fg, bg, bold := a.pal.Subtext, a.theme.ChipBg, false
+			fg, bg, bold := ensureContrast(a.pal.Subtext, a.theme.ChipBg, a.pal.Text, contrastInk(a.theme.ChipBg), minInactiveContrast), a.theme.ChipBg, false
 			if memberID == grp.activeID {
 				fg, bg, bold = modePillFg(a.pal.Focus), a.pal.Focus, true
 			}

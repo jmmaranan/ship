@@ -119,6 +119,7 @@ func (m *machinesModal) finishAdd(gen, formSeq uint64, req ship.MachineAddReques
 		}
 	}
 	// CoreClient.AddMachine returns an empty-State profile; UpsertMachine preserves live state.
+	a.sync.machRefresh.mutGen++
 	a.session.UpsertMachine(added)
 	if sameForm {
 		m.selectedName = added.Name
@@ -199,7 +200,9 @@ func (m *machinesModal) finishRename(gen, formSeq uint64, oldName, newName strin
 		return
 	}
 	// RenameMachineInSession preserves live State, docs, zoom, and spaces without clobbering.
+	a.sync.machRefresh.mutGen++
 	a.session.RenameMachineInSession(oldName, newName)
+	migratePendingMachineKeys(a.sync.pendingCloses, a.sync.pendingSpawns, oldName, newName)
 	a.sync.clearMachineDocState(oldName)
 	if sameForm {
 		m.selectedName = newName
@@ -253,6 +256,7 @@ func (m *machinesModal) finishRemove(gen, formSeq uint64, name string, err error
 		a.loop.markFrameDirty()
 		return
 	}
+	a.sync.machRefresh.mutGen++
 	a.session.ForgetMachine(name)
 	a.sync.clearMachineDocState(name)
 	if sameForm {
