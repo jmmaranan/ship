@@ -132,10 +132,15 @@ Every newly recorded **notification** entry (agent alerts and explicit non-error
 - **Single-writer OSC delivery:** OSC sequences and optional BEL are written exclusively through `outerCompositor` (`c.scr.Write(...)` + `Flush()` on the `App.Run` goroutine) — never by opening `/dev/tty` directly from a background goroutine.
 - **Async desktop delivery:** On Linux (`notify-send -a ship -- <title> [<body>]`) and macOS (`osascript` with argv-passed notification text), resolved via `exec.LookPath` and invoked asynchronously via `a.loop.spawnBG` with a `2s` timeout. Desktop subprocess execution is suppressed automatically when running with a custom test `Options.Backend` unless an explicit test hook is provided, so unit tests never fire host OS popups.
 
-### 4.3 Focus Suppression (OS Delivery Only)
+### 4.3 Focus Routing & Background-Pane Alerts (`018`, `gh#35`)
 - Recording into `ship`'s JSONL log is **never** suppressed by focus.
-- OS/OSC/bell delivery **is** suppressed when `outerCompositor.outerFocused == true` **and** the notification belongs to the currently active focused terminal (`entry.Terminal != "" && entry.Terminal == a.activeTerminalAddr()`), avoiding redundant OS banners for a pane the user is actively viewing.
-- Notifications for background panes/tabs/spaces, unmounted agents, or any event while the outer terminal window is unfocused (`!outerFocused`) deliver normally according to `cfg.Notifications` and `cfg.BellOnAlert`. Explicit `ship toast` (`entry.Terminal == ""`) delivers unless `notifications == "off"`.
+- OS/OSC/bell/toast delivery **is** suppressed when `outerCompositor.outerFocused == true` **and** the notification belongs to the currently active focused terminal (`entry.Terminal != "" && entry.Terminal == a.activeTerminalAddr()`), avoiding redundant alerts for a pane the user is actively viewing.
+- When `outerCompositor.outerFocused == true` and the alert belongs to a **background** pane (`entry.Terminal != "" && entry.Terminal != a.activeTerminalAddr()`), **ship** displays a compact sanitized in-app toast (`showToastNow`, with `isError = level == activityLevelError` and `suppressToastErr = true` so agent errors do not duplicate into `[ Errors ]`) **and** routes transport as follows:
+  - `notifications = "auto"`: invokes the local OS desktop notifier (`notify-send` on local Linux Wayland/X11, `osascript` on local macOS) when available, falling back to OSC over SSH or headless sessions (because focused host terminals suppress OSC popups while their own OS window has focus).
+  - `notifications = "osc"`: emits OSC strictly (no desktop subprocess).
+  - `notifications = "desktop"`: invokes OS desktop notifier.
+  - `notifications = "off"`: emits nothing and shows no toast (JSONL still recorded).
+- Notifications while the outer terminal window is unfocused (`!outerFocused`) deliver normally without an in-app toast. Explicit `ship toast` (`entry.Terminal == ""`) does not double-toast inside `emitHostNotification`.
 
 ---
 

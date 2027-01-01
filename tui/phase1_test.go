@@ -167,8 +167,8 @@ func TestPhase1SelfAttachErrRefusedAndMode2027(t *testing.T) {
 		t.Fatalf("Attach called %d times on ErrRefused, want 1", got)
 	}
 	out := hb.out.String()
-	if !strings.Contains(out, "\x1b[?2027h") {
-		t.Fatalf("expected startup Mode 2027 enable sequence")
+	if !strings.Contains(out, "\x1b[?2027$p") || strings.Contains(out, "\x1b[?2027h") {
+		t.Fatalf("expected startup Mode 2027 query without eager enable (out=%q)", out)
 	}
 }
 

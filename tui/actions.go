@@ -65,7 +65,7 @@ func (a *App) dispatchAction(action string, args map[string]any) (any, error) {
 			a.showToastNow(msg, false)
 			if msg != "" {
 				a.activity.recordNotification(activityEntry{Level: activityLevelInfo, Message: msg})
-				a.comp.emitHostNotification("ship", msg, "")
+				a.comp.emitHostNotification("ship", msg, "", false)
 			}
 		}
 		return map[string]any{"ok": true}, nil

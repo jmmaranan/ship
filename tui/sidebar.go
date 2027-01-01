@@ -214,10 +214,11 @@ func (p *panelState) drawSpacesBox(scr uv.Screen, box uv.Rectangle, items []side
 // listScroll unifies manual/auto scroll tracking across SPACES, HERD, FILES,
 // and CHANGES lists.
 type listScroll struct {
-	offset     int
-	manual     bool
-	syncNext   bool
-	lastActive string
+	offset      int
+	manual      bool
+	syncNext    bool
+	lastActive  string
+	lastVisible int
 }
 
 type listScrollSync struct {
@@ -237,7 +238,15 @@ func (ls *listScroll) syncCursorOnly(cursor, total, visible int) {
 }
 
 func (ls *listScroll) window(total, visible int) (start, itemRows, more int) {
+	ls.lastVisible = visible
 	return drawerListWindow(&ls.offset, total, visible)
+}
+
+func (ls *listScroll) cursorVisible(cursor int) bool {
+	if ls.lastVisible <= 0 {
+		return false
+	}
+	return cursor >= ls.offset && cursor < ls.offset+ls.lastVisible
 }
 
 func (ls *listScroll) ensureSpacerTarget(target, total, visible int, isGroup func(int) bool) {

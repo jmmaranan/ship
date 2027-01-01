@@ -161,7 +161,7 @@ func assertNotifyOffAndDesktopFallback(t *testing.T, a *App, out *strings.Builde
 	a.cfg.Notifications = "auto"
 	a.cfg.BellOnAlert = false
 	a.comp.notifier.backend = notifyBackendNone
-	a.comp.emitHostNotification("ship", "desktop fallback", "")
+	a.comp.emitHostNotification("ship", "desktop fallback", "", false)
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		mu.Lock()
@@ -177,5 +177,201 @@ func assertNotifyOffAndDesktopFallback(t *testing.T, a *App, out *strings.Builde
 	mu.Unlock()
 	if gotDesktop != 1 {
 		t.Fatalf("expected 1 desktop hook call, got %d", gotDesktop)
+	}
+}
+
+func TestDetectDesktopNotifierEnv(t *testing.T) {
+	found := func(want string) func(string) (string, error) {
+		return func(bin string) (string, error) {
+			if bin == want {
+				return "/usr/bin/" + bin, nil
+			}
+			return "", context.DeadlineExceeded
+		}
+	}
+	missing := func(string) (string, error) { return "", context.DeadlineExceeded }
+
+	cases := []struct {
+		name                  string
+		goos, ssh, wayland, x string
+		lookPath              func(string) (string, error)
+		want                  bool
+	}{
+		{"linux wayland with notify-send", "linux", "", "wayland-0", "", found("notify-send"), true},
+		{"linux x11 with notify-send", "linux", "", "", ":0", found("notify-send"), true},
+		{"linux headless no display", "linux", "", "", "", found("notify-send"), false},
+		{"linux ssh blocked", "linux", "1.2.3.4 22 5.6.7.8 22", "wayland-0", ":0", found("notify-send"), false},
+		{"linux missing notify-send", "linux", "", "wayland-0", ":0", missing, false},
+		{"darwin local with osascript", "darwin", "", "", "", found("osascript"), true},
+		{"darwin ssh blocked", "darwin", "1.2.3.4 22 5.6.7.8 22", "", "", found("osascript"), false},
+		{"darwin missing osascript", "darwin", "", "", "", missing, false},
+		{"other os unsupported", "windows", "", "wayland-0", ":0", found("notify-send"), false},
+		{"nil lookPath", "linux", "", "wayland-0", ":0", nil, false},
+	}
+	for _, tc := range cases {
+		if got := detectDesktopNotifierEnv(tc.goos, tc.ssh, tc.wayland, tc.x, tc.lookPath); got != tc.want {
+			t.Fatalf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+type bgNotifyCase struct {
+	name         string
+	mode         string
+	focused      bool
+	addr         string
+	isError      bool
+	bell         bool
+	desktopAvail bool
+	backend      notifyBackend
+	wantOSC      bool
+	wantDesktop  bool
+	wantToast    bool
+	wantBell     bool
+}
+
+func runBgNotifyCase(t *testing.T, tc bgNotifyCase) {
+	t.Helper()
+	var out strings.Builder
+	a := newTestAppInternal(t, ship.DefaultConfig())
+	_, runCancel, bgCancel := a.loop.beginRun(context.Background())
+	t.Cleanup(func() {
+		a.loop.closeAndCancelBG(bgCancel)
+		a.loop.finishRun(runCancel)
+	})
+	a.comp.scr = uv.NewTerminalScreen(&out, uv.Environ{"TERM=xterm-256color"})
+	var mu sync.Mutex
+	desktopCalls := 0
+	var desktopHook func(string, string)
+	if tc.desktopAvail {
+		desktopHook = func(_, _ string) {
+			mu.Lock()
+			desktopCalls++
+			mu.Unlock()
+		}
+	}
+	a.comp.notifier = hostNotifier{
+		customBackend: true,
+		envProbed:     true,
+		backend:       tc.backend,
+		desktopHook:   desktopHook,
+	}
+	a.session.ApplyInitial(0, []ship.Terminal{
+		{Address: "t1", State: "live"},
+		{Address: "t2", State: "live"},
+	})
+	a.session.CreateSpaceWithIDs("", "sp1", "work", "/tmp", "tb1", "1", "t1")
+	a.session.FocusTerminal("t1")
+	a.comp.outerFocused = tc.focused
+	a.cfg.Notifications = tc.mode
+	a.cfg.BellOnAlert = tc.bell
+
+	a.comp.emitHostNotification("ship · BLOCKED (claude)", "approve edit", tc.addr, tc.isError)
+	if tc.wantDesktop {
+		waitForDesktopCalls(t, &mu, &desktopCalls, 1)
+	} else {
+		time.Sleep(25 * time.Millisecond)
+		mu.Lock()
+		got := desktopCalls
+		mu.Unlock()
+		if got != 0 {
+			t.Fatalf("%s: expected 0 desktop calls, got %d", tc.name, got)
+		}
+	}
+	gotOSC := strings.Contains(out.String(), "\x1b]9;")
+	if gotOSC != tc.wantOSC {
+		t.Fatalf("%s: OSC=%v, want %v (out=%q)", tc.name, gotOSC, tc.wantOSC, out.String())
+	}
+	gotBell := strings.Contains(out.String(), "\x07")
+	if gotBell != tc.wantBell {
+		t.Fatalf("%s: bell=%v, want %v (out=%q)", tc.name, gotBell, tc.wantBell, out.String())
+	}
+	if a.toast.visible != tc.wantToast {
+		t.Fatalf("%s: toast.visible=%v, want %v", tc.name, a.toast.visible, tc.wantToast)
+	}
+	if tc.wantToast && a.toast.isError != tc.isError {
+		t.Fatalf("%s: toast.isError=%v, want %v", tc.name, a.toast.isError, tc.isError)
+	}
+	if tc.isError && a.activity.errorCount() != 0 {
+		t.Fatalf("%s: background alert toast must not duplicate into Errors tab (got %d)", tc.name, a.activity.errorCount())
+	}
+}
+
+func waitForDesktopCalls(t *testing.T, mu *sync.Mutex, count *int, want int) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := *count
+		mu.Unlock()
+		if n >= want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	t.Fatalf("desktop calls = %d, want >= %d", *count, want)
+}
+
+func TestFocusedBackgroundPaneNotificationMatrix(t *testing.T) {
+	cases := []bgNotifyCase{
+		{
+			name: "auto focused bg with desktop avail",
+			mode: "auto", focused: true, addr: "t2", bell: true,
+			desktopAvail: true, backend: notifyBackendOSC9,
+			wantDesktop: true, wantToast: true, wantBell: true,
+		},
+		{
+			name: "auto focused bg error toast without duplicate Errors entry",
+			mode: "auto", focused: true, addr: "t2", isError: true,
+			desktopAvail: true, backend: notifyBackendOSC9,
+			wantDesktop: true, wantToast: true,
+		},
+		{
+			name: "auto focused bg headless falls back to OSC and toast",
+			mode: "auto", focused: true, addr: "t2",
+			desktopAvail: false, backend: notifyBackendOSC9,
+			wantOSC: true, wantToast: true,
+		},
+		{
+			name: "osc focused bg stays OSC with toast",
+			mode: "osc", focused: true, addr: "t2",
+			desktopAvail: true, backend: notifyBackendOSC9,
+			wantOSC: true, wantToast: true,
+		},
+		{
+			name: "desktop focused bg uses desktop with toast",
+			mode: "desktop", focused: true, addr: "t2",
+			desktopAvail: true, backend: notifyBackendOSC9,
+			wantDesktop: true, wantToast: true,
+		},
+		{
+			name: "off focused bg silent",
+			mode: "off", focused: true, addr: "t2", bell: true,
+			desktopAvail: true, backend: notifyBackendOSC9,
+		},
+		{
+			name: "auto focused active pane suppressed",
+			mode: "auto", focused: true, addr: "t1", bell: true,
+			desktopAvail: true, backend: notifyBackendOSC9,
+		},
+		{
+			name: "auto unfocused uses OSC without toast",
+			mode: "auto", focused: false, addr: "t2",
+			desktopAvail: true, backend: notifyBackendOSC9,
+			wantOSC: true,
+		},
+		{
+			name: "explicit toast empty addr does not double toast",
+			mode: "auto", focused: true, addr: "",
+			desktopAvail: true, backend: notifyBackendOSC9,
+			wantOSC: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runBgNotifyCase(t, tc)
+		})
 	}
 }

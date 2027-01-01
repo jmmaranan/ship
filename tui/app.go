@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"time"
 
+	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/jmmaranan/ship"
@@ -22,6 +23,9 @@ const (
 	ownResizeEchoWindow    = 2 * time.Second
 	toastDuration          = 3 * time.Second
 	spinnerInterval        = 100 * time.Millisecond
+	drawerPollInterval     = 2 * time.Second
+	drawerFastDebounce     = 250 * time.Millisecond
+	drawerMaxBackoff       = 15 * time.Second
 	syncTimeoutDelay       = 1050 * time.Millisecond
 	freezeWatchdogDelay    = 1550 * time.Millisecond
 	attachQuietDelay       = 50 * time.Millisecond
@@ -75,23 +79,33 @@ type Options struct {
 	ValidActions          func() []string
 }
 
+type colorProfileProvider interface {
+	ColorProfile() colorprofile.Profile
+}
+
 type uvTerminalBackend struct {
-	term *uv.Terminal
+	term    *uv.Terminal
+	profile colorprofile.Profile
 }
 
 func defaultTerminalBackend() TerminalBackend {
-	term, err := uv.ControllingTerminal()
+	con, err := uv.ControllingConsole()
 	if err != nil {
-		term = uv.DefaultTerminal()
+		con = uv.DefaultConsole()
 	}
-	return &uvTerminalBackend{term: term}
+	profile := colorprofile.Detect(con.Writer(), con.Environ())
+	return &uvTerminalBackend{
+		term:    uv.NewTerminal(con, nil),
+		profile: profile,
+	}
 }
 
-func (b *uvTerminalBackend) Screen() *uv.TerminalScreen       { return b.term.Screen() }
-func (b *uvTerminalBackend) Events() <-chan uv.Event          { return b.term.Events() }
-func (b *uvTerminalBackend) GetWinsize() (*uv.Winsize, error) { return b.term.GetWinsize() }
-func (b *uvTerminalBackend) Start() error                     { return b.term.Start() }
-func (b *uvTerminalBackend) Stop() error                      { return b.term.Stop() }
+func (b *uvTerminalBackend) Screen() *uv.TerminalScreen         { return b.term.Screen() }
+func (b *uvTerminalBackend) Events() <-chan uv.Event            { return b.term.Events() }
+func (b *uvTerminalBackend) GetWinsize() (*uv.Winsize, error)   { return b.term.GetWinsize() }
+func (b *uvTerminalBackend) Start() error                       { return b.term.Start() }
+func (b *uvTerminalBackend) Stop() error                        { return b.term.Stop() }
+func (b *uvTerminalBackend) ColorProfile() colorprofile.Profile { return b.profile }
 
 type cursorSnapshot struct {
 	valid   bool
@@ -197,6 +211,10 @@ func New(opts Options) (*App, error) {
 		outerFocused: true,
 		notifier:     hostNotifier{customBackend: customBackend},
 	}
+	if cpp, ok := backend.(colorProfileProvider); ok {
+		a.comp.caps.colorProfile = cpp.ColorProfile()
+		a.comp.caps.colorProfileSet = true
+	}
 	a.comp.gfx = newHostGraphics(cfg.KittyGraphics, a.loop.markFrameDirty)
 	a.sync = newCoreSync(a, opts.Client)
 	a.panels = newPanelState(a)
@@ -261,9 +279,7 @@ func (a *App) stepLoop(ctx context.Context) error {
 	case <-a.loop.postWake:
 		a.loop.drainPosts()
 		a.syncTimers() //nolint:contextcheck // syncTimers enqueues label RPCs on App's bgCtx
-		if a.loop.frameDirty.Load() {
-			a.renderOrScheduleFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
-		}
+		a.loop.runIfFrameDirty(a.renderOrScheduleFrame)
 	case <-a.loop.frameWake:
 		a.renderOrScheduleFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
 	case <-tc.frame:
@@ -293,6 +309,11 @@ func (a *App) stepLoop(ctx context.Context) error {
 		a.panels.spinnerFrame = (a.panels.spinnerFrame + 1) % len(spinnerFrames)
 		a.syncTimers()       //nolint:contextcheck // syncTimers enqueues label RPCs on App's bgCtx
 		a.comp.renderFrame() //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
+	case <-tc.drawerPoll:
+		a.panels.drawer.pollRefresh(false) //nolint:contextcheck // async refresh uses App's bgCtx
+	case <-tc.drawerRefresh:
+		a.timers.drawerRefreshArmed = false
+		a.panels.drawer.pollRefresh(true) //nolint:contextcheck // async refresh uses App's bgCtx
 	}
 	return nil
 }

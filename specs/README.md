@@ -33,6 +33,9 @@ Greenfield specification series for **ship** (`github.com/jmmaranan/ship`), a fa
 15. **[015-tab-scroll-and-dropdown/spec.md](./015-tab-scroll-and-dropdown/spec.md)** — Clickable `<` / `>` tab overflow scroll arrows and vertical tab switcher dropdown menu (`▾`) on desktop and mobile (`#26`).
 16. **[016-persist-last-active-pane/spec.md](./016-persist-last-active-pane/spec.md)** — Private per-session cursor state persistence (`state-<hash>.json`), startup restore cascade, and per-space last-tab memory across detach/reattach (`#31`).
 17. **[017-mobile-triage-bottom-bar/spec.md](./017-mobile-triage-bottom-bar/spec.md)** — Mobile bottom menu bar live agent triage badges (`[⠖ N] [! N] [● N] [SEARCH] [FILES] [CHANGES]`) with section-focused Agent Board taps and compact color-coded numeric tiers (`#36`).
+18. **[018-focused-bg-notifications/spec.md](./018-focused-bg-notifications/spec.md)** — Focused background-pane notification delivery: in-app toast + local OS desktop fallback under `"auto"` so Ghostty/Kitty/WezTerm/foot do not swallow background-pane alerts while focused (`#35`).
+19. **[019-term-caps-color-and-teardown/spec.md](./019-term-caps-color-and-teardown/spec.md)** — Outer `colorprofile.Profile` downsampling in non-`?2027` row re-anchoring and reactive `?2027h` enablement so early exits preserve host terminal state (`#25`).
+20. **[020-drawer-live-refresh/spec.md](./020-drawer-live-refresh/spec.md)** — Live periodic (`2s`) + debounced event-driven refresh for `FILES`/`CHANGES` drawer with cached `repoRoot`/`gitPrefix`, adaptive backoff, flicker/scroll-safe diffing, and zero idle CPU when hidden or blurred (`#9`).
 
 ---
 

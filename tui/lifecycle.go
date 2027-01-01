@@ -52,6 +52,7 @@ func (a *App) syncTimers() {
 	a.stateStore.observe(a.session)
 	working := a.workingTerminalCount()
 	a.timers.syncSpinner(a.cfg.AnimateSpinner && working > 0)
+	a.timers.syncDrawerPoll(a.panels.drawer.shouldAutoRefresh())
 	if len(a.session.DirtyMachines()) > 0 {
 		a.sync.scheduleDocSave()
 	}

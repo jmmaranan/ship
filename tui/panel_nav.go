@@ -288,6 +288,7 @@ func (p *panelState) toggleRightDrawerPanel(target panelID) {
 	}
 	if folded := p.foldedPtr(target); folded != nil && *folded {
 		*folded = false
+		p.drawer.scheduleAutoRefresh()
 	}
 	if p.isDrawerRendered() {
 		p.focusPanel(target)
@@ -579,6 +580,9 @@ func (p *panelState) handleFoldedKey(k uv.Key) bool {
 	switch k.Code {
 	case 'l', uv.KeyRight, 'j', uv.KeyDown, uv.KeyEnter:
 		*folded = false
+		if p.focus == panelFiles || p.focus == panelChanges {
+			p.drawer.scheduleAutoRefresh()
+		}
 	case 'n':
 		if p.focus == panelSpaces {
 			p.app.sync.actionNewSpace()

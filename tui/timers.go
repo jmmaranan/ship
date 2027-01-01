@@ -3,57 +3,65 @@ package tui
 import "time"
 
 type timerChans struct {
-	frame    <-chan time.Time
-	docSave  <-chan time.Time
-	docGet   <-chan time.Time
-	reattach <-chan time.Time
-	resize   <-chan time.Time
-	toast    <-chan time.Time
-	spinner  <-chan time.Time
+	frame         <-chan time.Time
+	docSave       <-chan time.Time
+	docGet        <-chan time.Time
+	reattach      <-chan time.Time
+	resize        <-chan time.Time
+	toast         <-chan time.Time
+	spinner       <-chan time.Time
+	drawerPoll    <-chan time.Time
+	drawerRefresh <-chan time.Time
 }
 
 // timerBank owns all single-writer event-loop timers and dynamic spinner ticker.
 type timerBank struct {
-	frameTimer    *time.Timer
-	frameArmed    bool
-	docSaveTimer  *time.Timer
-	docSaveArmed  bool
-	docSaveFireAt time.Time
-	docGetTimer   *time.Timer
-	docGetArmed   bool
-	resizeTimer   *time.Timer
-	resizeArmed   bool
-	toastTimer    *time.Timer
-	reattachTimer *time.Timer
-	reattachArmed bool
-	spinnerTick   *time.Ticker
-	spinnerOn     bool
+	frameTimer         *time.Timer
+	frameArmed         bool
+	docSaveTimer       *time.Timer
+	docSaveArmed       bool
+	docSaveFireAt      time.Time
+	docGetTimer        *time.Timer
+	docGetArmed        bool
+	resizeTimer        *time.Timer
+	resizeArmed        bool
+	toastTimer         *time.Timer
+	reattachTimer      *time.Timer
+	reattachArmed      bool
+	spinnerTick        *time.Ticker
+	spinnerOn          bool
+	drawerPollTick     *time.Ticker
+	drawerPollOn       bool
+	drawerRefreshTimer *time.Timer
+	drawerRefreshArmed bool
+}
+
+func timerChan(t *time.Timer, armed bool) <-chan time.Time {
+	if armed && t != nil {
+		return t.C
+	}
+	return nil
+}
+
+func tickerChan(t *time.Ticker, on bool) <-chan time.Time {
+	if on && t != nil {
+		return t.C
+	}
+	return nil
 }
 
 func (tb *timerBank) activeChans() timerChans {
-	var tc timerChans
-	if tb.frameArmed && tb.frameTimer != nil {
-		tc.frame = tb.frameTimer.C
+	return timerChans{
+		frame:         timerChan(tb.frameTimer, tb.frameArmed),
+		docSave:       timerChan(tb.docSaveTimer, tb.docSaveArmed),
+		docGet:        timerChan(tb.docGetTimer, tb.docGetArmed),
+		reattach:      timerChan(tb.reattachTimer, tb.reattachArmed),
+		resize:        timerChan(tb.resizeTimer, tb.resizeArmed),
+		toast:         timerChan(tb.toastTimer, tb.toastTimer != nil),
+		spinner:       tickerChan(tb.spinnerTick, tb.spinnerOn),
+		drawerPoll:    tickerChan(tb.drawerPollTick, tb.drawerPollOn),
+		drawerRefresh: timerChan(tb.drawerRefreshTimer, tb.drawerRefreshArmed),
 	}
-	if tb.docSaveArmed && tb.docSaveTimer != nil {
-		tc.docSave = tb.docSaveTimer.C
-	}
-	if tb.docGetArmed && tb.docGetTimer != nil {
-		tc.docGet = tb.docGetTimer.C
-	}
-	if tb.reattachArmed && tb.reattachTimer != nil {
-		tc.reattach = tb.reattachTimer.C
-	}
-	if tb.resizeArmed && tb.resizeTimer != nil {
-		tc.resize = tb.resizeTimer.C
-	}
-	if tb.toastTimer != nil {
-		tc.toast = tb.toastTimer.C
-	}
-	if tb.spinnerOn && tb.spinnerTick != nil {
-		tc.spinner = tb.spinnerTick.C
-	}
-	return tc
 }
 
 func (tb *timerBank) stopAll() {
@@ -75,6 +83,12 @@ func (tb *timerBank) stopAll() {
 		tb.spinnerTick = nil
 	}
 	tb.spinnerOn = false
+	if tb.drawerPollTick != nil {
+		tb.drawerPollTick.Stop()
+		tb.drawerPollTick = nil
+	}
+	tb.drawerPollOn = false
+	tb.cancelDrawerRefresh()
 }
 
 func (tb *timerBank) armFrame(delay time.Duration) {
@@ -167,6 +181,40 @@ func (tb *timerBank) syncSpinner(want bool) {
 		}
 		tb.spinnerOn = false
 	}
+}
+
+func (tb *timerBank) syncDrawerPoll(want bool) {
+	if want && !tb.drawerPollOn {
+		tb.drawerPollTick = time.NewTicker(drawerPollInterval)
+		tb.drawerPollOn = true
+	} else if !want && tb.drawerPollOn {
+		if tb.drawerPollTick != nil {
+			tb.drawerPollTick.Stop()
+			tb.drawerPollTick = nil
+		}
+		tb.drawerPollOn = false
+		tb.cancelDrawerRefresh()
+	}
+}
+
+func (tb *timerBank) armDrawerRefresh(delay time.Duration) {
+	if tb.drawerRefreshArmed {
+		return
+	}
+	if tb.drawerRefreshTimer == nil {
+		tb.drawerRefreshTimer = time.NewTimer(delay)
+	} else {
+		resetTimer(tb.drawerRefreshTimer, delay)
+	}
+	tb.drawerRefreshArmed = true
+}
+
+func (tb *timerBank) cancelDrawerRefresh() {
+	if !tb.drawerRefreshArmed {
+		return
+	}
+	tb.drawerRefreshArmed = false
+	stopTimer(tb.drawerRefreshTimer)
 }
 
 func stopTimer(t *time.Timer) {

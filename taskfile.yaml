@@ -204,8 +204,8 @@ tasks:
         fi
       - |
         if [ -d ./tui ]; then
-          tui_allow='^({{.MODULE}}|{{.MODULE}}/vt|{{.MODULE}}/preview|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|charm\.land/lipgloss/v2(/.*)?)$'
-          tui_xallow='^({{.MODULE}}|{{.MODULE}}/(vt|preview|tui|mock|hc)|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|charm\.land/lipgloss/v2(/.*)?)$'
+          tui_allow='^({{.MODULE}}|{{.MODULE}}/vt|{{.MODULE}}/preview|github\.com/charmbracelet/colorprofile|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|charm\.land/lipgloss/v2(/.*)?)$'
+          tui_xallow='^({{.MODULE}}|{{.MODULE}}/(vt|preview|tui|mock|hc)|github\.com/charmbracelet/colorprofile|github\.com/charmbracelet/ultraviolet(/.*)?|github\.com/charmbracelet/x/ansi(/.*)?|charm\.land/lipgloss/v2(/.*)?)$'
           for target in "" "GOOS=darwin GOARCH=arm64"; do
             if [ -n "$target" ]; then
               tui_imp="$(env $target go list -f '{{ "{{range .Imports}}{{.}}\n{{end}}" }}' ./tui)"

@@ -115,6 +115,12 @@ func (q *loopQueue) markFrameDirty() {
 	}
 }
 
+func (q *loopQueue) runIfFrameDirty(fn func()) {
+	if q.frameDirty.Load() {
+		fn()
+	}
+}
+
 func (q *loopQueue) spawnBG(fn func(ctx context.Context)) {
 	q.mu.Lock()
 	ctx := q.bgCtx

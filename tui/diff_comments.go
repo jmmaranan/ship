@@ -436,7 +436,7 @@ func (d *drawerState) canPasteToActivePane(remoteMsg string) (rt *paneRuntime, o
 	if cwd == "" {
 		cwd = defaultWorkingDir()
 	}
-	if !d.loaded || d.loading || d.inFlight || cwd != d.cwd {
+	if !d.loaded || d.loading || (d.inFlight && !d.autoInFlight) || cwd != d.cwd {
 		if cwd != d.cwd {
 			d.maybeRefresh()
 		}

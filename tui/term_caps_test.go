@@ -110,13 +110,11 @@ func runCapabilityProfile(t *testing.T, prof terminalProfile) {
 	}, "startup DECRQM probes emitted")
 
 	startupOut := hb.out.String()
-	q1016 := strings.Index(startupOut, "\x1b[?1016$p")
-	q2027 := strings.Index(startupOut, "\x1b[?2027$p")
-	set2027 := strings.Index(startupOut, "\x1b[?2027h")
-	if set2027 < 0 || q1016 > set2027 || q2027 > set2027 {
-		t.Fatalf("DECRQM probes must precede ?2027h (q1016=%d q2027=%d set2027=%d)", q1016, q2027, set2027)
+	if strings.Contains(startupOut, "\x1b[?2027h") {
+		t.Fatalf("%s: startup must NOT eagerly emit ?2027h (out=%q)", prof.name, startupOut)
 	}
 
+	hb.out.Reset()
 	if prof.sendReports {
 		hb.send(uv.ModeReportEvent{Mode: ansi.DECMode(1016), Value: prof.pixel1016})
 		hb.send(uv.ModeReportEvent{Mode: ansi.ModeUnicodeCore, Value: prof.grapheme2027})
@@ -124,9 +122,9 @@ func runCapabilityProfile(t *testing.T, prof terminalProfile) {
 	hb.send(uv.CellSizeEvent{Width: 10, Height: 20})
 
 	stream := core.Streams()[0]
-	hb.out.Reset()
 	stream.PushData([]byte("\x1b[?1003h\x1b[?1016h\r\n👨‍👩‍👧‍👦 👍🏽 ⚠️ 1️⃣\r\n"))
 
+	assertProfileMode2027Enable(t, prof, hb)
 	assertProfileMouse(t, prof, hb, stream)
 	assertProfileReanchor(t, prof, hb)
 
@@ -145,6 +143,20 @@ func runCapabilityProfile(t *testing.T, prof terminalProfile) {
 	gotReset := strings.Contains(teardownOut, "\x1b[?2027l")
 	if gotReset != prof.wantReset2027 {
 		t.Fatalf("%s: teardown emitted ?2027l=%v, want %v (out=%q)", prof.name, gotReset, prof.wantReset2027, teardownOut)
+	}
+}
+
+func assertProfileMode2027Enable(t *testing.T, prof terminalProfile, hb *headlessBackend) {
+	t.Helper()
+	if prof.wantReset2027 {
+		waitCond(t, 2*time.Second, func() bool {
+			return strings.Contains(hb.out.String(), "\x1b[?2027h")
+		}, "reactive ?2027h emitted after ModeReset")
+		return
+	}
+	time.Sleep(60 * time.Millisecond)
+	if strings.Contains(hb.out.String(), "\x1b[?2027h") {
+		t.Fatalf("%s: must NOT emit ?2027h (out=%q)", prof.name, hb.out.String())
 	}
 }
 
@@ -224,4 +236,34 @@ func TestTier0AlacrittyRightBorderReanchorOnLeftEditAndIdleZeroBytes(t *testing.
 		out := hb.out.String()
 		return strings.Contains(out, "\x1b[?7l") && strings.Contains(out, "\x1b[7;6H")
 	}, "edit left of emoji re-anchored row 7 starting at col 6")
+}
+
+func TestMode2027ResetRepaintsFrameZero(t *testing.T) {
+	core := seedSinglePaneCore(t)
+	cfg := ship.DefaultConfig()
+	cfg.SidebarVisible = false
+	cfg.LayoutMode = "desktop"
+
+	hb := newHeadlessBackend(60, 20)
+	startApp(t, tui.Options{Client: core, Config: cfg, Backend: hb, NoAutoSpawn: true})
+	waitCond(t, 2*time.Second, func() bool { return len(core.Streams()) >= 1 }, "attached")
+
+	stream := core.Streams()[0]
+	stream.PushData([]byte("\x1b[1;1HFRAME0_MARKER"))
+	waitCond(t, 2*time.Second, func() bool {
+		return strings.Contains(hb.out.String(), "FRAME0_MARKER")
+	}, "frame-0 drawn before ModeReset")
+
+	// Clear buffer so only bytes emitted after ModeReset are observed.
+	hb.out.Reset()
+	hb.send(uv.ModeReportEvent{Mode: ansi.ModeUnicodeCore, Value: ansi.ModeReset})
+	waitCond(t, 2*time.Second, func() bool {
+		out := hb.out.String()
+		setIdx := strings.Index(out, "\x1b[?2027h")
+		if setIdx < 0 {
+			return false
+		}
+		after := out[setIdx:]
+		return strings.Contains(after, "FRAME0_MARKER")
+	}, "frame-0 repainted after reactive ?2027h")
 }

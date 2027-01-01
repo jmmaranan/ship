@@ -3,7 +3,9 @@ package tui
 import (
 	"context"
 	"path"
+	"slices"
 	"strconv"
+	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 
@@ -17,32 +19,38 @@ const (
 )
 
 type drawerState struct {
-	app           *App
-	cwd           string
-	remote        bool
-	loaded        bool // cwd's snapshot has arrived, even if it was empty
-	loading       bool
-	inFlight      bool
-	gen           uint64
-	filesGen      uint64
-	expanded      map[string]bool
-	files         []drawerFileEntry
-	filesScroll   listScroll
-	fileErr       string
-	branch        string
-	repoRoot      string
-	gitPrefix     string
-	changes       []drawerChangeEntry
-	changesScroll listScroll
-	gitErr        string
-	filter        listFilterState
-	viewer        fileViewerState
-	diff          diffReviewState
+	app             *App
+	cwd             string
+	remote          bool
+	loaded          bool // cwd's snapshot has arrived, even if it was empty
+	loading         bool
+	inFlight        bool
+	autoInFlight    bool
+	pendingAuto     bool
+	gen             uint64
+	filesGen        uint64
+	nextPollAllowed time.Time
+	lastTimedOut    bool
+	expanded        map[string]bool
+	files           []drawerFileEntry
+	filesScroll     listScroll
+	fileErr         string
+	branch          string
+	repoRoot        string
+	gitPrefix       string
+	changes         []drawerChangeEntry
+	changesScroll   listScroll
+	gitErr          string
+	filter          listFilterState
+	viewer          fileViewerState
+	diff            diffReviewState
 }
 
 type drawerFullSnapshot struct {
 	filesGen       uint64
 	sameCwd        bool
+	isAuto         bool
+	dur            time.Duration
 	prevFileRel    string
 	prevChangePath string
 	files          []drawerFileEntry
@@ -111,7 +119,7 @@ func (d *drawerState) maybeRefresh() {
 	if cwd == "" {
 		cwd = defaultWorkingDir()
 	}
-	if cwd == d.cwd && (d.inFlight || d.loaded) {
+	if cwd == d.cwd && ((d.inFlight && !d.autoInFlight) || d.loaded) {
 		return
 	}
 	if cwd != d.cwd {
@@ -125,12 +133,68 @@ func (d *drawerState) maybeRefresh() {
 		d.expanded = make(map[string]bool)
 		d.repoRoot = ""
 		d.gitPrefix = ""
+		d.nextPollAllowed = time.Time{}
+		d.lastTimedOut = false
+		d.pendingAuto = false
 		d.filter.clearAll()
 		d.filesScroll, d.changesScroll = listScroll{}, listScroll{}
 		d.loaded = false
 		a.panels.cursor[panelFiles], a.panels.cursor[panelChanges] = 0, 0
 	}
-	d.startRefresh(cwd)
+	d.startRefresh(cwd, false)
+}
+
+func (d *drawerState) shouldAutoRefresh() bool {
+	a := d.app
+	if !a.comp.outerFocused || d.remote || d.cwd == "" {
+		return false
+	}
+	layout := a.currentBentoLayout()
+	if layout.mobile {
+		return !layout.mobilePanel.Empty() && (a.panels.focus == panelFiles || a.panels.focus == panelChanges)
+	}
+	return !layout.drawer.Empty() && (!a.panels.filesFolded || !a.panels.changesFolded)
+}
+
+func (d *drawerState) scheduleAutoRefresh() {
+	if !d.shouldAutoRefresh() {
+		return
+	}
+	if d.inFlight {
+		d.pendingAuto = true
+		return
+	}
+	if d.lastTimedOut && time.Now().Before(d.nextPollAllowed) {
+		return
+	}
+	d.app.timers.armDrawerRefresh(drawerFastDebounce)
+}
+
+func (d *drawerState) pollRefresh(fast bool) {
+	if !d.shouldAutoRefresh() {
+		d.app.timers.syncDrawerPoll(false)
+		return
+	}
+	machine, cwd := d.activeContext()
+	if machine != "" {
+		d.resetRemoteState()
+		d.app.timers.syncDrawerPoll(false)
+		return
+	}
+	if cwd == "" {
+		cwd = defaultWorkingDir()
+	}
+	if cwd != d.cwd {
+		d.maybeRefresh()
+		return
+	}
+	if d.inFlight {
+		return
+	}
+	if (!fast || d.lastTimedOut) && !d.nextPollAllowed.IsZero() && time.Now().Before(d.nextPollAllowed) {
+		return
+	}
+	d.startRefresh(cwd, true)
 }
 
 func (d *drawerState) currentFileRelPath() string {
@@ -159,22 +223,33 @@ func (d *drawerState) copyExpanded() map[string]bool {
 	return out
 }
 
-func (d *drawerState) startRefresh(cwd string) {
+func (d *drawerState) startRefresh(cwd string, isAuto bool) {
 	a := d.app
 	sameCwd := cwd == d.cwd
 	prevFileRel, prevChangePath := "", ""
+	cachedRoot, cachedPrefix := "", ""
 	if sameCwd {
 		prevFileRel = d.currentFileRelPath()
 		prevChangePath = d.currentChangePath()
+		if isAuto {
+			cachedRoot, cachedPrefix = d.repoRoot, d.gitPrefix
+		}
 	}
-	d.cwd, d.loading, d.inFlight = cwd, true, true
+	d.cwd = cwd
+	d.loading = !sameCwd || !d.loaded
+	d.inFlight = true
+	d.autoInFlight = isAuto
 	d.gen++
-	d.filesGen++
+	if !isAuto {
+		d.filesGen++
+	}
 	gen, filesGen := d.gen, d.filesGen
 	expandedCopy := d.copyExpanded()
 	a.loop.spawnBG(func(ctx context.Context) {
+		start := time.Now()
 		files, fileErr := readDrawerFiles(cwd, expandedCopy)
-		gitSnap := readDrawerGitStatus(ctx, cwd)
+		gitSnap := readDrawerGitStatusWithCache(ctx, cwd, cachedRoot, cachedPrefix)
+		dur := time.Since(start)
 		a.loop.post(func() { //nolint:contextcheck // UI-loop callback spawns fresh bg task with App shutdown ctx
 			if d.gen != gen {
 				return
@@ -182,6 +257,8 @@ func (d *drawerState) startRefresh(cwd string) {
 			d.applyFullSnapshot(&drawerFullSnapshot{
 				filesGen:       filesGen,
 				sameCwd:        sameCwd,
+				isAuto:         isAuto,
+				dur:            dur,
 				prevFileRel:    prevFileRel,
 				prevChangePath: prevChangePath,
 				files:          files,
@@ -192,41 +269,119 @@ func (d *drawerState) startRefresh(cwd string) {
 	})
 }
 
+func drawerRefreshBackoff(dur time.Duration, timedOut bool) time.Duration {
+	if timedOut {
+		return drawerMaxBackoff
+	}
+	if backoff := min(drawerMaxBackoff, 4*dur); backoff > drawerPollInterval {
+		return backoff
+	}
+	return 0
+}
+
+func (d *drawerState) finishRefreshPending() {
+	if !d.pendingAuto {
+		return
+	}
+	d.pendingAuto = false
+	if !d.lastTimedOut && d.shouldAutoRefresh() {
+		d.app.timers.armDrawerRefresh(drawerFastDebounce)
+	}
+}
+
+func (d *drawerState) snapshotUnchanged(snap *drawerFullSnapshot, preserveGit bool) bool {
+	if !snap.isAuto || !snap.sameCwd || !d.loaded || d.diff.pendingStatusReload {
+		return false
+	}
+	filesMatch := d.filesGen != snap.filesGen || (slices.Equal(d.files, snap.files) && d.fileErr == snap.fileErr)
+	if !filesMatch {
+		return false
+	}
+	if preserveGit {
+		return true
+	}
+	return d.branch == snap.gitSnap.branch &&
+		d.repoRoot == snap.gitSnap.repoRoot &&
+		d.gitPrefix == snap.gitSnap.prefix &&
+		d.gitErr == snap.gitSnap.errMsg &&
+		slices.Equal(d.changes, snap.gitSnap.changes)
+}
+
 func (d *drawerState) applyFullSnapshot(snap *drawerFullSnapshot) {
 	a := d.app
-	d.loading, d.inFlight, d.loaded = false, false, true
-	if d.filesGen == snap.filesGen {
-		d.applyFilesRetention(snap.sameCwd, snap.prevFileRel, snap.files, snap.fileErr)
+	now := time.Now()
+	d.lastTimedOut = snap.gitSnap.errMsg == "(git status timed out)"
+	if backoff := drawerRefreshBackoff(snap.dur, d.lastTimedOut); backoff > 0 {
+		d.nextPollAllowed = now.Add(backoff)
+	} else {
+		d.nextPollAllowed = time.Time{}
 	}
-	targetChange := pickRetainedPath(snap.prevChangePath, d.currentChangePath())
+	d.loading, d.inFlight, d.autoInFlight = false, false, false
+
+	preserveGit := snap.isAuto && snap.sameCwd && d.loaded && d.lastTimedOut
+	if d.snapshotUnchanged(snap, preserveGit) {
+		d.finishRefreshPending()
+		return
+	}
+
+	d.loaded = true
+	prevFileCur, prevChangeCur := a.panels.cursor[panelFiles], a.panels.cursor[panelChanges]
+	fileCurVisible := d.filesScroll.cursorVisible(prevFileCur)
+	changeCurVisible := d.changesScroll.cursorVisible(prevChangeCur)
+	if d.filesGen == snap.filesGen {
+		d.applyFilesRetention(snap, fileCurVisible)
+	}
+	if !preserveGit {
+		targetChange := pickRetainedPath(snap.prevChangePath, d.currentChangePath())
+		d.applyGitSnapshot(snap, targetChange, changeCurVisible)
+	}
+	if a.panels.clampCursor(panelFiles) != prevFileCur && (!snap.isAuto || fileCurVisible) {
+		d.filesScroll.syncNext = true
+	}
+	if a.panels.clampCursor(panelChanges) != prevChangeCur && (!snap.isAuto || changeCurVisible) {
+		d.changesScroll.syncNext = true
+	}
+	a.loop.markFrameDirty()
+	d.finishRefreshPending()
+}
+
+func (d *drawerState) applyGitSnapshot(snap *drawerFullSnapshot, targetChange string, curWasVisible bool) {
 	d.branch, d.repoRoot, d.gitPrefix = snap.gitSnap.branch, snap.gitSnap.repoRoot, snap.gitSnap.prefix
 	d.changes, d.gitErr = snap.gitSnap.changes, snap.gitSnap.errMsg
 	d.diff.commentStore().setRepo(d.effectiveRepoRoot())
 	if d.diff.pendingStatusReload && d.diff.open {
 		d.diff.applyRefreshedStatus(d.changes, d.effectiveRepoRoot(), d.gitPrefix)
 	}
-	if snap.sameCwd && targetChange != "" {
-		rows := d.filteredChangeRows()
-		for i := range rows {
-			if rows[i].path == targetChange {
-				a.panels.cursor[panelChanges] = i
-				d.changesScroll.syncNext = true
-				break
-			}
-		}
-	}
-	a.panels.clampCursor(panelFiles)
-	a.panels.clampCursor(panelChanges)
-	a.loop.markFrameDirty()
+	d.retainChangeCursor(snap.sameCwd, snap.isAuto, targetChange, curWasVisible)
 }
 
-func (d *drawerState) applyFilesRetention(sameCwd bool, prevFileRel string, files []drawerFileEntry, fileErr string) {
-	targetFile := pickRetainedPath(prevFileRel, d.currentFileRelPath())
-	d.files, d.fileErr = files, fileErr
-	if sameCwd && targetFile != "" {
+func (d *drawerState) retainChangeCursor(sameCwd, isAuto bool, targetChange string, curWasVisible bool) {
+	if !sameCwd || targetChange == "" {
+		return
+	}
+	prevCur := d.app.panels.cursor[panelChanges]
+	rows := d.filteredChangeRows()
+	for i := range rows {
+		if rows[i].path == targetChange {
+			d.app.panels.cursor[panelChanges] = i
+			if !isAuto || (curWasVisible && i != prevCur) {
+				d.changesScroll.syncNext = true
+			}
+			return
+		}
+	}
+}
+
+func (d *drawerState) applyFilesRetention(snap *drawerFullSnapshot, curWasVisible bool) {
+	targetFile := pickRetainedPath(snap.prevFileRel, d.currentFileRelPath())
+	prevCur := d.app.panels.cursor[panelFiles]
+	d.files, d.fileErr = snap.files, snap.fileErr
+	if snap.sameCwd && targetFile != "" {
 		if idx := findRelPathOrAncestor(d.filteredFiles(), targetFile); idx >= 0 {
 			d.app.panels.cursor[panelFiles] = idx
-			d.filesScroll.syncNext = true
+			if !snap.isAuto || (curWasVisible && idx != prevCur) {
+				d.filesScroll.syncNext = true
+			}
 		}
 	}
 }
@@ -331,7 +486,9 @@ func (d *drawerState) resetRemoteState() {
 	d.files, d.changes = nil, nil
 	d.filter.clearAll()
 	d.filesScroll, d.changesScroll = listScroll{}, listScroll{}
-	d.loading, d.inFlight, d.loaded = false, false, false
+	d.loading, d.inFlight, d.autoInFlight, d.pendingAuto, d.loaded = false, false, false, false, false
+	d.nextPollAllowed = time.Time{}
+	d.lastTimedOut = false
 	d.gen++
 	d.filesGen++
 }
@@ -484,7 +641,13 @@ func (d *drawerState) drawFilesBox(scr uv.Screen, box uv.Rectangle, hits *HitMap
 	if !a.isMobile() {
 		chevX := innerX + innerW - 3
 		drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.filesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
-		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) { p.filesFolded = !p.filesFolded; a.loop.markFrameDirty() })
+		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) {
+			p.filesFolded = !p.filesFolded
+			if !p.filesFolded {
+				d.scheduleAutoRefresh()
+			}
+			a.loop.markFrameDirty()
+		})
 		if p.filesFolded {
 			d.filter.files.editing = false
 			return

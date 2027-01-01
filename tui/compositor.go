@@ -200,7 +200,17 @@ func (c *outerCompositor) handleKittyShmReply(okPayload bool) {
 }
 
 func (c *outerCompositor) handleModeReport(ev *uv.ModeReportEvent) {
-	pixelChanged, graphemeChanged := c.caps.handleModeReport(ev)
+	pixelChanged, graphemeChanged, enableGrapheme := c.caps.handleModeReport(ev)
+	if enableGrapheme && c.scr != nil {
+		_, _ = c.scr.WriteString("\x1b[?2027h")
+		_ = c.scr.Flush()
+		if c.width > 0 && c.height > 0 {
+			c.scr.Resize(c.width, c.height)
+		}
+		c.justResized = true
+		c.uiDirty = true
+		c.app.loop.markFrameDirty()
+	}
 	if pixelChanged {
 		c.updateMouseMode()
 		c.app.loop.markFrameDirty()

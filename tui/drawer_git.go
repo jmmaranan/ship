@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -97,6 +98,10 @@ type drawerGitSnapshot struct {
 }
 
 func readDrawerGitStatus(ctx context.Context, cwd string) drawerGitSnapshot {
+	return readDrawerGitStatusWithCache(ctx, cwd, "", "")
+}
+
+func readDrawerGitStatusWithCache(ctx context.Context, cwd, cachedRoot, cachedPrefix string) drawerGitSnapshot {
 	gitCtx, cancel := context.WithTimeout(ctx, gitStatusTimeout)
 	defer cancel()
 	// Never let a repository's own config start programs, never take index.lock, and use
@@ -115,24 +120,79 @@ func readDrawerGitStatus(ctx context.Context, cwd string) drawerGitSnapshot {
 		return drawerGitSnapshot{errMsg: "(not a git repository)"}
 	}
 	branch, changes, errMsg := parseGitPorcelain(out.whole())
+	repoRoot, prefix := cachedRoot, cachedPrefix
+	if !canReuseGitRoot(cwd, repoRoot) {
+		repoRoot, prefix = readDrawerGitRootAndPrefix(gitCtx, cwd)
+	}
 	return drawerGitSnapshot{
 		branch:   branch,
-		repoRoot: readDrawerGitRevParse(gitCtx, cwd, "--show-toplevel"),
-		prefix:   readDrawerGitRevParse(gitCtx, cwd, "--show-prefix"),
+		repoRoot: repoRoot,
+		prefix:   prefix,
 		changes:  changes,
 		errMsg:   errMsg,
 	}
 }
 
-func readDrawerGitRevParse(ctx context.Context, cwd, flag string) string {
-	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", cwd, "rev-parse", flag) //nolint:gosec // G204: fixed git binary with local workspace cwd
+func canReuseGitRoot(cwd, cachedRoot string) bool {
+	if cachedRoot == "" || !gitRootValid(cachedRoot) {
+		return false
+	}
+	resolvedCwd := cwd
+	if eval, err := filepath.EvalSymlinks(cwd); err == nil {
+		resolvedCwd = eval
+	}
+	resolvedRoot := cachedRoot
+	if eval, err := filepath.EvalSymlinks(cachedRoot); err == nil {
+		resolvedRoot = eval
+	}
+	cleanCwd := filepath.Clean(resolvedCwd)
+	cleanRoot := filepath.Clean(resolvedRoot)
+	if cleanCwd == cleanRoot {
+		return true
+	}
+	rel, err := filepath.Rel(cleanRoot, cleanCwd)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return false
+	}
+	for dir := cleanCwd; dir != cleanRoot; {
+		if gitRootValid(dir) {
+			return false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+	return true
+}
+
+func gitRootValid(repoRoot string) bool {
+	if repoRoot == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(repoRoot, ".git"))
+	return err == nil
+}
+
+func readDrawerGitRootAndPrefix(ctx context.Context, cwd string) (repoRoot, prefix string) {
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", cwd, "rev-parse", "--show-toplevel", "--show-prefix") //nolint:gosec // G204: fixed git binary with local workspace cwd
 	cmd.WaitDelay = 200 * time.Millisecond
 	out := &cappedBuffer{limit: 4096}
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return ""
+		return "", ""
 	}
-	return strings.TrimRight(out.b.String(), "\r\n")
+	raw := strings.TrimRight(out.b.String(), "\r\n")
+	if raw == "" {
+		return "", ""
+	}
+	parts := strings.SplitN(raw, "\n", 2)
+	repoRoot = strings.TrimRight(parts[0], "\r")
+	if len(parts) == 2 {
+		prefix = strings.TrimRight(parts[1], "\r")
+	}
+	return repoRoot, prefix
 }
 
 // cappedBuffer keeps the first limit bytes and discards the rest, so git never blocks on a full pipe.

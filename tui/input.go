@@ -126,9 +126,12 @@ func (in *inputState) handleFocusChange(focused bool) {
 	if focused {
 		a.reclaimOwnedSizes()
 		a.syncPaneSizes()
+		a.timers.syncDrawerPoll(a.panels.drawer.shouldAutoRefresh())
+		a.panels.drawer.scheduleAutoRefresh()
 	} else {
 		in.drag = dragLatch{}
 		in.sel.active = false
+		a.timers.syncDrawerPoll(false)
 	}
 	// S4: herdr-core emits ESC[I / ESC[O itself on stream.Focus(bool).
 	if rt := a.activeRuntime(); rt != nil {

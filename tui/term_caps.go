@@ -6,34 +6,45 @@ import (
 	"hash/fnv"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
 
 // startupModeSequences queries DEC ?1016 (SGR-Pixel mouse) and ?2027 (Unicode
-// grapheme clustering) before enabling ?1004h, ?2027h, and querying cell size.
-// Hosts that already have ?2027 set report ModeSet before processing ?2027h so
-// teardown can preserve the user's shell setting.
-const startupModeSequences = "\x1b[?1016$p\x1b[?2027$p\x1b[?1004h\x1b[?2027h\x1b[16t"
+// grapheme clustering) before enabling ?1004h and querying cell size. DEC
+// ?2027 is enabled reactively only after the host explicitly reports ModeReset
+// so early exits never leave ?2027 stuck on.
+const startupModeSequences = "\x1b[?1016$p\x1b[?2027$p\x1b[?1004h\x1b[16t"
 
 // outerCaps tracks DECRPM capability replies from the host terminal and
 // drives host-safe mouse encoding, ?2027 teardown restoration, and cursor
 // re-anchoring on non-?2027 terminals (e.g. Alacritty).
 type outerCaps struct {
-	pixelMouseReported bool
-	pixelMouseVal      ansi.ModeSetting
-	graphemeReported   bool
-	graphemeVal        ansi.ModeSetting
-	reanchorSigs       []uint64
+	pixelMouseReported  bool
+	pixelMouseVal       ansi.ModeSetting
+	graphemeReported    bool
+	graphemeVal         ansi.ModeSetting
+	graphemeEnabledByUs bool
+	colorProfile        colorprofile.Profile
+	colorProfileSet     bool
+	reanchorSigs        []uint64
 }
 
-func (oc *outerCaps) handleModeReport(ev *uv.ModeReportEvent) (pixelChanged, graphemeChanged bool) {
+func (oc *outerCaps) effectiveColorProfile() colorprofile.Profile {
+	if !oc.colorProfileSet {
+		return colorprofile.TrueColor
+	}
+	return oc.colorProfile
+}
+
+func (oc *outerCaps) handleModeReport(ev *uv.ModeReportEvent) (pixelChanged, graphemeChanged, enableGrapheme bool) {
 	switch ev.Mode {
 	case ansi.DECMode(1016):
 		prev := oc.pixelMouseSupported()
 		oc.pixelMouseReported = true
 		oc.pixelMouseVal = ev.Value
-		return oc.pixelMouseSupported() != prev, false
+		return oc.pixelMouseSupported() != prev, false, false
 	case ansi.ModeUnicodeCore:
 		prev := oc.graphemeUnsupported()
 		oc.graphemeReported = true
@@ -41,9 +52,13 @@ func (oc *outerCaps) handleModeReport(ev *uv.ModeReportEvent) (pixelChanged, gra
 		if oc.graphemeUnsupported() != prev {
 			oc.reanchorSigs = nil
 		}
-		return false, oc.graphemeUnsupported() != prev
+		if ev.Value == ansi.ModeReset && !oc.graphemeEnabledByUs {
+			oc.graphemeEnabledByUs = true
+			enableGrapheme = true
+		}
+		return false, oc.graphemeUnsupported() != prev, enableGrapheme
 	default:
-		return false, false
+		return false, false, false
 	}
 }
 
@@ -61,12 +76,12 @@ func (oc *outerCaps) graphemeUnsupported() bool {
 	return oc.graphemeVal.IsNotRecognized() || oc.graphemeVal.IsPermanentlyReset()
 }
 
-// teardownMode2027 returns the DEC ?2027 reset sequence only when the host
-// reported ?2027 as reset-but-settable at startup. Terminals that started with
+// teardownMode2027 returns the DEC ?2027 reset sequence only when ship itself
+// enabled ?2027 after the host reported ModeReset. Terminals that started with
 // ?2027 enabled (Ghostty, foot), do not recognize it (Alacritty), or never
 // replied are left untouched.
 func (oc *outerCaps) teardownMode2027() string {
-	if oc.graphemeReported && oc.graphemeVal == ansi.ModeReset {
+	if oc.graphemeEnabledByUs {
 		return "\x1b[?2027l"
 	}
 	return ""
@@ -104,7 +119,7 @@ func (oc *outerCaps) buildNonGraphemeReanchor(scr *uv.TerminalScreen, w, h int, 
 			continue
 		}
 		oc.reanchorSigs[y] = sig
-		appendReanchoredRow(&buf, scr, y, maxW, firstDrift)
+		appendReanchoredRow(&buf, scr, y, maxW, firstDrift, oc.effectiveColorProfile())
 	}
 	if buf.Len() == 0 {
 		return nil
@@ -164,12 +179,18 @@ func hashCell(h interface{ Write([]byte) (int, error) }, scratch *[8]byte, x int
 	_, _ = h.Write([]byte{0xff})
 }
 
-func appendReanchoredRow(buf *bytes.Buffer, scr *uv.TerminalScreen, y, maxW, firstDrift int) {
+func writeReanchorReset(buf *bytes.Buffer, profile colorprofile.Profile) {
+	if profile != colorprofile.NoTTY {
+		buf.WriteString(ansi.ResetStyle)
+	}
+}
+
+func appendReanchoredRow(buf *bytes.Buffer, scr *uv.TerminalScreen, y, maxW, firstDrift int, profile colorprofile.Profile) {
 	if firstDrift >= maxW {
 		return
 	}
 	_, _ = fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, firstDrift+1)
-	buf.WriteString(ansi.ResetStyle)
+	writeReanchorReset(buf, profile)
 	var prevStyle uv.Style
 	var prevLink uv.Link
 	needMove := false
@@ -182,35 +203,45 @@ func appendReanchoredRow(buf *bytes.Buffer, scr *uv.TerminalScreen, y, maxW, fir
 			_, _ = fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, x+1)
 			needMove = false
 		}
-		if c.Link != prevLink {
-			writeOSCLink(buf, c.Link)
-			prevLink = c.Link
+		curLink := uv.ConvertLink(c.Link, profile)
+		if curLink != prevLink {
+			writeOSCLink(buf, curLink)
+			prevLink = curLink
 		}
-		if !c.Style.Equal(&prevStyle) {
-			buf.WriteString(uv.StyleDiff(&prevStyle, &c.Style))
-			prevStyle = c.Style
+		curStyle := uv.ConvertStyle(c.Style, profile)
+		if !curStyle.Equal(&prevStyle) {
+			buf.WriteString(uv.StyleDiff(&prevStyle, &curStyle))
+			prevStyle = curStyle
 		}
 		if cellNeedsGraphemeReanchor(c) {
-			// Clear the full cell slot first so glyphs rendered narrower than
-			// c.Width (e.g. VS16/keycaps on Alacritty) cannot leave stray tail text.
-			for range min(max(1, c.Width), maxW-x) {
-				buf.WriteByte(' ')
-			}
-			_, _ = fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, x+1)
-			buf.WriteString(c.Content)
+			writeReanchoredCluster(buf, y, x, maxW, c)
 			needMove = true
 			continue
 		}
-		if c.Content == "" {
-			buf.WriteByte(' ')
-		} else {
-			buf.WriteString(c.Content)
-		}
+		writeCellText(buf, c)
 	}
 	if !prevLink.IsZero() {
 		buf.WriteString(ansi.ResetHyperlink())
 	}
-	buf.WriteString(ansi.ResetStyle)
+	writeReanchorReset(buf, profile)
+}
+
+func writeReanchoredCluster(buf *bytes.Buffer, y, x, maxW int, c *uv.Cell) {
+	// Clear the full cell slot first so glyphs rendered narrower than
+	// c.Width (e.g. VS16/keycaps on Alacritty) cannot leave stray tail text.
+	for range min(max(1, c.Width), maxW-x) {
+		buf.WriteByte(' ')
+	}
+	_, _ = fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, x+1)
+	buf.WriteString(c.Content)
+}
+
+func writeCellText(buf *bytes.Buffer, c *uv.Cell) {
+	if c.Content == "" {
+		buf.WriteByte(' ')
+		return
+	}
+	buf.WriteString(c.Content)
 }
 
 func writeOSCLink(buf *bytes.Buffer, link uv.Link) {

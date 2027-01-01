@@ -29,6 +29,7 @@ type hostNotifier struct {
 	customBackend bool
 	backend       notifyBackend
 	inTmux        bool
+	desktopAvail  bool
 	envProbed     bool
 	desktopHook   func(title, body string)
 }
@@ -44,6 +45,36 @@ func (n *hostNotifier) ensureProbed() {
 		os.Getenv("KITTY_WINDOW_ID"),
 	)
 	n.inTmux = strings.TrimSpace(os.Getenv("TMUX")) != ""
+	n.desktopAvail = detectDesktopNotifierEnv(
+		runtime.GOOS,
+		os.Getenv("SSH_CONNECTION"),
+		os.Getenv("WAYLAND_DISPLAY"),
+		os.Getenv("DISPLAY"),
+		exec.LookPath,
+	)
+}
+
+func (n *hostNotifier) canUseDesktop() bool {
+	return n.desktopHook != nil || (!n.customBackend && n.desktopAvail)
+}
+
+func detectDesktopNotifierEnv(goos, sshConn, wayland, display string, lookPath func(string) (string, error)) bool {
+	if strings.TrimSpace(sshConn) != "" || lookPath == nil {
+		return false
+	}
+	switch goos {
+	case "linux":
+		if strings.TrimSpace(wayland) == "" && strings.TrimSpace(display) == "" {
+			return false
+		}
+		_, err := lookPath("notify-send")
+		return err == nil
+	case "darwin":
+		_, err := lookPath("osascript")
+		return err == nil
+	default:
+		return false
+	}
 }
 
 func detectNotifyBackendEnv(termProgram, term, kittyWindowID string) notifyBackend {
@@ -139,21 +170,68 @@ func formatOSCNotification(backend notifyBackend, title, body string, inTmux boo
 	return seq
 }
 
+func formatAlertToast(title, body string) string {
+	t := sanitizeNotifyText(title, false)
+	b := sanitizeNotifyText(body, false)
+	switch {
+	case t != "" && b != "":
+		return t + ": " + b
+	case t != "":
+		return t
+	default:
+		return b
+	}
+}
+
+func normalizeNotifyMode(raw string) string {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	if mode == "" {
+		return layoutModeAuto
+	}
+	return mode
+}
+
+func resolveNotifyTransport(mode string, bgWhileFocused, canDesktop bool, backend notifyBackend) (useOSC, useDesktop bool) {
+	if mode == "osc" {
+		return true, false
+	}
+	if mode == layoutModeDesktop {
+		return false, true
+	}
+	if bgWhileFocused && canDesktop {
+		return false, true
+	}
+	if backend != notifyBackendNone {
+		return true, false
+	}
+	return false, true
+}
+
 // emitHostNotification delivers a recorded notification to the host terminal
 // (OSC 9 / 99 / 777) or OS desktop notifier according to cfg.Notifications and
 // cfg.BellOnAlert. Active-pane alerts while the outer window is focused are
 // suppressed here (recording in activityLog is always unconditional).
-func (c *outerCompositor) emitHostNotification(title, body, terminalAddr string) {
+// Background-pane alerts while focused show an in-app toast and prefer the
+// local OS desktop notifier under "auto" because modern host terminals suppress
+// OSC popups while their own OS window has focus.
+func (c *outerCompositor) emitHostNotification(title, body, terminalAddr string, isError bool) {
 	a := c.app
-	mode := strings.ToLower(strings.TrimSpace(a.cfg.Notifications))
-	if mode == "" {
-		mode = layoutModeAuto
-	}
+	mode := normalizeNotifyMode(a.cfg.Notifications)
 	if mode == iconStyleOff {
 		return
 	}
-	if c.outerFocused && terminalAddr != "" && terminalAddr == a.activeTerminalAddr() {
+	activeAddr := a.activeTerminalAddr()
+	if c.outerFocused && terminalAddr != "" && terminalAddr == activeAddr {
 		return
+	}
+	bgWhileFocused := c.outerFocused && terminalAddr != "" && terminalAddr != activeAddr
+	if bgWhileFocused {
+		if toastMsg := formatAlertToast(title, body); toastMsg != "" {
+			prev := a.activity.suppressToastErr
+			a.activity.suppressToastErr = true
+			a.showToastNow(toastMsg, isError)
+			a.activity.suppressToastErr = prev
+		}
 	}
 	c.notifier.ensureProbed()
 	if a.cfg.BellOnAlert && c.scr != nil {
@@ -161,7 +239,7 @@ func (c *outerCompositor) emitHostNotification(title, body, terminalAddr string)
 		_ = c.scr.Flush()
 	}
 
-	useOSC := mode == "osc" || (mode == layoutModeAuto && c.notifier.backend != notifyBackendNone)
+	useOSC, useDesktop := resolveNotifyTransport(mode, bgWhileFocused, c.notifier.canUseDesktop(), c.notifier.backend)
 	if useOSC {
 		if seq := formatOSCNotification(c.notifier.backend, title, body, c.notifier.inTmux); seq != "" && c.scr != nil {
 			_, _ = c.scr.WriteString(seq)
@@ -169,7 +247,7 @@ func (c *outerCompositor) emitHostNotification(title, body, terminalAddr string)
 		}
 		return
 	}
-	if mode == layoutModeDesktop || mode == layoutModeAuto {
+	if useDesktop {
 		c.dispatchDesktopNotification(title, body)
 	}
 }
@@ -290,7 +368,8 @@ func (s *coreSync) checkAgentTransition(addr string) {
 	if prog != "" {
 		title = fmt.Sprintf("%s (%s)", title, prog)
 	}
-	a.comp.emitHostNotification(title, msg, addr)
+	a.comp.emitHostNotification(title, msg, addr, level == activityLevelError)
+	a.panels.drawer.scheduleAutoRefresh()
 }
 
 func agentAlertLevel(curState, curMsg string, curTurn uint64, prev *agentNotifState, hadPrev bool) (level, fallback string) {

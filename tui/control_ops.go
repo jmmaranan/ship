@@ -284,7 +284,7 @@ func (o controlOps) handleDo(req *ship.ControlRequest) (any, error) {
 			o.app.showToastNow(msg, false)
 			if msg != "" {
 				o.app.activity.recordNotification(activityEntry{Level: activityLevelInfo, Message: msg})
-				o.app.comp.emitHostNotification("ship", msg, "")
+				o.app.comp.emitHostNotification("ship", msg, "", false)
 			}
 		}
 		return map[string]any{"ok": true}, nil

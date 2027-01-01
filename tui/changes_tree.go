@@ -203,7 +203,13 @@ func (d *drawerState) drawChangesHeader(scr uv.Screen, box uv.Rectangle, hdrFg u
 	if !a.isMobile() {
 		chevX := innerX + innerW - 3
 		drawTextAt(scr, chevX, hdrY, 3, foldChevron(p.changesFolded), uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
-		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) { p.changesFolded = !p.changesFolded; a.loop.markFrameDirty() })
+		hits.OnClick(uv.Rect(chevX, hdrY, 3, 1), func(_, _ int) {
+			p.changesFolded = !p.changesFolded
+			if !p.changesFolded {
+				d.scheduleAutoRefresh()
+			}
+			a.loop.markFrameDirty()
+		})
 		rightEnd = chevX
 	}
 	if total := d.diff.commentStore().total(); total > 0 && rightEnd-innerX > 18 {
