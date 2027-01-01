@@ -6,16 +6,6 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
-type accEntrySpan struct {
-	startLine int
-	height    int
-}
-
-type accVisualLayout struct {
-	spans      []accEntrySpan
-	totalLines int
-}
-
 type drawnMobSpan struct {
 	minY   int
 	maxY   int
@@ -29,7 +19,7 @@ type boardMobileCtrl struct {
 	vscroll uv.Rectangle
 	hasBar  bool
 	acc     []boardAccRow
-	layout  accVisualLayout
+	layout  boardVisualLayout
 	drawn   []drawnMobSpan
 }
 
@@ -44,117 +34,18 @@ type boardMobDragSpec struct {
 	onScroll    func(int)
 }
 
-func buildAccordionLayout(acc []boardAccRow, cardH int) accVisualLayout {
-	spans := make([]accEntrySpan, len(acc))
-	line := 0
-	for i := range acc {
-		h := 1
-		if !acc[i].isHeader {
-			h = max(1, cardH)
-		}
-		spans[i] = accEntrySpan{startLine: line, height: h}
-		line += h
-		if !acc[i].isHeader && i+1 < len(acc) && acc[i+1].isHeader {
-			line++ // 1 non-selectable trailing spacer between expanded section and next header
-		}
-	}
-	return accVisualLayout{spans: spans, totalLines: line}
-}
-
-func accMaxScroll(lay *accVisualLayout, viewH int) int {
-	raw := lay.totalLines - max(1, viewH)
-	if raw <= 0 {
-		return 0
-	}
-	for _, sp := range lay.spans {
-		if sp.startLine >= raw {
-			return sp.startLine
-		}
-	}
-	return raw
-}
-
-func snapAccScrollToEntryStart(scroll int, lay *accVisualLayout, cursor, maxScroll int) int {
-	for i, sp := range lay.spans {
-		if sp.startLine < scroll && scroll < sp.startLine+sp.height {
-			next := sp.startLine + sp.height
-			if i+1 < len(lay.spans) && lay.spans[i+1].startLine > next {
-				next = lay.spans[i+1].startLine
-			}
-			if next <= maxScroll && (cursor < 0 || cursor >= len(lay.spans) || lay.spans[cursor].startLine >= next) {
-				return next
-			}
-			return sp.startLine
-		}
-	}
-	return scroll
-}
-
-func clampAccScroll(cursor, scroll int, lay *accVisualLayout, viewH int) int {
-	viewH = max(1, viewH)
-	maxScroll := accMaxScroll(lay, viewH)
-	scroll = max(0, min(maxScroll, scroll))
-	if cursor >= 0 && cursor < len(lay.spans) {
-		sp := lay.spans[cursor]
-		if sp.startLine < scroll {
-			scroll = sp.startLine
-		} else if sp.startLine+sp.height > scroll+viewH {
-			scroll = sp.startLine + sp.height - viewH
-		}
-	}
-	scroll = snapAccScrollToEntryStart(scroll, lay, cursor, maxScroll)
-	return max(0, min(maxScroll, scroll))
-}
-
-func accVisibleCount(lay *accVisualLayout, scroll, viewH int) int {
-	end := scroll + max(1, viewH)
-	n := 0
-	for _, sp := range lay.spans {
-		if sp.startLine+sp.height > scroll && sp.startLine < end {
-			n++
-		}
-	}
-	return max(1, n)
-}
-
-func accCursorForScroll(cursor, scroll int, lay *accVisualLayout, viewH int) int {
-	if len(lay.spans) == 0 {
-		return 0
-	}
-	end := scroll + max(1, viewH)
-	if cursor >= 0 && cursor < len(lay.spans) {
-		sp := lay.spans[cursor]
-		if sp.startLine >= scroll && sp.startLine+sp.height <= end {
-			return cursor
-		}
-	}
-	for i, sp := range lay.spans {
-		if sp.startLine >= scroll && sp.startLine+sp.height <= end {
-			return i
-		}
-	}
-	for i, sp := range lay.spans {
-		if sp.startLine+sp.height > scroll {
-			return i
-		}
-	}
-	return len(lay.spans) - 1
-}
-
-func accordionCardHeight(areaH int) int {
-	if areaH >= 10 {
-		return 2
-	}
+func accordionCardHeight(_ int) int {
 	return 1
 }
 
 func (m *boardModal) drawMobileAccordion(scr uv.Screen, area uv.Rectangle, mp *modalPalette, hits *HitMap) {
 	acc := m.accordionRows()
-	cardH := accordionCardHeight(area.Dy())
-	lay := buildAccordionLayout(acc, cardH)
-	content, vscroll, hasBar := splitModalListRect(area, lay.totalLines, area.Dy())
-	m.accScroll = clampAccScroll(m.accCursor, m.accScroll, &lay, area.Dy())
-	m.accVisible = accVisibleCount(&lay, m.accScroll, area.Dy())
+	viewH := max(1, area.Dy())
+	cardH := accordionCardHeight(viewH)
+	lay := buildAccordionLayoutOpts(acc, cardH, showBoardWsHeaders(viewH, cardH))
+	content, vscroll, hasBar := splitModalListRect(area, lay.totalLines, viewH)
+	m.accScroll = clampBoardScroll(m.accCursor, m.accScroll, &lay, viewH)
+	m.accVisible = boardPageVisibleCount(&lay, viewH)
 
 	drawn := m.renderAccordionEntries(scr, content, acc, &lay, mp)
 	m.registerMobileControls(scr, &boardMobileCtrl{
@@ -167,18 +58,29 @@ func (m *boardModal) renderAccordionEntries(
 	scr uv.Screen,
 	content uv.Rectangle,
 	acc []boardAccRow,
-	lay *accVisualLayout,
+	lay *boardVisualLayout,
 	mp *modalPalette,
 ) []drawnMobSpan {
+	pole := m.inkPole()
+	wsX := content.Min.X + 3
+	if content.Dx() <= 6 {
+		wsX = content.Min.X + 1
+	}
+	for i := range lay.headers {
+		y := content.Min.Y + (lay.headers[i].line - m.accScroll)
+		if y < content.Min.Y || y >= content.Max.Y {
+			continue
+		}
+		drawWorkspaceSubheader(scr, uv.Rect(content.Min.X, y, content.Dx(), 1), wsX, &lay.headers[i], mp, pole)
+	}
 	drawn := make([]drawnMobSpan, 0, len(acc))
 	for i := range acc {
 		sp := lay.spans[i]
 		top := content.Min.Y + (sp.startLine - m.accScroll)
-		bot := top + sp.height
 		if top < content.Min.Y || top >= content.Max.Y {
 			continue
 		}
-		visBot := min(content.Max.Y, bot)
+		visBot := min(content.Max.Y, top+sp.height)
 		sel := i == m.accCursor
 		cp := acc[i]
 		ds := drawnMobSpan{minY: top, maxY: visBot, target: &cp}
@@ -187,7 +89,8 @@ func (m *boardModal) renderAccordionEntries(
 		} else if cp.cardIdx < len(m.buckets[cp.bucket]) {
 			card := &m.buckets[cp.bucket][cp.cardIdx]
 			ds.addr = card.addr
-			m.drawCard(scr, uv.Rect(content.Min.X, top, content.Dx(), visBot-top), card, sel, mp)
+			showSpace := sp.headerLine < 0 || sp.headerLine < m.accScroll || sp.headerLine >= m.accScroll+content.Dy()
+			m.drawCard(scr, uv.Rect(content.Min.X, top, content.Dx(), visBot-top), card, sel, &boardCardOpt{mp: mp, showSpace: showSpace})
 		}
 		drawn = append(drawn, ds)
 	}
@@ -226,15 +129,16 @@ func findDrawnMobSpan(spans []drawnMobSpan, sy int) (target *boardAccRow, addr s
 
 func (m *boardModal) registerMobileControls(scr uv.Screen, c *boardMobileCtrl, mp *modalPalette, hits *HitMap) {
 	viewH := max(1, c.area.Dy())
-	effTotal := accMaxScroll(&c.layout, viewH) + viewH
+	effTotal := boardMaxScroll(&c.layout, viewH) + viewH
 	onScroll := func(next int) {
 		cur := m.accordionRows()
-		lay := buildAccordionLayout(cur, accordionCardHeight(viewH))
-		maxScroll := accMaxScroll(&lay, viewH)
-		snapped := snapAccScrollToEntryStart(max(0, min(maxScroll, next)), &lay, -1, maxScroll)
+		cardH := accordionCardHeight(viewH)
+		lay := buildAccordionLayoutOpts(cur, cardH, showBoardWsHeaders(viewH, cardH))
+		maxScroll := boardMaxScroll(&lay, viewH)
+		snapped := snapBoardScroll(max(0, min(maxScroll, next)), &lay, -1, maxScroll)
 		m.accScroll = snapped
-		m.accVisible = accVisibleCount(&lay, snapped, viewH)
-		m.accCursor = accCursorForScroll(m.accCursor, snapped, &lay, viewH)
+		m.accVisible = boardPageVisibleCount(&lay, viewH)
+		m.accCursor = boardCursorForScroll(m.accCursor, snapped, &lay, viewH)
 		m.syncSelectedFromAcc(cur)
 	}
 	if hits != nil && !c.content.Empty() {

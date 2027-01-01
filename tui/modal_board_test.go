@@ -121,8 +121,8 @@ func assertBoardBuckets(t *testing.T, bm *boardModal) {
 	if bm.totalAgents != 7 {
 		t.Fatalf("totalAgents=%d, want 7 (shells excluded, pinned included)", bm.totalAgents)
 	}
-	if len(bm.buckets[boardBlocked]) != 2 || bm.buckets[boardBlocked][0].addr != "t_err" || bm.buckets[boardBlocked][1].addr != "t_blk" {
-		t.Fatalf("BLOCKED bucket wrong: %+v", bm.buckets[boardBlocked])
+	if len(bm.buckets[boardBlocked]) != 2 || bm.buckets[boardBlocked][0].addr != "t_blk" || bm.buckets[boardBlocked][1].addr != "t_err" {
+		t.Fatalf("BLOCKED bucket wrong (active workspace first, unmounted last): %+v", bm.buckets[boardBlocked])
 	}
 	if len(bm.buckets[boardWorking]) != 2 || bm.buckets[boardWorking][0].addr != "t_wpn" || bm.buckets[boardWorking][1].addr != "t_wrk" {
 		t.Fatalf("WORKING bucket wrong (pinned must sort first): %+v", bm.buckets[boardWorking])

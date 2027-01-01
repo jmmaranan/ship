@@ -239,98 +239,130 @@ func (m *boardModal) drawKanbanColumnCards(scr uv.Screen, body uv.Rectangle, b b
 		return
 	}
 	cards := m.buckets[b]
-	cardH := 3
-	if body.Dy() < 6 {
-		cardH = 2
-	}
-	if body.Dy() < 2 {
-		cardH = 1
-	}
-	visCards := max(1, body.Dy()/cardH)
-	m.colVisible[b] = visCards
-	content, vscroll, hasBar := splitModalListRect(body, len(cards), visCards)
+	viewH := max(1, body.Dy())
+	cardH := columnCardHeight(viewH)
+	showHeaders := showBoardWsHeaders(viewH, cardH)
+	lay := buildColumnLayout(cards, cardH, showHeaders)
+	content, vscroll, hasBar := splitModalListRect(body, lay.totalLines, viewH)
 	if hasBar {
-		vscroll = uv.Rect(vscroll.Min.X, body.Min.Y, vscroll.Dx(), max(1, body.Dy()))
+		vscroll = uv.Rect(vscroll.Min.X, body.Min.Y, vscroll.Dx(), viewH)
 	}
-	m.scroll[b] = clampListScroll(m.row[b], m.scroll[b], len(cards), visCards)
+	m.scroll[b] = clampBoardScroll(m.row[b], m.scroll[b], &lay, viewH)
+	m.colVisible[b] = boardPageVisibleCount(&lay, viewH)
 
+	var drawn []drawnColSpan
 	if len(cards) == 0 {
 		msgFg := ensureContrast(mp.mutedFg, mp.boxBg, mp.primaryFg, m.inkPole(), minModalMutedContrast)
-		ex := cardTextStartX(content)
+		ex := cardTextStartX(content, false)
 		drawTextAt(scr, ex, body.Min.Y, max(1, content.Max.X-ex-1), "— empty", uv.Style{Fg: msgFg, Bg: mp.boxBg})
 	} else {
-		for slot := range visCards {
-			idx := m.scroll[b] + slot
-			if idx >= len(cards) {
-				break
-			}
-			y := body.Min.Y + slot*cardH
-			if y+cardH > body.Max.Y {
-				break
-			}
-			cr := uv.Rect(content.Min.X, y, content.Dx(), cardH)
-			m.drawCard(scr, cr, &cards[idx], activeCol && idx == m.row[b], mp)
-		}
+		drawn = m.renderColumnEntries(scr, content, b, activeCol, &lay, mp)
 	}
 	m.registerColumnControls(scr, &boardColCtrl{
 		body: body, content: content, vscroll: vscroll, hasBar: hasBar,
-		bucket: b, visCards: visCards, cardH: cardH,
+		bucket: b, layout: lay, drawn: drawn,
 	}, mp, hits)
 }
 
+func (m *boardModal) renderColumnEntries(
+	scr uv.Screen,
+	content uv.Rectangle,
+	b boardBucket,
+	activeCol bool,
+	lay *boardVisualLayout,
+	mp *modalPalette,
+) []drawnColSpan {
+	pole := m.inkPole()
+	for i := range lay.headers {
+		y := content.Min.Y + (lay.headers[i].line - m.scroll[b])
+		if y < content.Min.Y || y >= content.Max.Y {
+			continue
+		}
+		drawWorkspaceSubheader(scr, uv.Rect(content.Min.X, y, content.Dx(), 1), content.Min.X+1, &lay.headers[i], mp, pole)
+	}
+	cards := m.buckets[b]
+	drawn := make([]drawnColSpan, 0, len(cards))
+	viewH := content.Dy()
+	for i := range cards {
+		sp := lay.spans[i]
+		top := content.Min.Y + (sp.startLine - m.scroll[b])
+		if top < content.Min.Y || top >= content.Max.Y {
+			continue
+		}
+		visBot := min(content.Max.Y, top+sp.height)
+		showSpace := sp.headerLine < 0 || sp.headerLine < m.scroll[b] || sp.headerLine >= m.scroll[b]+viewH
+		m.drawCard(scr, uv.Rect(content.Min.X, top, content.Dx(), visBot-top), &cards[i], activeCol && i == m.row[b], &boardCardOpt{mp: mp, showSpace: showSpace})
+		drawn = append(drawn, drawnColSpan{minY: top, maxY: visBot, addr: cards[i].addr})
+	}
+	return drawn
+}
+
+type drawnColSpan struct {
+	minY int
+	maxY int
+	addr string
+}
+
 type boardColCtrl struct {
-	body     uv.Rectangle
-	content  uv.Rectangle
-	vscroll  uv.Rectangle
-	hasBar   bool
-	bucket   boardBucket
-	visCards int
-	cardH    int
+	body    uv.Rectangle
+	content uv.Rectangle
+	vscroll uv.Rectangle
+	hasBar  bool
+	bucket  boardBucket
+	layout  boardVisualLayout
+	drawn   []drawnColSpan
 }
 
 type boardDragSpec struct {
 	rect        uv.Rectangle
 	startY      int
 	startScroll int
-	rowH        int
+	totalLines  int
+	viewH       int
 	bucket      boardBucket
 	addr        string
 	onScroll    func(int)
 }
 
-func (m *boardModal) registerColumnControls(scr uv.Screen, c *boardColCtrl, mp *modalPalette, hits *HitMap) {
-	b, visCards, cardH := c.bucket, c.visCards, max(1, c.cardH)
-	onScroll := func(next int) {
-		m.scroll[b] = next
-		m.col = int(b)
-		m.row[b] = modalListScrollCursor(m.row[b], next, len(m.buckets[b]), visCards)
-		m.syncSelectedFromCol()
-	}
-	drawnAddrs := make([]string, visCards)
-	for slot := range visCards {
-		idx := m.scroll[b] + slot
-		if idx >= 0 && idx < len(m.buckets[b]) {
-			drawnAddrs[slot] = m.buckets[b][idx].addr
+func findDrawnColSpan(spans []drawnColSpan, sy int) string {
+	for i := range spans {
+		if sy >= spans[i].minY && sy < spans[i].maxY {
+			return spans[i].addr
 		}
+	}
+	return ""
+}
+
+func (m *boardModal) registerColumnControls(scr uv.Screen, c *boardColCtrl, mp *modalPalette, hits *HitMap) {
+	b := c.bucket
+	viewH := max(1, c.body.Dy())
+	effTotal := boardMaxScroll(&c.layout, viewH) + viewH
+	onScroll := func(next int) {
+		cardH := columnCardHeight(viewH)
+		lay := buildColumnLayout(m.buckets[b], cardH, showBoardWsHeaders(viewH, cardH))
+		maxScroll := boardMaxScroll(&lay, viewH)
+		snapped := snapBoardScroll(max(0, min(maxScroll, next)), &lay, -1, maxScroll)
+		m.scroll[b] = snapped
+		m.col = int(b)
+		m.colVisible[b] = boardPageVisibleCount(&lay, viewH)
+		m.row[b] = boardCursorForScroll(m.row[b], snapped, &lay, viewH)
+		m.syncSelectedFromCol()
 	}
 	if hits != nil && !c.content.Empty() {
 		rect := c.content
+		drawn := c.drawn
 		hits.OnDrag(rect, func(_, sy int) (onMove, onEnd func(x, y int)) {
-			startScroll := m.scroll[b]
-			slot := (sy - rect.Min.Y) / cardH
-			var addr string
-			if slot >= 0 && slot < len(drawnAddrs) {
-				addr = drawnAddrs[slot]
-			}
+			addr := findDrawnColSpan(drawn, sy)
 			return m.makeColDragHandlers(&boardDragSpec{
-				rect: rect, startY: sy, startScroll: startScroll,
-				rowH: cardH, bucket: b, addr: addr, onScroll: onScroll,
+				rect: rect, startY: sy, startScroll: m.scroll[b],
+				totalLines: effTotal, viewH: viewH,
+				bucket: b, addr: addr, onScroll: onScroll,
 			})
 		})
 	}
 	if c.hasBar {
 		drawModalVScroll(scr, hits, mp, &modalVScrollSpec{
-			rect: c.vscroll, scroll: m.scroll[b], total: len(m.buckets[b]), visible: visCards,
+			rect: c.vscroll, scroll: m.scroll[b], total: effTotal, visible: viewH,
 			onScroll: onScroll, onRedraw: m.app.loop.markFrameDirty,
 		})
 	}
@@ -355,9 +387,8 @@ func (m *boardModal) makeColDragHandlers(sp *boardDragSpec) (onMove, onEnd func(
 			return
 		}
 		dragged = true
-		maxScroll := max(0, len(m.buckets[sp.bucket])-m.colVisible[sp.bucket])
-		deltaCards := (sp.startY - my) / sp.rowH
-		sp.onScroll(max(0, min(maxScroll, sp.startScroll+deltaCards)))
+		maxScroll := max(0, sp.totalLines-sp.viewH)
+		sp.onScroll(max(0, min(maxScroll, sp.startScroll+(sp.startY-my))))
 		m.app.loop.markFrameDirty()
 	}
 	onEnd = func(ex, ey int) {
@@ -395,67 +426,150 @@ func fillBoardRow(scr uv.Screen, r uv.Rectangle, sel bool, mp *modalPalette, use
 	return mp.cursorBg
 }
 
-func (m *boardModal) drawCard(scr uv.Screen, r uv.Rectangle, c *boardCard, sel bool, mp *modalPalette) {
+type boardCardOpt struct {
+	mp        *modalPalette
+	showSpace bool
+}
+
+func boardCardRightID(c *boardCard, showSpace bool, avail int) string {
+	if avail <= 4 {
+		return ""
+	}
+	minNameCols := min(8, max(1, ansi.StringWidth(c.name)))
+	maxRight := max(0, avail-minNameCols-1)
+	if maxRight < ansi.StringWidth(c.localAddr) {
+		maxRight = max(0, avail-2)
+	}
+	unmountedRemote := c.spaceKey == "" && c.machine != ""
+	if showSpace && c.spaceLabel != "" {
+		if full := hiddenSpaceRightLabel(c, unmountedRemote, maxRight); full != "" {
+			return full
+		}
+	}
+	if unmountedRemote {
+		// Prefer "<addr> ◦ <machine>" over truncating "unmounted" or dropping the ID.
+		if short := fitAddrWithMachine(c.localAddr, c.machine, maxRight); short != "" {
+			return short
+		}
+	}
+	if ansi.StringWidth(c.localAddr) <= avail-2 {
+		return c.localAddr
+	}
+	return ""
+}
+
+func hiddenSpaceRightLabel(c *boardCard, unmountedRemote bool, maxRight int) string {
+	if unmountedRemote {
+		full := c.spaceName + " ◦ " + c.machine + " · " + c.localAddr
+		if ansi.StringWidth(full) <= maxRight {
+			return full
+		}
+		return ""
+	}
+	return formatHiddenSpaceRight(c, maxRight)
+}
+
+func fitAddrWithMachine(localAddr, machine string, maxW int) string {
+	const sep = " ◦ "
+	if maxW <= 0 {
+		return ""
+	}
+	full := localAddr + sep + machine
+	if ansi.StringWidth(full) <= maxW {
+		return full
+	}
+	machBudget := maxW - ansi.StringWidth(localAddr) - ansi.StringWidth(sep)
+	if machBudget >= 2 {
+		return localAddr + sep + truncateText(machine, machBudget)
+	}
+	return ""
+}
+
+func formatHiddenSpaceRight(c *boardCard, maxW int) string {
+	addrPart := " · " + c.localAddr
+	wsBudget := maxW - ansi.StringWidth(addrPart)
+	if wsBudget < 2 {
+		return ""
+	}
+	name := c.spaceName
+	if name == "" {
+		name = c.spaceLabel
+	}
+	return formatWithHostSuffix(name, c.machine, wsBudget) + addrPart
+}
+
+type boardCardRightStyle struct {
+	badgeFg color.Color
+	mutedFg color.Color
+	bg      color.Color
+}
+
+func drawBoardCardRight(scr uv.Screen, span uv.Rectangle, c *boardCard, opt *boardCardOpt, st *boardCardRightStyle) int {
+	avail := span.Dx()
+	starW := 0
+	if c.pinned && avail > 3 {
+		starW = 1
+	}
+	idAvail := avail - starW
+	if starW > 0 {
+		idAvail--
+	}
+	idText := boardCardRightID(c, opt.showSpace, idAvail)
+	idW := ansi.StringWidth(idText)
+	rightW := idW
+	if starW > 0 {
+		rightW += starW
+		if idW > 0 {
+			rightW++
+		}
+	}
+	if rightW == 0 {
+		return 0
+	}
+	rx := span.Max.X - rightW
+	if starW > 0 {
+		rx += drawTextAt(scr, rx, span.Min.Y, 1, "★", uv.Style{Fg: st.badgeFg, Bg: st.bg, Attrs: uv.AttrBold})
+		if idW > 0 {
+			rx++
+		}
+	}
+	if idW > 0 {
+		drawTextAt(scr, rx, span.Min.Y, idW, idText, uv.Style{Fg: st.mutedFg, Bg: st.bg})
+	}
+	return rightW
+}
+
+func (m *boardModal) drawCard(scr uv.Screen, r uv.Rectangle, c *boardCard, sel bool, opt *boardCardOpt) {
+	mp := opt.mp
 	pole := m.inkPole()
 	bg := fillBoardRow(scr, r, sel, mp, m.isAccordionMode())
 	nameFg := ensureContrast(mp.primaryFg, bg, mp.primaryFg, pole, minModalTextContrast)
 	if sel {
 		nameFg = ensureContrast(mp.cursorFg, bg, mp.cursorFg, pole, minModalTextContrast)
 	}
-	x, maxX := cardTextStartX(r), r.Max.X-1
+	x, maxX := cardTextStartX(r, m.isAccordionMode()), r.Max.X-1
 	if maxX <= x {
 		return
 	}
 	mutedFg := ensureContrast(mp.mutedFg, bg, nameFg, pole, minModalMutedContrast)
-	right := ""
-	if c.pinned {
-		right += "★"
-	}
-	if c.unseenDone {
-		right += "•"
-	}
-	rw := ansi.StringWidth(right)
 	cx := x
 	if c.icon != "" && maxX-cx > 6 {
 		iFg := ensureContrast(c.iconColor, bg, nameFg, pole, minModalMutedContrast)
 		cx += drawTextAt(scr, cx, r.Min.Y, maxX-cx, c.icon+" ", uv.Style{Fg: iFg, Bg: bg})
 	}
+	badgeFg := ensureContrast(mp.warnFg, bg, nameFg, pole, minModalMutedContrast)
+	rightW := drawBoardCardRight(scr, uv.Rect(cx, r.Min.Y, maxX-cx, 1), c, opt, &boardCardRightStyle{
+		badgeFg: badgeFg, mutedFg: mutedFg, bg: bg,
+	})
+	nameMax := max(1, maxX-cx-rightW)
+	if rightW > 0 {
+		nameMax = max(1, maxX-cx-rightW-1)
+	}
 	var nameAttrs uint8
 	if sel {
 		nameAttrs = uv.AttrBold
 	}
-	drawTextAt(scr, cx, r.Min.Y, max(1, maxX-cx-rw), truncateText(c.name, max(1, maxX-cx-rw)), uv.Style{Fg: nameFg, Bg: bg, Attrs: nameAttrs})
-	if rw > 0 {
-		badgeFg := ensureContrast(mp.warnFg, bg, nameFg, pole, minModalMutedContrast)
-		drawTextAt(scr, maxX-rw, r.Min.Y, rw, right, uv.Style{Fg: badgeFg, Bg: bg, Attrs: uv.AttrBold})
-	}
-	if r.Dy() < 2 {
-		return
-	}
-	m.drawCardMetaRows(scr, r, c, x, maxX, uv.Style{Fg: mutedFg, Bg: bg})
-}
-
-func (m *boardModal) drawCardMetaRows(scr uv.Screen, r uv.Rectangle, c *boardCard, x, maxX int, st uv.Style) {
-	metaR := c.localAddr + " " + c.ageText
-	mrw := min(max(0, maxX-x-4), ansi.StringWidth(metaR))
-	if mrw > 0 {
-		drawTextAt(scr, maxX-mrw, r.Min.Y+1, mrw, truncateText(metaR, mrw), st)
-	}
-	avail := max(1, maxX-x-mrw-1)
-	crumb := c.breadcrumb
-	if c.machine != "" {
-		host := " ◦ " + c.machine
-		if hw := ansi.StringWidth(host); avail > hw+3 {
-			crumb = truncateText(crumb, avail-hw) + host
-		} else {
-			crumb += host
-		}
-	}
-	drawTextAt(scr, x, r.Min.Y+1, avail, truncateText(crumb, avail), st)
-	showStatus := c.triage == triageBlocked || c.triage == triageError || c.triage == triageWorking
-	if r.Dy() >= 3 && showStatus && c.statusText != "" {
-		drawTextAt(scr, x, r.Min.Y+2, max(1, maxX-x), truncateText(c.statusText, max(1, maxX-x)), st)
-	}
+	drawTextAt(scr, cx, r.Min.Y, nameMax, truncateText(c.name, nameMax), uv.Style{Fg: nameFg, Bg: bg, Attrs: nameAttrs})
 }
 
 func (m *boardModal) focusCardAndClose(addr string) {

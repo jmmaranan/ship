@@ -105,7 +105,7 @@ Every live agent terminal is classified into one of 4 buckets via `Terminal.Tria
 3. **`✓ DONE`** (`triageDone`, i.e., finished & unseen: `HasUnseenDone()`) — Green accent
 4. **`○ IDLE`** (`triageIdle`, i.e., seen or idle) — Muted
 
-Within each bucket, pinned agents (`★`) sort first, followed by recency (`StatusMs` / `CreatedMs` descending) with address as a deterministic tie-breaker.
+Within each bucket, cards are grouped by workspace (`014`: active workspace first, remaining workspaces in `SPACES` order, `unmounted` last); within each workspace group, pinned agents (`★`) sort first, followed by recency (`StatusMs` / `CreatedMs` descending) with address as a deterministic tie-breaker.
 
 ### 3.3 Responsive 3-Tier Layout
 - **Desktop (`>= 110` cols):** 4-column Kanban (`BLOCKED | WORKING | DONE | IDLE`), full height devoted to cards (no live tail preview or inline reply drawer), with per-column vertical scrollbar when overflowing and click/drag/wheel scrolling.
@@ -135,5 +135,5 @@ Within each bucket, pinned agents (`★`) sort first, followed by recency (`Stat
     - On Mobile Accordion, if the card moves into a collapsed section, the cursor stays in the current section so consecutive `u` presses can triage remaining cards cleanly.
   - `Shift+U`: **Mark all Done seen** (bulk-advances `herdr.seen` on every unseen `DONE` agent currently visible — respecting an active filter if set — with a summary toast).
   - `*`: toggles `herdr.pinned` (`SetLabels`, updating `★` optimistically with rollback on error).
-- **Card Metadata:** Program icon + display name, `space / tab` breadcrumb (or `"unmounted"`), remote machine marker (`◦ host` when remote), short address, status message snippet (when `BLOCKED`/`WORKING` and space permits), relative age, pin star `★`, and unread indicator on `DONE`.
+- **Card Metadata:** Compact 1-row pane entry (`014`): left-aligned optional program icon (`cfg.IconStyle`) + display name (bold when selected); right-aligned optional pin star `★` + muted pane ID (`localAddr`, or `localAddr ◦ host` for unmounted remotes; `<space> · <addr>` / `<space> ◦ host · <addr>` when its workspace subheader is scrolled off-screen or hidden, truncating workspace/host before dropping the ID). No tab-name line, no `•` unseen dot, no age, and no status snippet line; `haystack` still indexes workspace, tab, program, address, machine, and status text for `/` filtering.
 - **Visual & Chrome Consistency:** Follows `006a`/`006a2` modal standards — Kitty occlusion via `Bounds(full)`, backdrop click dismiss, 1-row blank breathing spacers above and below the always-visible search bar and above the modal status bar, active row highlight on mobile accordion aligned from the left edge of `Agent Board` (`inner.Min.X+1`) to the right edge of `Esc` (`inner.Max.X-1`, clamped before scrollbar), lower-left mode pills (`SEARCH` / `FILTERED`, `>= 4.5` contrast), primary text `>= 4.5` and muted text `>= 3.0` contrast across all 13 built-in themes.

@@ -75,27 +75,35 @@ func TestMobileBoardAccordionVariableSpacingAndTap(t *testing.T) {
 	bm := a.input.modals[0].modal.(*boardModal)
 	a.comp.renderFrame()
 
-	// Layout:
+	// Layout (1-row pane items):
 	//   header BLOCKED (0)     -> y = bodyY+0 (0 blank rows after header)
 	//   header WORKING (2)     -> y = bodyY+1
-	//   card w1 (2 rows)       -> y = bodyY+2 .. bodyY+3
-	//   card w2 (2 rows)       -> y = bodyY+4 .. bodyY+5
-	//   spacer (1 row)         -> y = bodyY+6 (non-selectable)
-	//   header DONE (1)        -> y = bodyY+7
+	//   ws header "dev"        -> y = bodyY+2
+	//   card w1 (1 row)        -> y = bodyY+3
+	//   spacer (1 row)         -> y = bodyY+4 (between workspace groups)
+	//   ws header "unmounted"  -> y = bodyY+5
+	//   card w2 (1 row)        -> y = bodyY+6
+	//   spacer (1 row)         -> y = bodyY+7 (between status sections)
+	//   header DONE (1)        -> y = bodyY+8
 	blockedY := findRowContaining(a, 22, "BLOCKED (0)")
 	workingY := findRowContaining(a, 22, "WORKING (2)")
 	doneY := findRowContaining(a, 22, "DONE (1)")
-	if blockedY < 0 || workingY != blockedY+1 || doneY != workingY+6 {
+	if blockedY < 0 || workingY != blockedY+1 || doneY != workingY+7 {
 		t.Fatalf("unexpected accordion spacing: blocked=%d working=%d done=%d\n%s", blockedY, workingY, doneY, dumpScreen(a.comp.scr))
 	}
-	if row := strings.Trim(drawnRowSlice(a, workingY+5, 1, 59), " "); row != "" {
-		t.Fatalf("expected blank spacer before DONE header at y=%d, got %q", workingY+5, row)
+	if row := strings.Trim(drawnRowSlice(a, workingY+3, 1, 59), " "); row != "" {
+		t.Fatalf("expected blank spacer between workspace groups at y=%d, got %q", workingY+3, row)
 	}
-	// Tapping the spacer row is a clean no-op (keeps Board open, same cursor/expanded).
+	if row := strings.Trim(drawnRowSlice(a, workingY+6, 1, 59), " "); row != "" {
+		t.Fatalf("expected blank spacer before DONE header at y=%d, got %q", workingY+6, row)
+	}
+	// Tapping a workspace subheader or spacer row is a clean no-op (keeps Board open, same expanded).
 	prevExpanded := bm.expanded
-	tapAt(a, 10, workingY+5)
+	tapAt(a, 10, workingY+1)
+	tapAt(a, 10, workingY+3)
+	tapAt(a, 10, workingY+6)
 	if !a.input.hasBoardModal() || bm.expanded != prevExpanded {
-		t.Fatalf("tapping spacer row mutated board: open=%v exp=%+v", a.input.hasBoardModal(), bm.expanded)
+		t.Fatalf("tapping subheader/spacer row mutated board: open=%v exp=%+v", a.input.hasBoardModal(), bm.expanded)
 	}
 	// Compact mode (area.Dy() < 10): cards use height 1.
 	lay := buildAccordionLayout(bm.accordionRows(), accordionCardHeight(8))

@@ -1,10 +1,7 @@
 package tui
 
 import (
-	"sort"
-	"strconv"
 	"strings"
-	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 
@@ -26,24 +23,29 @@ type boardCard struct {
 	machine    string
 	localAddr  string
 	name       string
-	program    string
 	icon       string
 	iconColor  uvColor
 	breadcrumb string
-	statusText string
-	ageText    string
+	spaceKey   string
+	spaceName  string
+	spaceLabel string
+	spaceOrder int
+	tabName    string
 	triage     string
 	pinned     bool
-	unseenDone bool
 	turn       uint64
 	sortMs     uint64
 	haystack   string
 }
 
 type boardAccRow struct {
-	isHeader bool
-	bucket   boardBucket
-	cardIdx  int
+	isHeader   bool
+	bucket     boardBucket
+	cardIdx    int
+	spaceKey   string
+	spaceName  string
+	spaceLabel string
+	machine    string
 }
 
 type boardLabelCall struct {
@@ -117,9 +119,15 @@ func (in *inputState) toggleBoardModal() {
 
 func (m *boardModal) ID() string { return modalBoardID }
 
-func cardTextStartX(r uv.Rectangle) int {
+func cardTextStartX(r uv.Rectangle, accordion bool) int {
 	if r.Dx() <= 6 {
 		return r.Min.X + 1
+	}
+	if accordion {
+		if r.Dx() < 24 {
+			return r.Min.X + 3
+		}
+		return r.Min.X + 5
 	}
 	return r.Min.X + 3
 }
@@ -152,10 +160,9 @@ func boardBucketMeta(b boardBucket) (glyph, title string) {
 
 func (m *boardModal) refresh() {
 	a := m.app
-	crumbs := m.buildBreadcrumbs()
+	locs := m.buildLocations()
 	terms := a.session.Terminals()
 	tokens := boardFilterTokens(m.filter.text)
-	nowMs := uint64(max(0, time.Now().UnixMilli()))
 
 	var buckets [boardBucketCount][]boardCard
 	total, matched := 0, 0
@@ -165,7 +172,11 @@ func (m *boardModal) refresh() {
 			continue
 		}
 		total++
-		card := m.buildCard(t, crumbs[t.Address], nowMs)
+		loc, ok := locs[t.Address]
+		if !ok {
+			loc = unmountedCardLoc()
+		}
+		card := m.buildCard(t, &loc)
 		if !boardMatchesTokens(card.haystack, tokens) {
 			continue
 		}
@@ -189,48 +200,11 @@ func (m *boardModal) refresh() {
 	m.reconcileSelection(m.filtering && len(tokens) > 0)
 }
 
-func (m *boardModal) buildBreadcrumbs() map[string]string {
-	a := m.app
-	out := make(map[string]string)
-	machines := a.session.Machines()
-	all := make([]string, 0, 1+len(machines))
-	all = append(all, "")
-	for i := range machines {
-		all = append(all, machines[i].Name)
-	}
-	for _, mach := range all {
-		md, ok := a.session.Doc(mach)
-		if !ok {
-			continue
-		}
-		m.collectDocBreadcrumbs(&md.Doc, mach, out)
-	}
-	return out
-}
-
-func (m *boardModal) collectDocBreadcrumbs(doc *ship.LayoutDoc, machine string, out map[string]string) {
-	for i := range doc.Spaces {
-		sp := &doc.Spaces[i]
-		spName := spaceDisplayName(sp)
-		for j := range sp.Tabs {
-			tb := &sp.Tabs[j]
-			tbName := m.app.comp.resolvedTabName(machine, tb, strconv.Itoa(j+1))
-			crumb := spName + " / " + tbName
-			var leaves []ship.TilePlacement
-			collectLeafTiles(tb.Root, machine, &leaves)
-			for _, lf := range leaves {
-				if _, exists := out[lf.TerminalAddr]; !exists {
-					out[lf.TerminalAddr] = crumb
-				}
-			}
-		}
-	}
-}
-
-func (m *boardModal) buildCard(t *ship.Terminal, crumb string, nowMs uint64) boardCard {
+func (m *boardModal) buildCard(t *ship.Terminal, loc *boardCardLoc) boardCard {
 	a := m.app
 	machine, localID := ship.SplitAddr(t.Address)
 	icon, brand, shortProg := detectProgram(t, a.cfg.IconStyle, &a.theme, &a.pal)
+	crumb := loc.breadcrumb
 	if crumb == "" {
 		crumb = labelUnmounted
 	}
@@ -249,15 +223,16 @@ func (m *boardModal) buildCard(t *ship.Terminal, crumb string, nowMs uint64) boa
 		machine:    machine,
 		localAddr:  localID,
 		name:       name,
-		program:    shortProg,
 		icon:       icon,
 		iconColor:  brand,
 		breadcrumb: crumb,
-		statusText: statusTxt,
-		ageText:    formatBoardAge(sortMs, nowMs),
+		spaceKey:   loc.spaceKey,
+		spaceName:  loc.spaceName,
+		spaceLabel: loc.spaceLabel,
+		spaceOrder: loc.spaceOrder,
+		tabName:    loc.tabName,
 		triage:     triage,
 		pinned:     t.IsPinned(),
-		unseenDone: t.HasUnseenDone(),
 		turn:       t.Turn,
 		sortMs:     sortMs,
 		haystack:   hay,
@@ -280,23 +255,6 @@ func boardStatusSnippet(t *ship.Terminal) string {
 	}
 }
 
-func formatBoardAge(tsMs, nowMs uint64) string {
-	if tsMs == 0 || nowMs <= tsMs {
-		return "0s"
-	}
-	sec := (nowMs - tsMs) / 1000
-	switch {
-	case sec < 60:
-		return strconv.FormatUint(sec, 10) + "s"
-	case sec < 3600:
-		return strconv.FormatUint(sec/60, 10) + "m"
-	case sec < 86400:
-		return strconv.FormatUint(sec/3600, 10) + "h"
-	default:
-		return strconv.FormatUint(sec/86400, 10) + "d"
-	}
-}
-
 func classifyBoardBucket(triage string) boardBucket {
 	switch triage {
 	case triageBlocked, triageError:
@@ -308,18 +266,6 @@ func classifyBoardBucket(triage string) boardBucket {
 	default:
 		return boardIdle
 	}
-}
-
-func sortBoardCards(cards []boardCard) {
-	sort.SliceStable(cards, func(i, j int) bool {
-		if cards[i].pinned != cards[j].pinned {
-			return cards[i].pinned
-		}
-		if cards[i].sortMs != cards[j].sortMs {
-			return cards[i].sortMs > cards[j].sortMs
-		}
-		return cards[i].addr < cards[j].addr
-	})
 }
 
 func boardFilterTokens(raw string) []string {
@@ -351,7 +297,11 @@ func (m *boardModal) accordionRows() []boardAccRow {
 			continue
 		}
 		for i := range m.buckets[b] {
-			rows = append(rows, boardAccRow{bucket: b, cardIdx: i})
+			c := &m.buckets[b][i]
+			rows = append(rows, boardAccRow{
+				bucket: b, cardIdx: i,
+				spaceKey: c.spaceKey, spaceName: c.spaceName, spaceLabel: c.spaceLabel, machine: c.machine,
+			})
 		}
 	}
 	return rows

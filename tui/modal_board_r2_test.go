@@ -63,13 +63,17 @@ func TestBoardR2EmptyColumnNavPrefixToggleAndHeaderSingular(t *testing.T) {
 	bm := a.input.modals[0].modal.(*boardModal)
 	assertEmptyColumnNav(t, a, bm)
 
-	// Verify status text drawn ONLY on BLOCKED/WORKING (not DONE/IDLE) and remote ◦ host drawn.
+	// Uncluttered 1-row rendering: name + pane ID (+ remote host for unmounted remote); no status/dot clutter.
 	screen := dumpScreen(a.comp.scr)
-	if !strings.Contains(screen, "waiting") || !strings.Contains(screen, "◦ vps") || !strings.Contains(screen, "•") {
-		t.Fatalf("missing expected BLOCKED status / remote host / DONE unread dot:\n%s", screen)
+	for _, want := range []string{"BlkOnly", "t_b", "DoneOnly", "t_d", "IdleOnly", "t_i ◦ vps"} {
+		if !strings.Contains(screen, want) {
+			t.Fatalf("missing expected 1-row entry text %q:\n%s", want, screen)
+		}
 	}
-	if strings.Contains(screen, "secret done") || strings.Contains(screen, "secret idle") {
-		t.Fatalf("DONE/IDLE status text leaked onto card:\n%s", screen)
+	for _, absent := range []string{"waiting", "•", "secret done", "secret idle"} {
+		if strings.Contains(screen, absent) {
+			t.Fatalf("clutter %q leaked onto 1-row board:\n%s", absent, screen)
+		}
 	}
 	// OSC 7501 status text is still searchable even on DONE.
 	pressAndDraw(a, uv.KeyPressEvent{Code: '/', Text: "/"})
@@ -228,7 +232,7 @@ func TestBoardR2MobileNavSearchLockSeenAndDragWheel(t *testing.T) {
 	if bm.filtering || bm.selectedAddr != "vps/t_idl" {
 		t.Fatalf("mobile search Enter lock did not land on card vps/t_idl: filt=%v addr=%q hdr=%d", bm.filtering, bm.selectedAddr, bm.selectedHeader)
 	}
-	// Metadata breadcrumb & remote host rendered on mobile card.
+	// Metadata unmounted remote host & addr rendered on mobile card line 2.
 	if txt := dumpScreen(a.comp.scr); !strings.Contains(txt, "◦ vps") || !strings.Contains(txt, "t_idl") {
 		t.Fatalf("mobile card missing remote host/addr metadata:\n%s", txt)
 	}
@@ -271,16 +275,22 @@ func TestBoardR2TabletShortHeightsClickWheelDragAndFilterAllDone(t *testing.T) {
 	}
 	pressAndDraw(a, uv.KeyPressEvent{Code: uv.KeyEscape})
 
-	// Desktop wheel + card click (with renderFrame) + HERD AGENTS non-collapse check.
+	// Desktop wheel + card click (skip workspace subheader at box.Min.Y+6; card 0 sits at box.Min.Y+7).
 	a.comp.renderFrame()
 	box := bm.Bounds(uv.Rect(0, 0, 128, 36))
-	a.input.handleMouseWheel(uv.MouseWheelEvent{X: box.Min.X + 4, Y: box.Min.Y + 6, Button: uv.MouseWheelDown})
+	a.input.handleMouseWheel(uv.MouseWheelEvent{X: box.Min.X + 4, Y: box.Min.Y + 7, Button: uv.MouseWheelDown})
 	a.comp.renderFrame()
 	if bm.row[boardBlocked] != 1 {
 		t.Fatalf("Desktop wheel down did not move row: %d", bm.row[boardBlocked])
 	}
+	// Clicking workspace subheader is a no-op; clicking card 0 closes Board.
 	a.input.handleMouseClick(uv.MouseClickEvent{X: box.Min.X + 4, Y: box.Min.Y + 6, Button: uv.MouseLeft})
 	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: box.Min.X + 4, Y: box.Min.Y + 6, Button: uv.MouseLeft})
+	if len(a.input.modals) != 1 {
+		t.Fatal("Desktop workspace subheader click should be a no-op")
+	}
+	a.input.handleMouseClick(uv.MouseClickEvent{X: box.Min.X + 4, Y: box.Min.Y + 7, Button: uv.MouseLeft})
+	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: box.Min.X + 4, Y: box.Min.Y + 7, Button: uv.MouseLeft})
 	if len(a.input.modals) != 0 {
 		t.Fatal("Desktop card click did not close Board")
 	}

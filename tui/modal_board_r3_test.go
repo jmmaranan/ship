@@ -198,20 +198,21 @@ func TestBoardR3DrawnTimeCaptureAndHints(t *testing.T) {
 		}
 	}
 
-	// Row 0 of BLOCKED currently draws BuildAgent (t_err). Mutate session to put AuthAgent (t_blk)
-	// at row 0 and refresh() WITHOUT redrawing. Clicking row 0 MUST open BuildAgent (t_err), not AuthAgent.
+	// Row 0 of BLOCKED currently draws AuthAgent (t_blk, active workspace) below its workspace subheader at box.Min.Y+6.
+	// Mutate session to bump BuildAgent (t_err) and refresh() WITHOUT redrawing.
+	// Clicking card row 0 MUST open AuthAgent (t_blk), not BuildAgent.
 	box := bm.Bounds(uv.Rect(0, 0, 128, 36))
-	clickX, clickY := box.Min.X+4, box.Min.Y+6
+	clickX, clickY := box.Min.X+4, box.Min.Y+7
 	msNewest := uint64(99999)
 	a.session.ApplyInitial(0, []ship.Terminal{
-		{Address: "t_blk", Name: strPtr("AuthAgent"), State: "live", Argv: []string{"claude"}, Status: &ship.Status{State: triageBlocked}, StatusMs: &msNewest},
-		{Address: "t_err", Name: strPtr("BuildAgent"), State: "live", Argv: []string{"codex"}, Status: &ship.Status{State: triageError}, StatusMs: uint64Ptr(1000)},
+		{Address: "t_blk", Name: strPtr("AuthAgent"), State: "live", Argv: []string{"claude"}, Status: &ship.Status{State: triageBlocked}, StatusMs: uint64Ptr(1000)},
+		{Address: "t_err", Name: strPtr("BuildAgent"), State: "live", Argv: []string{"codex"}, Status: &ship.Status{State: triageError}, StatusMs: &msNewest},
 	})
 	bm.refresh() // intentionally NO renderFrame()
 	a.input.handleMouseClick(uv.MouseClickEvent{X: clickX, Y: clickY, Button: uv.MouseLeft})
 	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: clickX, Y: clickY, Button: uv.MouseLeft})
-	if len(a.input.modals) != 0 || a.activeTerminalAddr() != "t_err" {
-		t.Fatalf("drawn-time click redirected away from BuildAgent (t_err): modals=%d active=%q", len(a.input.modals), a.activeTerminalAddr())
+	if len(a.input.modals) != 0 || a.activeTerminalAddr() != "t_blk" {
+		t.Fatalf("drawn-time click redirected away from AuthAgent (t_blk): modals=%d active=%q", len(a.input.modals), a.activeTerminalAddr())
 	}
 
 	// If drawn card (t_err) was removed before click, click is ignored (modal stays open, does NOT open AuthAgent).
@@ -226,7 +227,7 @@ func TestBoardR3DrawnTimeCaptureAndHints(t *testing.T) {
 	_, _ = a.dispatchAction(actToggleBoard, nil)
 	a.comp.renderFrame()
 	a.session.ApplyInitial(0, []ship.Terminal{
-		{Address: "t_blk", Name: strPtr("AuthAgent"), State: "live", Argv: []string{"claude"}, Status: &ship.Status{State: triageBlocked}, StatusMs: &msNewest},
+		{Address: "t_err", Name: strPtr("BuildAgent"), State: "live", Argv: []string{"codex"}, Status: &ship.Status{State: triageError}, StatusMs: &msNewest},
 		{Address: "t_home", Name: strPtr("Home"), State: "live", Argv: []string{"/bin/bash"}},
 	})
 	bm = a.input.modals[0].modal.(*boardModal)
@@ -262,11 +263,11 @@ func TestBoardR3MobileTapsWheelDragAndDesktopDrag(t *testing.T) {
 	}
 	a.comp.renderFrame()
 
-	// Mobile drag-scroll actually changes accScroll.
+	// Mobile drag-scroll actually changes accScroll (drag 1 row so wheel still has room to scroll further).
 	scroll0 := bm.accScroll
-	a.input.handleMouseClick(uv.MouseClickEvent{X: 10, Y: hdrY + 12, Button: uv.MouseLeft})
-	a.input.handleMouseMotion(uv.MouseMotionEvent{X: 10, Y: hdrY + 2, Button: uv.MouseLeft})
-	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: 10, Y: hdrY + 2, Button: uv.MouseLeft})
+	a.input.handleMouseClick(uv.MouseClickEvent{X: 10, Y: hdrY + 10, Button: uv.MouseLeft})
+	a.input.handleMouseMotion(uv.MouseMotionEvent{X: 10, Y: hdrY + 9, Button: uv.MouseLeft})
+	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: 10, Y: hdrY + 9, Button: uv.MouseLeft})
 	a.comp.renderFrame()
 	if bm.accScroll <= scroll0 {
 		t.Fatalf("mobile drag-scroll did not advance accScroll: before=%d after=%d", scroll0, bm.accScroll)
@@ -296,17 +297,17 @@ func TestBoardR3MobileTapsWheelDragAndDesktopDrag(t *testing.T) {
 		t.Fatal("mobile card tap did not focus & close Board")
 	}
 
-	// Desktop Kanban drag-scroll actually changes scroll[boardBlocked].
-	a.comp.width, a.comp.height = 128, 36
-	a.comp.scr.Resize(128, 36)
+	// Desktop Kanban drag-scroll actually changes scroll[boardBlocked] (use compact height so 14 1-row items overflow).
+	a.comp.width, a.comp.height = 128, 18
+	a.comp.scr.Resize(128, 18)
 	_, _ = a.dispatchAction(actToggleBoard, nil)
 	bm = a.input.modals[0].modal.(*boardModal)
 	a.comp.renderFrame()
-	box := bm.Bounds(uv.Rect(0, 0, 128, 36))
+	box := bm.Bounds(uv.Rect(0, 0, 128, 18))
 	dScroll0 := bm.scroll[boardBlocked]
-	a.input.handleMouseClick(uv.MouseClickEvent{X: box.Min.X + 4, Y: box.Min.Y + 20, Button: uv.MouseLeft})
-	a.input.handleMouseMotion(uv.MouseMotionEvent{X: box.Min.X + 4, Y: box.Min.Y + 5, Button: uv.MouseLeft})
-	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: box.Min.X + 4, Y: box.Min.Y + 5, Button: uv.MouseLeft})
+	a.input.handleMouseClick(uv.MouseClickEvent{X: box.Min.X + 4, Y: box.Min.Y + 10, Button: uv.MouseLeft})
+	a.input.handleMouseMotion(uv.MouseMotionEvent{X: box.Min.X + 4, Y: box.Min.Y + 6, Button: uv.MouseLeft})
+	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: box.Min.X + 4, Y: box.Min.Y + 6, Button: uv.MouseLeft})
 	a.comp.renderFrame()
 	if bm.scroll[boardBlocked] <= dScroll0 {
 		t.Fatalf("desktop Kanban drag-scroll did not advance scroll: before=%d after=%d", dScroll0, bm.scroll[boardBlocked])
@@ -328,11 +329,11 @@ func TestBoardR3Tablet2x2FallbackHeaderAnchorSearchJumpKeysAnd3PinRace(t *testin
 		t.Fatalf("tablet 90x28 is not 2x2: blkY=%d wrkY=%d dnY=%d idlY=%d\n%s", blkY, wrkY, dnY, idlY, dumpScreen(a.comp.scr))
 	}
 
-	// Short tablet 90x12 fallback renders visible cards.
+	// Short tablet 90x12 fallback renders visible cards (active workspace first: AuthAgent).
 	a.comp.width, a.comp.height = 90, 12
 	a.comp.scr.Resize(90, 12)
 	a.comp.renderFrame()
-	if txt := dumpScreen(a.comp.scr); !strings.Contains(txt, "BuildAgent") {
+	if txt := dumpScreen(a.comp.scr); !strings.Contains(txt, "AuthAgent") {
 		t.Fatalf("short tablet 90x12 fallback drew no card:\n%s", txt)
 	}
 

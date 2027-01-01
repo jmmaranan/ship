@@ -168,7 +168,7 @@ func assertMobileRoundedFrameAndHighlight(t *testing.T, a *App) {
 		t.Fatalf("mobile header outer left margin bg=%v, want boxBg=%v", got, mp.boxBg)
 	}
 	assertFirstNonSpaceIndent(t, a, hdrY, inner.Min.X, inner.Max.X, 2, "mobile accordion header")
-	assertFirstNonSpaceIndent(t, a, cardY, inner.Min.X, inner.Max.X, 4, "mobile accordion card")
+	assertFirstNonSpaceIndent(t, a, cardY, inner.Min.X, inner.Max.X, 6, "mobile accordion card")
 }
 
 func assertFirstNonSpaceIndent(t *testing.T, a *App, y, x0, x1, wantOff int, label string) {
@@ -192,7 +192,8 @@ func TestBoardR5DesktopKanbanCardPlus2Indent(t *testing.T) {
 	inner := modalFramedInnerRect(uv.Rect(0, 0, 128, 36), bm.Bounds(uv.Rect(0, 0, 128, 36)))
 	area := modalContentRail(inner, inner.Min.Y+4, 1)
 	hdrY := inner.Min.Y + 4
-	cardY := hdrY + 1
+	wsY := hdrY + 1
+	cardY := hdrY + 2
 	mp := modalTextStyles(&a.pal, &a.theme)
 	// Header title "Agent Board" starts at inner.Min.X+1.
 	assertFirstNonSpaceIndent(t, a, inner.Min.Y, inner.Min.X, inner.Max.X, 1, "desktop modal header")
@@ -204,8 +205,9 @@ func TestBoardR5DesktopKanbanCardPlus2Indent(t *testing.T) {
 		t.Fatalf("desktop right margin bg=%v, want boxBg=%v", got, mp.boxBg)
 	}
 	assertFirstNonSpaceIndent(t, a, hdrY, area.Min.X, area.Min.X+28, 1, "desktop kanban header")
+	assertFirstNonSpaceIndent(t, a, wsY, area.Min.X, area.Min.X+28, 1, "desktop workspace subheader")
 	assertFirstNonSpaceIndent(t, a, cardY, area.Min.X, area.Min.X+28, 3, "desktop kanban card")
-	// Empty column "— empty" also indented +2 under header.
+	// Empty column "— empty" sits directly under header at +2 indent.
 	a.session.ApplyInitial(0, []ship.Terminal{
 		{Address: "t_b", Name: strPtr("Blk"), State: "live", Argv: []string{"claude"}, Status: &ship.Status{State: triageBlocked}},
 	})
@@ -217,7 +219,7 @@ func TestBoardR5DesktopKanbanCardPlus2Indent(t *testing.T) {
 	}
 	emptyX0 := area.Min.X + col0W + 1
 	assertFirstNonSpaceIndent(t, a, hdrY, emptyX0, emptyX0+avail/4, 1, "desktop empty col header")
-	assertFirstNonSpaceIndent(t, a, cardY, emptyX0, emptyX0+avail/4, 3, "desktop empty col placeholder")
+	assertFirstNonSpaceIndent(t, a, hdrY+1, emptyX0, emptyX0+avail/4, 3, "desktop empty col placeholder")
 	assertUtilityModalHeaderRail(t, a)
 }
 
