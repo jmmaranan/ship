@@ -26,9 +26,12 @@ const (
 	// maxClusterBytes bounds a grapheme cluster tracked for REP expansion or
 	// retroactive joins; longer clusters are never repeated or extended.
 	maxClusterBytes = 64
-	// minRepBudgetBytes ensures small panes do not drop legitimate horizontal
-	// rules in a burst while keeping per-call REP expansion tightly bounded.
-	minRepBudgetBytes = 512 << 10
+	// Persistent token-bucket rates and burst floors for REP expansion.
+	// Splitting input into smaller writes earns no extra budget beyond the burst.
+	repBytesPerInputByte = 384
+	repCellsPerInputByte = 128
+	minRepByteBurst      = writeChunkBytes * repBytesPerInputByte // 1,572,864 bytes (1.5 MiB)
+	minRepCellBurst      = writeChunkBytes * repCellsPerInputByte // 524,288 cells
 )
 
 // repFilter is a streaming state machine that expands CSI Pn b (REP) when the
@@ -43,7 +46,8 @@ type repFilter struct {
 	csiBuf      []byte
 	seqBuf      []byte // holds in-flight ESC/CSI prefix across chunk boundaries
 	maxRepeat   int
-	budget      int // REP expansion bytes left for the current filter call
+	budget      int // persistent UTF-8 REP expansion byte tokens
+	cellBudget  int // persistent ASCII/passthrough REP cell tokens
 	utf8Buf     [utf8.UTFMax]byte
 	utf8Len     int
 	clusterBuf  []byte
@@ -53,7 +57,10 @@ func newRepFilter(maxRepeat int) repFilter {
 	if maxRepeat <= 0 {
 		maxRepeat = 80 * 24
 	}
-	return repFilter{maxRepeat: min(maxRepeat, maxRepCount)}
+	f := repFilter{maxRepeat: min(maxRepeat, maxRepCount)}
+	f.budget = f.byteBudgetCap()
+	f.cellBudget = f.cellBudgetCap()
+	return f
 }
 
 func (f *repFilter) setMaxRepeat(n int) {
@@ -61,6 +68,39 @@ func (f *repFilter) setMaxRepeat(n int) {
 		n = 80 * 24
 	}
 	f.maxRepeat = min(n, maxRepCount)
+	f.budget = min(f.budget, f.byteBudgetCap())
+	f.cellBudget = min(f.cellBudget, f.cellBudgetCap())
+}
+
+func (f *repFilter) byteBudgetCap() int {
+	return max(f.maxRepeat*maxClusterBytes, minRepByteBurst)
+}
+
+func (f *repFilter) cellBudgetCap() int {
+	return max(f.maxRepeat, minRepCellBurst)
+}
+
+// creditInput credits both persistent REP budgets in proportion to the emitted
+// raw chunk bytes inside writeChunkedLocked (after carries are stripped, so
+// carried bytes are credited exactly once on the write where they enter filter).
+// Large writes earn full credit chunk-by-chunk while never exceeding burst caps.
+func (f *repFilter) creditInput(n int) {
+	f.budget = creditBudget(f.budget, n, repBytesPerInputByte, f.byteBudgetCap())
+	f.cellBudget = creditBudget(f.cellBudget, n, repCellsPerInputByte, f.cellBudgetCap())
+}
+
+// creditBudget returns min(capVal, cur+n*perByte) without overflowing.
+func creditBudget(cur, n, perByte, capVal int) int {
+	if cur >= capVal {
+		return capVal
+	}
+	if n <= 0 || perByte <= 0 {
+		return cur
+	}
+	if n > (capVal-cur)/perByte {
+		return capVal
+	}
+	return cur + n*perByte
 }
 
 func (f *repFilter) setLastCluster(cluster []byte) {
@@ -79,9 +119,6 @@ func (f *repFilter) filter(data []byte) []byte {
 		f.scanGroundOnly(data)
 		return data
 	}
-	// One call may expand REP to at most one screenful of maximum-size clusters
-	// (with a 512 KiB floor so small panes never drop legitimate rule bursts).
-	f.budget = max(f.maxRepeat*maxClusterBytes, minRepBudgetBytes)
 	var out []byte
 	copiedUpTo := 0
 	for i := 0; i < len(data); i++ {
@@ -94,6 +131,7 @@ func (f *repFilter) filter(data []byte) []byte {
 		if !rewrite {
 			continue
 		}
+		replace = cancelSplitDrop(startIdx, replace)
 		if out == nil {
 			out = make([]byte, 0, len(data))
 		}
@@ -114,6 +152,15 @@ func (f *repFilter) filter(data []byte) []byte {
 	}
 	out = append(out, data[copiedUpTo:]...)
 	return out
+}
+
+// cancelSplitDrop replaces an empty drop with CAN when the sequence started in
+// a prior chunk whose prefix was already emitted, preventing swallowed bytes.
+func cancelSplitDrop(startIdx int, replace []byte) []byte {
+	if startIdx < 0 && len(replace) == 0 {
+		return []byte{0x18}
+	}
+	return replace
 }
 
 func (f *repFilter) abortSequence() {
@@ -304,9 +351,24 @@ func (f *repFilter) stepCsi(i int, b byte) (rewrite bool, startIdx int, replace 
 	if !f.hasUTF8 || len(f.lastCluster) == 0 {
 		return false, 0, nil
 	}
-	count := min(parseRepCount(f.csiBuf, f.maxRepeat), f.budget/len(f.lastCluster))
+	count := min(parseRepCount(f.csiBuf, f.maxRepeat), f.budget/len(f.lastCluster), f.cellBudget)
 	f.budget -= count * len(f.lastCluster)
+	f.cellBudget -= count
 	return true, startIdx, bytes.Repeat(f.lastCluster, count)
+}
+
+// limitRepeat runs inside the emulator for every CSI b it executes, however the
+// sequence was spelled. It lowers the count to what remains in the persistent
+// cell budget and reports true when the repeat must be skipped.
+func (f *repFilter) limitRepeat(params ansi.Params) (skip bool) {
+	want, _, _ := params.Param(0, 1)
+	want = max(want, 1)
+	allowed := min(want, f.maxRepeat, f.cellBudget)
+	f.cellBudget -= allowed
+	if allowed > 0 && allowed < want {
+		params[0] = ansi.Param(allowed)
+	}
+	return allowed == 0
 }
 
 func (f *repFilter) recordCluster(cluster []byte) {

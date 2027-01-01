@@ -327,6 +327,7 @@ func (p *PaneVT) writeChunkedLocked(data []byte, isLastSeg bool) bool {
 		if len(rawChunk) > 0 {
 			preX := p.liveCursorLocked().X
 			p.advanceEscState(rawChunk)
+			p.rep.creditInput(len(rawChunk))
 			chunk := p.rep.filter(rawChunk)
 			p.writeSingleChunkLocked(chunk, startEsc)
 			mutated = true

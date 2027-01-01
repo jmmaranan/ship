@@ -131,6 +131,7 @@ func New(opts Options) *PaneVT { //nolint:gocritic // hugeParam: public construc
 		mode, _, _ := params.Param(0, 0)
 		return p.handleEDLocked(mode)
 	})
+	emu.RegisterCsiHandler('b', func(params ansi.Params) bool { return p.rep.limitRepeat(params) })
 	emu.RegisterApcHandler(func(data []byte) bool {
 		return p.gfx.handleApc(emu, data)
 	})

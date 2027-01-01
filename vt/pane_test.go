@@ -122,7 +122,7 @@ func TestPaneVTEagerRepliesAndSlowCallbackAndUnlockedSink(t *testing.T) {
 	time.Sleep(15 * time.Millisecond)
 
 	// Stalled onReply callback must not block Write or Close.
-	started := make(chan struct{})
+	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	p.DrainReplies(func([]byte) {
 		select {
