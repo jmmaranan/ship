@@ -118,6 +118,44 @@ func assertForceApplyPreservesFocus(t *testing.T, s *ship.Session, raw []byte, n
 	}
 }
 
+func TestAbortConflictCap(t *testing.T) {
+	t.Parallel()
+
+	s := ship.NewSession(ship.SessionOptions{})
+	if _, err := s.ApplyRemoteDoc("", ship.DocSnapshot{Value: json.RawMessage(`{"spaces":[]}`), Version: 1}); err != nil {
+		t.Fatalf("ApplyRemoteDoc: %v", err)
+	}
+	spID, _, _ := s.CreateSpace("", "alpha", "/tmp/alpha", "1", "t1")
+	_, _, gen1, ok := s.SnapshotForSave("")
+	if !ok {
+		t.Fatal("expected dirty doc for gen1")
+	}
+
+	// Same generation: AbortConflictCap clears both inFlightGen and Dirty so remote docs can apply.
+	_ = s.AbortConflictCap("", gen1)
+	if md, _ := s.Doc(""); md.Dirty {
+		t.Fatal("AbortConflictCap must clear Dirty when md.gen == saveGen")
+	}
+	if _, _, _, stillSnap := s.SnapshotForSave(""); stillSnap {
+		t.Fatal("clean doc after AbortConflictCap must not snapshot for save")
+	}
+
+	// Newer local edit before cap fires: AbortConflictCap must preserve Dirty.
+	s.RenameSpace("", spID, "alpha-1")
+	_, _, gen2, ok := s.SnapshotForSave("")
+	if !ok {
+		t.Fatal("expected dirty doc for gen2")
+	}
+	s.RenameSpace("", spID, "alpha-2")
+	_ = s.AbortConflictCap("", gen2)
+	if md, _ := s.Doc(""); !md.Dirty {
+		t.Fatal("AbortConflictCap must preserve Dirty when a newer local edit bumped md.gen")
+	}
+	if _, _, gen3, ok := s.SnapshotForSave(""); !ok || gen3 == gen2 {
+		t.Fatalf("expected SnapshotForSave to succeed for newer gen, got ok=%v gen=%d (old=%d)", ok, gen3, gen2)
+	}
+}
+
 func TestSessionOrphanSpacesTabsDismissedAndWhereFallback(t *testing.T) {
 	t.Parallel()
 

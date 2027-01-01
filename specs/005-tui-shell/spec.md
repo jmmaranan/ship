@@ -172,6 +172,7 @@ func ValidateAction(action string) bool
   - **Triage Labels:** `prefix+*` (`toggle_pin`), `prefix+u` (`mark_seen`).
   - **Reserved `006-modals-and-board` actions** (validated now so `config.toml` forward-compatibility holds): `prefix+ctrl+p` (`command_palette`), `prefix+t` (`open_launcher`), `prefix+m` (`open_machines`), `prefix+i` (`toggle_board`), `prefix+?` (`open_help`), `prefix+/` (`search_scrollback`), `prefix+shift+w` (`rename_space`), `prefix+shift+t` (`rename_tab`), `prefix+shift+p` (`rename_pane`).
   - **`009-notifications-errors-modal` actions & state path:** `prefix+shift+o` (`open_notifications`), `prefix+shift+e` (`open_errors`); `tui.Options.ActivityLogPath` persists bounded private (`0700`/`0600`) per-session JSONL records (in-memory when empty).
+  - **`016-persist-last-active-pane` state path:** `tui.Options.SessionStatePath` persists viewer-local cursor focus and per-space last-tab memory (max `128` entries) in a private (`0700`/`0600`) atomic JSON file (`$XDG_STATE_HOME/ship/state-<hash>.json`; zero disk I/O when empty), with a 5-step restore cascade on startup and zero `DocSet` traffic.
 
 ### 1.3 Built-in Palettes, Live Omarchy Resolver & File Watcher (`toml/themes.go`, `toml/omarchy.go`, `toml/watch.go`)
 

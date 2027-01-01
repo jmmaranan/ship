@@ -213,6 +213,7 @@ func (in *inputState) tryCoalesceEvent(
 	// non-prefixed key press is forwarded through the coalesced fast path.
 	in.prefixReleaseCode = 0
 	in.prefixChordRelease = 0
+	in.app.stateStore.cancelPendingRestore()
 	if burstRT != nil && burstRT != rt {
 		flushBurst()
 		burst = burst[:0]
@@ -245,6 +246,7 @@ func (in *inputState) canCoalesceToPane(ev uv.KeyPressEvent) bool {
 
 func (in *inputState) handleKeyPress(ev uv.KeyPressEvent) {
 	a := in.app
+	a.stateStore.cancelPendingRestore()
 	if !in.prefixArmed {
 		// Clear any pending suppressed releases on the next KeyPressEvent so an
 		// unreported key release never eats a later legitimate release.
@@ -464,6 +466,7 @@ func (in *inputState) forwardKeyToActivePane(ev uv.KeyPressEvent) {
 
 func (in *inputState) handlePaste(ev uv.PasteEvent) {
 	a := in.app
+	a.stateStore.cancelPendingRestore()
 	if len(in.modals) > 0 {
 		a.comp.uiDirty = true
 		_ = in.modals[len(in.modals)-1].modal.HandlePaste(ev)

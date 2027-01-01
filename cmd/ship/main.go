@@ -568,13 +568,14 @@ func newTUIOptions(
 				Session: lp.effSession,
 			})
 		},
-		Config:          *cfg,
-		Palette:         *pal,
-		DocName:         docName,
-		Caller:          caller,
-		Version:         version,
-		ControlSocket:   lp.ctlSock,
-		ActivityLogPath: activityLogPath(lp.effSession, lp.effSocket, os.Getenv),
+		Config:           *cfg,
+		Palette:          *pal,
+		DocName:          docName,
+		Caller:           caller,
+		Version:          version,
+		ControlSocket:    lp.ctlSock,
+		ActivityLogPath:  activityLogPath(lp.effSession, lp.effSocket, os.Getenv),
+		SessionStatePath: sessionStatePath(lp.effSession, lp.effSocket, os.Getenv),
 		OnReload: func() (ship.Config, ship.Palette, error) {
 			_, nc, np, loadErr := loadConfigAndPalette(f)
 			return nc, np, loadErr
@@ -590,7 +591,7 @@ func newTUIOptions(
 	}
 }
 
-func activityLogPath(session, hcSocket string, getenv func(string) string) string {
+func stateDirFile(session, hcSocket, prefix, ext string, getenv func(string) string) string {
 	var stateRoot string
 	if xdg := getenv("XDG_STATE_HOME"); xdg != "" {
 		stateRoot = xdg
@@ -602,7 +603,15 @@ func activityLogPath(session, hcSocket string, getenv func(string) string) strin
 	key := control.NormalizeKey(session, hcSocket, getenv)
 	sum := sha256.Sum256([]byte(key))
 	hash := hex.EncodeToString(sum[:8])
-	return filepath.Join(stateRoot, "ship", "activity-"+hash+".jsonl")
+	return filepath.Join(stateRoot, "ship", prefix+"-"+hash+ext)
+}
+
+func activityLogPath(session, hcSocket string, getenv func(string) string) string {
+	return stateDirFile(session, hcSocket, "activity", ".jsonl", getenv)
+}
+
+func sessionStatePath(session, hcSocket string, getenv func(string) string) string {
+	return stateDirFile(session, hcSocket, "state", ".json", getenv)
 }
 
 func resolveVersionInfo(

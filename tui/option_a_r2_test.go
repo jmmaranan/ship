@@ -77,8 +77,8 @@ func TestOptionAR2V2AndS2SlidingTabWindowAndAllDigitNames(t *testing.T) {
 	if !strings.Contains(line, "+") {
 		t.Fatalf("V2: '+' new-tab button clipped off-screen at 60 cols: %q", line)
 	}
-	if !strings.Contains(line, "‹") {
-		t.Fatalf("V2: expected left overflow marker '‹': %q", line)
+	if !strings.Contains(line, " < ") {
+		t.Fatalf("V2: expected left overflow marker '< ': %q", line)
 	}
 }
 

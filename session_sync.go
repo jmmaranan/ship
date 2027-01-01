@@ -186,6 +186,24 @@ func (s *Session) AbortSave(machine string, saveGen uint64) *DocNotice {
 	return s.popDeferredNotice(md)
 }
 
+// AbortConflictCap clears the in-flight save marker for saveGen after hitting
+// the CAS conflict retry cap and clears Dirty when no newer local edit bumped
+// md.gen, allowing subsequent remote docs to apply instead of looping blindly.
+func (s *Session) AbortConflictCap(machine string, saveGen uint64) *DocNotice {
+	md, ok := s.docs[machine]
+	if !ok {
+		return nil
+	}
+	if md.inFlightGen == saveGen {
+		md.inFlightGen = 0
+		md.inFlightTerminals = nil
+	}
+	if md.gen == saveGen {
+		md.Dirty = false
+	}
+	return s.popDeferredNotice(md)
+}
+
 // MarkSaved always advances Version when newVersion > md.Version, commits inFlightTerminals
 // into remoteTerminals (even if newer local edits kept Dirty true), clears in-flight state
 // for saveGen, clears Dirty only if md.gen == saveGen, and returns a deferred DocNotice.

@@ -25,6 +25,12 @@ func (a *App) teardown(panicking bool, bgCancel context.CancelFunc) {
 	}
 	clear(a.runtimes)
 	a.activity.close(shutdownFlushBudget)
+	if !panicking {
+		a.stateStore.observe(a.session)
+		a.stateStore.close(shutdownFlushBudget)
+	} else {
+		a.stateStore.close(0)
+	}
 	a.comp.teardown()
 }
 
@@ -43,6 +49,7 @@ func (a *App) renderOrScheduleFrame() {
 }
 
 func (a *App) syncTimers() {
+	a.stateStore.observe(a.session)
 	working := a.workingTerminalCount()
 	a.timers.syncSpinner(a.cfg.AnimateSpinner && working > 0)
 	if len(a.session.DirtyMachines()) > 0 {

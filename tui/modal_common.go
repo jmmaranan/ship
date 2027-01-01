@@ -25,6 +25,7 @@ const (
 	modalBoardID        = "board"
 	modalConfirmID      = "confirm"
 	modalActivityID     = "activity"
+	modalTabMenuID      = "tab_menu"
 	actToggleBoard      = "toggle_board"
 	actOpenNotifs       = "open_notifications"
 	actOpenErrors       = "open_errors"

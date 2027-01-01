@@ -73,19 +73,33 @@ Tabs are separated by a **1-column `theme.BarBg` gap** with **no `│` separator
 - **Padding:** 2-column left pad (degrading to 1 column when `seg.w < 5`).
 - **Hitbox:** Full segment width selects the tab, clears `panels.focus`, reconciles attachments, and resizes panes.
 
-### 4.3 New Tab Button (`+`)
-- Reserved (`plusW = 3`, `" + "`) whenever at least **10 columns** remain (`leftMax - x >= 10`).
-- Rendered immediately after the last visible tab (or right overflow indicator `" ›"`) in bold `theme.GreenOnSubtle` on `theme.BarBg`.
-- Clicking invokes `sync.actionNewTab()`.
+### 4.3 Tab Switcher Dropdown (`▾` / `▴`, Mobile-Only) & New Tab Button (`+`)
+- **Dropdown button (`dropW = 3`, `" ▾ "` closed / `" ▴ "` open):**
+  - **Mobile-only (`isMobile() == true`):** Reserved whenever `len(items) > 1` and at least **13 columns** remain (`leftMax - x >= 13`). Omitted on desktop/tablet and on single-tab spaces with zero reserved gap so `" + "` sits immediately after the last tab (or `" >"`).
+  - Placed immediately after the last visible tab (or right overflow arrow `" >"`) and immediately left of `" + "`.
+  - Styled in `ensureContrast(pal.Subtext, theme.BarBg, pal.Text, pole, 3.0)` on `theme.BarBg` when closed; highlighted in bold `modePillFg(pal.Focus)` on `pal.Focus` when `tabMenuModal` is open.
+  - Clicking toggles `tabMenuModal` (`ID() = "tab_menu"`, `DimBackdrop() = false`), anchored right-aligned below the tab bar (flipping above or clamping above the mobile bottom bar). `tabMenuModal.Draw` and `HandleKey` close cleanly if `!isMobile() || len(tabs) <= 1`.
+- **New tab button (`plusW = 3`, `" + "`):**
+  - Reserved whenever at least **10 columns** remain (`leftMax - x >= 10`), keeping `" + "` visible even on `10..12`-col ultra-tiny strips where `" ▾ "` hides.
+  - Rendered immediately after `" ▾ "` (or after the last visible tab / `" >"` when `" ▾ "` is hidden) in bold `theme.GreenOnSubtle` on `theme.BarBg`.
+  - Clicking invokes `sync.actionNewTab()`.
 
 ---
 
-## 5. Horizontal Overflow & Sliding Window (`selectTabWindow`)
+## 5. Horizontal Overflow, Fixed Rail Arrows & Sliding Window (`selectTabWindowFixed`, `selectTabWindowFromFixed`)
 
-- When the active space's tabs exceed `tabBudget`, `selectTabWindow` anchors on `activePos` and expands outward—alternating right (`endIdx + 1`) then left (`startIdx - 1`)—until adding another tab plus required overflow indicators would exceed `tabBudget`.
-- **Overflow indicators (`theme.BarMuted` on `theme.BarBg`):**
-  - Left overflow (`startIdx > 0`): reserves 2 columns for `"‹ "` before the first visible tab.
-  - Right overflow (`endIdx < len(items) - 1`): reserves 2 columns for `" ›"` after the last visible tab.
+- Overflow detection (`tabsOverflow`) uses `tabsMaxTotalWidth(items)`, the invariant worst-case total width across all possible active tabs (accounting for the `+1` active close-button delta and `+2` `" ⤢"` suffix if **any** tab in the active space is zoomed), so stepping focus off a zoomed tab never shrinks the bar or flickers the overflow rail off between clicks.
+- When all tabs fit within `rawBudget` (`tabsMaxTotalWidth(items) <= rawBudget`), no overflow arrows render and `" ▾ "` (on mobile when `len(items) > 1`) + `" + "` remain directly after the last tab.
+- When tabs overflow (`len(items) > 1 && tabsMaxTotalWidth(items) > rawBudget`):
+  - Reserves fixed **`"< "`** (2 cols) at the left edge and fixed **`" >"`** (2 cols) immediately before `" ▾ "` and `" + "` **before** allocating/clamping visible tab segments so narrow bars never drop `" >"` and repeated clicks on `"< "` or `" >"` never drift onto `" ▾ "`, `" + "`, or tabs.
+  - Enabled arrows render bold in `>= 3.0:1` contrast `pal.Subtext` on `theme.BarBg` and resolve targets **at click time** from live `ActiveCursor()` / `activeSpace.Tabs` (clamped, no wrap-around): clicking **`"< "`** moves active tab focus to `tabs[idx-1]` (or snaps `manual = false, startIdx = 0` when `idx == 0 && startIdx > 0` after a manual drag); clicking **`" >"`** moves active tab focus to `tabs[idx+1]` (or snaps `manual = false` when `idx == len(tabs)-1 && endIdx < len(tabs)-1`).
+  - Disabled boundary arrows (`activePos == 0 && startIdx == 0` for `"< "`, `activePos == len(items)-1 && endIdx == len(items)-1` for `" >"`) dim in `theme.BarMuted` with a click-absorbing no-op hitbox.
+  - Horizontal drag (`OnDrag`, 3-cell deadzone, 4-cell step, natural swipe direction) and horizontal wheel (`OnHWheel`) over the visible tab strip scroll without selecting or closing tabs; releasing without dragging activates the pressed tab or close button only if still inside its drawn span.
+- **Manual scroll state (`tabScrollState` on `outerCompositor`):**
+  - Tracks `(spaceKey, lastActiveID, manual, startIdx, dropRightX, dropAnchorY)`.
+  - Resets `manual = false` automatically whenever the active space or active tab changes, or when all tabs fit.
+  - While `manual == true`, `selectTabWindowFromFixed(items, startIdx, budget)` anchors from `startIdx`, expands rightward, and pulls `startIdx` leftward if trailing slack remains.
+  - Updates `(dropRightX, dropAnchorY)` on every frame so an open `tabMenuModal` tracks live terminal resizes.
 - **Extreme narrow clamp:** If even the active tab alone exceeds `tabBudget`, `segW` clamps to `tabMaxX - x` and truncates its label with `"…"`.
 
 ---
@@ -94,7 +108,7 @@ Tabs are separated by a **1-column `theme.BarBg` gap** with **no `│` separator
 
 - Rendered above the single active pane whenever `panels.focus == panelNone`; replaced by the full-screen panel or viewer when `SPACES`, `HERD`, `FILES`, `CHANGES`, `FILE VIEWER`, or `DIFF VIEWER` is open.
 - Uses the same 3-row (`bodyH >= 7`) / 1-row (`bodyH < 7`) responsive height contract.
-- Omits desktop left/right sidebar and drawer toggles (`<<`/`>>`) so the entire row is dedicated to workspace tabs and `" + "`.
+- Omits desktop left/right sidebar and drawer toggles (`<<`/`>>`) so the entire row is dedicated to workspace tabs, clickable `"< "` / `" >"` focus-stepping arrows, `" ▾ "` dropdown switcher, and `" + "`.
 - Multi-pane tabs on mobile surface their pane position (`"1/2"`, `"2/2"`) as a clickable pill in the pane card's top-right header (`specs/tui/pane.md` §2.3 & §7), cycling panes via `cycleMobilePane`.
 
 ---
@@ -109,6 +123,9 @@ Tabs are separated by a **1-column `theme.BarBg` gap** with **no `│` separator
 | `prefix+shift+x` | `close_tab` | Closes active tab (on mobile while a panel is focused, dismisses the panel back to `panelNone` instead) |
 | `prefix+shift+t` | `rename_tab` | Opens rename modal to set or clear explicit `tab.Name` |
 | `prefix+z` | `toggle_zoom` | Toggles active pane zoom, updating the `" ⤢"` suffix on the active tab |
-| Click tab body | Select tab | Clears `panels.focus`, selects tab, reconciles attachments, resizes panes |
+| Click `"< "` / `" >"` | Prev / Next tab | Moves active tab focus left/right on overflowing bars (or snaps back to active tab if already at first/last tab after manual drag) |
+| Drag / HWheel tab strip | Scroll tab window | When overflowing, horizontal drag (3-cell deadzone, 4-cell step) or `HWheel` scrolls tabs without selecting/closing; tap releases activate only inside the pressed span |
+| Click `" ▾ "` / `" ▴ "` | Toggle `tabMenuModal` | Opens/closes vertical tab switcher menu with `j`/`k`/`Up`/`Down`/`PgUp`/`PgDn`/`Home`/`End`/`Enter`/`Space`/`1..9`/`Esc`/`q`, wheel, and `drawModalVScroll` |
+| Click tab body | Select tab | Clears `panels.focus`, resets manual scroll, selects tab, reconciles attachments, resizes panes |
 | Click active tab `"× "` | Close tab | Closes that tab by ID (`closeTabByID`) |
 | Click `" << "` / `" >> "` | Toggle rail/drawer | Desktop/tablet only; toggles left sidebar or right drawer visibility |

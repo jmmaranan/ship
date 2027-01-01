@@ -326,6 +326,9 @@ func (s *coreSync) finishFetchMachines(machines []ship.Machine, err error) {
 	a := s.app
 	s.reconcilePeerVersions(machines)
 	a.session.ApplyMachines(machines)
+	if a.stateStore.handleMachinesLoaded(a.session, machines) {
+		syncLayoutAndModes(a)
+	}
 	for i := range machines {
 		if machines[i].State == machineStateConn {
 			if md, ok := a.session.Doc(machines[i].Name); !ok || !md.Loaded {
@@ -442,11 +445,11 @@ func (s *coreSync) applyFetchedDoc(machine string, snap ship.DocSnapshot) {
 		a.activity.recordErrorAndToast("doc.apply", fmt.Sprintf("Doc apply error: %v", err), err, "", a.showToastNow)
 		return
 	}
-	if applied && s.reapplyPendingSpawns(machine) {
-		if focused != "" {
-			a.session.FocusTerminal(focused)
-		}
-		s.flushDirtyDocs()
+	if applied {
+		reapplyPendingLayout(s, machine, focused)
+	}
+	if _, done := a.stateStore.tryRestore(a.session, machine); done {
+		applied = true
 	}
 	if snap.Version < s.maxSeenDocVersion[machine] {
 		if s.docFollowupTries[machine] < maxDocFollowupTries {
@@ -469,6 +472,20 @@ func (s *coreSync) applyFetchedDoc(machine string, snap ship.DocSnapshot) {
 	}
 	a.syncTimers()
 	a.loop.markFrameDirty()
+}
+
+// reapplyPendingLayout puts unsaved closes and spawns back onto a newer layout.
+func reapplyPendingLayout(s *coreSync, machine, focused string) {
+	reappliedClose := s.reapplyPendingCloses(machine)
+	reappliedSpawn := s.reapplyPendingSpawns(machine)
+	if !reappliedClose && !reappliedSpawn {
+		return
+	}
+	if focused != "" {
+		s.app.session.FocusTerminal(focused)
+	}
+	s.pruneEmptySpacesAndMaybeQuit()
+	s.flushDirtyDocs()
 }
 
 func (s *coreSync) maybeAutoSpawnInitial() {
@@ -657,19 +674,30 @@ func (s *coreSync) handleDocSaveFailure(machine string, saveGen uint64, err erro
 	s.app.timers.armDocSave(delay)
 }
 
+func (s *coreSync) handleDocConflictCap(machine string, saveGen uint64) {
+	a := s.app
+	notice := a.session.AbortConflictCap(machine, saveGen)
+	s.docConflictTries[machine] = 0
+	a.activity.recordErrorAndToast("doc.set", "Layout sync conflict persisted after 3 retries", &ship.Error{
+		Kind:    ship.ErrConflict,
+		Op:      "doc.set",
+		Message: "version mismatch after 3 retries",
+		Hint:    "Pending changes will reapply on next layout sync",
+	}, "", a.showToastNow)
+	if notice != nil {
+		if notice.Version > s.maxSeenDocVersion[machine] {
+			s.maxSeenDocVersion[machine] = notice.Version
+		}
+		s.fetchDoc(machine)
+	}
+}
+
 func (s *coreSync) handleDocConflict(machine string, saveGen uint64) {
 	a := s.app
 	tries := s.docConflictTries[machine] + 1
 	s.docConflictTries[machine] = tries
 	if tries > maxDocConflictRetries {
-		a.session.AbortSave(machine, saveGen)
-		s.docConflictTries[machine] = 0
-		a.activity.recordErrorAndToast("doc.set", "Layout sync conflict persisted after 3 retries", &ship.Error{
-			Kind:    ship.ErrConflict,
-			Op:      "doc.set",
-			Message: "version mismatch after 3 retries",
-			Hint:    "Refetching latest layout from herdr-core",
-		}, "", a.showToastNow)
+		s.handleDocConflictCap(machine, saveGen)
 		return
 	}
 	docName := a.session.DocName()

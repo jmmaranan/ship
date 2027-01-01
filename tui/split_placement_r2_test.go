@@ -129,10 +129,15 @@ func TestS2ConflictCapPreservesPendingSpawn(t *testing.T) {
 	installSequentialSpawner(t, core, "t20")
 
 	var conflicts atomic.Int32
+	var allowCommit atomic.Bool
+	var docMu sync.Mutex
 	proxy := &proxyCoreClient{
 		CoreClient: core,
 		docSet: func(ctx context.Context, name, machine string, value any, version uint64) (uint64, error) {
-			if conflicts.Add(1) <= 4 {
+			docMu.Lock()
+			defer docMu.Unlock()
+			if !allowCommit.Load() {
+				conflicts.Add(1)
 				// Peer keeps bumping version without t20 across initial save + 3 retries.
 				peerDoc := videoLayoutDoc("tb_peer", "peer_")
 				snap, err := core.DocGet(ctx, name, machine)
@@ -160,14 +165,20 @@ func TestS2ConflictCapPreservesPendingSpawn(t *testing.T) {
 		return conflicts.Load() >= 4 && strings.Contains(screenText(t, app), "conflict persisted")
 	}, "conflict cap reached and toast shown")
 
-	// Next remote doc update triggers applyFetchedDoc -> must still reapply and save t20.
+	// Atomically inject peer2 and open commit gate while holding docMu so no
+	// in-flight Save can race between DocGet, peer2 DocSet, and allowCommit.
+	docMu.Lock()
 	snap, err := core.DocGet(context.Background(), ship.DocHerdrApp, "")
 	if err != nil {
+		docMu.Unlock()
 		t.Fatal(err)
 	}
 	if _, err := core.DocSet(context.Background(), ship.DocHerdrApp, "", videoLayoutDoc("tb_peer", "peer2_"), snap.Version); err != nil {
+		docMu.Unlock()
 		t.Fatal(err)
 	}
+	allowCommit.Store(true)
+	docMu.Unlock()
 
 	waitCond(t, 2*time.Second, func() bool {
 		return coreHasTerminalInDoc(core, "t20") && coreTerminalHasSpaceLabel(core, "t20")

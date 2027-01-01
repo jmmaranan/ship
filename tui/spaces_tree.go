@@ -772,7 +772,7 @@ func (s *spacesTreeState) activateRow(row *spacesRow, exitPanel bool) {
 		return
 	case spacesRowSpace:
 		if curM, curS, _, _ := a.session.ActiveCursor(); curM != row.machine || curS != row.spaceID {
-			a.session.SelectSpace(row.machine, row.spaceID)
+			a.stateStore.selectSpace(a.session, row.machine, row.spaceID)
 		}
 	case spacesRowTab:
 		a.session.SelectTab(row.machine, row.spaceID, row.tabID)

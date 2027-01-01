@@ -451,7 +451,7 @@ func (a *App) cycleSpace(delta int) {
 		}
 	}
 	next := (idx + delta + len(items)) % len(items)
-	a.session.SelectSpace(items[next].machine, items[next].space.ID)
+	a.stateStore.selectSpace(a.session, items[next].machine, items[next].space.ID)
 	a.sync.reconcileAttachments()
 	a.syncPaneSizes()
 }
@@ -486,7 +486,7 @@ func (a *App) actionSelectSpace(machine, spaceID string) {
 	if spaceID == "" {
 		return
 	}
-	a.session.SelectSpace(machine, spaceID)
+	a.stateStore.selectSpace(a.session, machine, spaceID)
 	a.sync.reconcileAttachments()
 	a.syncPaneSizes()
 }

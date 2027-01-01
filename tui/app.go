@@ -63,6 +63,7 @@ type Options struct {
 	ControlSocket         string
 	TerminalBrowserSocket string
 	ActivityLogPath       string
+	SessionStatePath      string
 	Backend               TerminalBackend
 	NoAutoSpawn           bool
 	OnReload              func() (ship.Config, ship.Palette, error)
@@ -130,14 +131,15 @@ type modalEntry struct {
 
 // App is the single-writer ship TUI multiplexer.
 type App struct {
-	opts     Options
-	session  *ship.Session
-	cfg      ship.Config
-	pal      ship.Palette
-	theme    themeTokens
-	runtimes map[string]*paneRuntime
-	toast    toastState
-	activity *activityLog
+	opts       Options
+	session    *ship.Session
+	cfg        ship.Config
+	pal        ship.Palette
+	theme      themeTokens
+	runtimes   map[string]*paneRuntime
+	toast      toastState
+	activity   *activityLog
+	stateStore *sessionStateStore
 
 	loop   loopQueue
 	timers timerBank
@@ -178,14 +180,15 @@ func New(opts Options) (*App, error) {
 		backend = defaultTerminalBackend()
 	}
 	a := &App{
-		opts:     opts,
-		session:  ship.NewSession(ship.SessionOptions{DocName: docName}),
-		cfg:      cfg,
-		pal:      pal,
-		theme:    th,
-		runtimes: make(map[string]*paneRuntime),
-		activity: newActivityLog(opts.ActivityLogPath),
-		loop:     newLoopQueue(),
+		opts:       opts,
+		session:    ship.NewSession(ship.SessionOptions{DocName: docName}),
+		cfg:        cfg,
+		pal:        pal,
+		theme:      th,
+		runtimes:   make(map[string]*paneRuntime),
+		activity:   newActivityLog(opts.ActivityLogPath),
+		stateStore: newSessionStateStore(opts.SessionStatePath),
+		loop:       newLoopQueue(),
 	}
 	a.comp = outerCompositor{
 		app:          a,
@@ -231,6 +234,7 @@ func (a *App) Run(ctx context.Context) (retErr error) {
 	_ = a.comp.scr.Flush()
 
 	a.activity.start()
+	a.stateStore.start()
 	a.sync.startBootstrap() //nolint:contextcheck // background bootstrap uses App's bgCtx
 	a.comp.renderFrame()    //nolint:contextcheck // UI hit callbacks enqueue work on App's bgCtx
 

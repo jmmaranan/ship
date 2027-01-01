@@ -36,6 +36,7 @@ type outerCompositor struct {
 	lastRenderAt      time.Time
 	caps              outerCaps
 	notifier          hostNotifier
+	tabScroll         tabScrollState
 }
 
 func (c *outerCompositor) cellPixels() (w, h uint32) {

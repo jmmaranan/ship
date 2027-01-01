@@ -30,6 +30,14 @@ func (s *Session) IsZoomed() bool {
 	return s.zoomNodeByTab[zoomKey(s.activeMachine, s.activeTabID)] != ""
 }
 
+// IsTabZoomed reports whether tabID on machine currently has a zoomed node.
+func (s *Session) IsTabZoomed(machine, tabID string) bool {
+	if tabID == "" {
+		return false
+	}
+	return s.zoomNodeByTab[zoomKey(machine, tabID)] != ""
+}
+
 // SelectSpace focuses spaceID on machine using its first tab and active leaf.
 func (s *Session) SelectSpace(machine, spaceID string) bool {
 	md, ok := s.docs[machine]

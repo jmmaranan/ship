@@ -60,6 +60,7 @@ func (in *inputState) encodePaneMouse(rt *paneRuntime, ev uv.MouseEvent, inner u
 
 func (in *inputState) handleMouseClick(ev uv.MouseClickEvent) {
 	a := in.app
+	a.stateStore.cancelPendingRestore()
 	m := ev.Mouse()
 	mp := in.mouseCoords(m)
 	if m.Button == uv.MouseLeft {
@@ -255,6 +256,7 @@ func (in *inputState) tryHWheel(mp mousePos, button uv.MouseButton, mod uv.KeyMo
 
 func (in *inputState) handleMouseWheel(ev uv.MouseWheelEvent) {
 	a := in.app
+	a.stateStore.cancelPendingRestore()
 	m := ev.Mouse()
 	mp := in.mouseCoords(m)
 	if in.tryHWheel(mp, m.Button, m.Mod) {

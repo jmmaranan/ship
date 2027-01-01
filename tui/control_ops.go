@@ -248,6 +248,7 @@ func (o controlOps) handleDo(req *ship.ControlRequest) (any, error) {
 	if req.Action == "" {
 		return nil, &ship.Error{Kind: ship.ErrInvalid, Op: opExecute, Message: "action is required for op=do"}
 	}
+	o.app.stateStore.cancelPendingRestore()
 	switch req.Action {
 	case "split_right":
 		return o.doSplit(req, ship.NodeRow, false)

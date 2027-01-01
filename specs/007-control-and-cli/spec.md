@@ -133,7 +133,7 @@ Implements `terminal-browser` v0.19+ `shared/src/terminal-socket.ts` protocol ve
 - For interactive TUI launch:
   1. Checks `control.CheckNested` against the target session's control socket; aborts cleanly if already mounted.
   2. Connects to `herdr-core` (`hc.Connect`).
-  3. Starts `control.Listen` (acquiring exclusive session `flock`) and `termbrowser.Listen` (bound to `tb-<hash>.sock`), passing both paths into `tui.Options`.
+  3. Starts `control.Listen` (acquiring exclusive session `flock`) and `termbrowser.Listen` (bound to `tb-<hash>.sock`), passing both paths—along with per-session `$XDG_STATE_HOME/ship/activity-<hash>.jsonl` and `state-<hash>.json` derived via the shared `stateDirFile` helper using `control.NormalizeKey`—into `tui.Options`.
   4. Runs `app.Run` with config watcher; on exit/signal, cleanly closes `termbrowser.Server` and `control.Server` (removing sockets and releasing `flock`).
 
 ---
