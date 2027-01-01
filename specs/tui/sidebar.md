@@ -24,7 +24,7 @@ Canonical layout, visual, grouping, scrolling, filtering, viewer, and mobile nav
 | `>= 140` cols (`desktopRailViewerMin`) | **Desktop Wide** | `[Left Rail]` \| `[TabBar + Panes (>= 28)]` \| `[Drawer List (24..28)]` \| `[Viewer (~44%, min 32/24)]` (left rail kept when `SidebarVisible` and `availW >= SidebarWidth + 1 + 90`) |
 | `110 .. 139` cols (`desktopViewerMinCols` .. `139`) | **Desktop Auto-Tuck** | Left rail auto-tucks; `[TabBar + Panes (>= 28)]` \| `[Drawer List (24..28)]` \| `[Viewer]` |
 | `80 .. 109` cols (`mobileBreakpointCols` .. `109`) | **Tablet Split** | `[Drawer List (24..26)]` \| 1-col gap \| `[Viewer (remaining)]` (main panes yield while viewer is open) |
-| `< 80` cols (or `layout_mode = "mobile"`) | **Mobile** | Single full-body `mobilePanel` above the 1-row bottom menu bar (`full.Dy() >= 5`); opening a file or diff replaces the list with full-screen `FILE VIEWER` / `DIFF VIEWER` |
+| `< 80` cols (or `layout_mode = "mobile"`) | **Mobile** | Single full-body `mobilePanel` above the mobile bottom menu bar (`2` rows when `full.Dy() >= 14` with 1-row `BarBg` spacer; `1` row at `5..13`; omitted below `5`); opening a file or diff replaces the list with full-screen `FILE VIEWER` / `DIFF VIEWER` |
 
 ### 1.3 Vertical Box Allocation & Fold Chevrons
 - Each desktop/tablet column stacks two rounded Bento boxes (`SPACES`/`HERD` on the left; `FILES`/`CHANGES` on the right).
@@ -39,8 +39,8 @@ Canonical layout, visual, grouping, scrolling, filtering, viewer, and mobile nav
 ## 2. Bento Frame, Padding & Visual States
 
 - **Borders & surfaces:**
-  - `SPACES`, `HERD`, `FILES`, and `CHANGES` draw rounded boxes (`╭─╮│╰─╯`) on `theme.RailBg`.
-  - `FILE VIEWER` and `DIFF VIEWER` draw rounded boxes on `theme.CanvasBg`.
+  - `SPACES`, `HERD`, `FILES`, and `CHANGES` draw styled boxes (`drawStyledBox`, honoring `cfg.BorderStyle`: `rounded` `╭─╮│╰─╯`, `square` `┌─┐│└─┘`, or `none`) on `theme.RailBg`.
+  - `FILE VIEWER` and `DIFF VIEWER` draw styled boxes (`drawStyledBox`, honoring `cfg.BorderStyle`) on `theme.CanvasBg`.
   - Focused panel uses `pal.Focus` for both border and bold header title; unfocused panels use `theme.Hairline` border and `pal.Text` title.
 - **Inner content rect (`panelContentRect`):**
   - Horizontal inset: `x = box.Min.X + 2`, `w = box.Dx() - 4` when `box.Dx() >= 8` (1-col breathing margin inside borders); otherwise `box.Min.X + 1, box.Dx() - 2`.

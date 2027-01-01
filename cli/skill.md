@@ -15,6 +15,7 @@ Use `ship` to inspect, focus, split, organize, and notify panes inside the activ
 - `ship tab [--name label] [--cwd dir] [--space target] [--no-focus] [--] [cmd...]` — Open a new tab.
 - `ship ws <new|ls|select|rename|pin|close> ...` — Manage workspaces (alias: `workspace`).
 - `ship toast [--error] <message>` — Show a toast banner in the live TUI.
-- `ship do <action> [--k v ...] ['{...}']` — Run any TUI action directly.
+- `ship do <action> [--k v ...] ['{...}']` — Run any TUI action directly (e.g. `toggle_zoom`, `open_notifications`, `open_errors`, `set_layout_mode`, `reload_config`).
 - `ship commands` — List supported `ship do` actions and arguments offline.
 - `ship completion <bash|zsh|fish>` — Emit shell completion script.
+- `ship skill` / `ship --skill` — Print this embedded runtime guide.

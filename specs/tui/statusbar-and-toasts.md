@@ -59,14 +59,15 @@ Mode evaluation runs in strict top-down priority order:
 - Triggered on the single-writer loop via `showToastNow(msg, isError)` (or cross-goroutine via `ShowToast(msg, isError)` which posts to `a.loop`).
 - Arms/resets a single `timers.toastTimer` with `cfg.ToastDurationMs` (clamped `[1000, 15000]` ms; default **`3000ms`**). Replacing an active toast resets the countdown cleanly; expiry clears `toast.visible` and marks the frame dirty.
 - `ReloadConfig` suppresses redundant `"Config reloaded"` toasts within `toastDuration` of an in-app Settings/Keybinds save (`time.Since(a.input.lastSaveAt) > toastDuration`).
+- **Activity log & notification twintail (`009`, `tui/activity_log.go`, `tui/notify.go`):** Live post-bootstrap agent alerts (`blocked`, `error`, `done`), explicit `ship toast` messages, and structured runtime errors are all recorded unconditionally into the bounded private (`0700`/`0600`) per-session JSONL activity log surfaced in `activityModal` (`[ Notifications ] [ Errors ]`, `prefix+shift+o` / `prefix+shift+e`); live agent alerts also fan out via the decoupled OS/OSC notification twintail (`cfg.Notifications`: `auto`/`osc`/`desktop`/`off`, `cfg.BellOnAlert`) with active-pane focus suppression.
 
 ### 3.2 Geometry, Styling & Kitty Occlusion (`drawToast`, `renderFrame`)
 - **Guards:** Skipped when `!visible || text == "" || full.Dx() < 10 || full.Dy() < 3`.
 - **Sizing & anchor:** Message is wrapped in 1-space padding and truncated to `max(6, full.Dx() - 5)`; total width `w = ansi.StringWidth(msg) + 1` (1-col left accent bar `"▎"` + padded message). Right-aligned at `x = max(full.Min.X, full.Max.X - w - 2)`.
 - **Vertical anchor:** On desktop/tablet, row `bottom.Min.Y` when the bottom bar is present, otherwise `full.Max.Y - 1`. On mobile, when `!bottom.Empty() && bottom.Min.Y > full.Min.Y`, anchored at **`bottom.Min.Y - 1`** directly above the mobile bottom menu bar so active toasts never block bottom menu bar taps.
-- **Colors:**
-  - Info (`!isError`): `barFg = pal.Accent`, `bg = pal.SurfaceHi`, `fg = pal.Text`, bold.
-  - Error (`isError`): `barFg = pal.Red`, `bg = theme.RedSubtle`, `fg = pal.Text`, bold.
+- **Colors (contrast-guarded):**
+  - Info (`!isError`): `bg = pal.SurfaceHi`, `fg = ensureContrast(pal.Text, bg, ..., 4.5)` (bold), `barFg = ensureContrast(pal.Accent, bg, ..., 3.0)`.
+  - Error (`isError`): `bg = theme.RedSubtle`, `fg = ensureContrast(pal.Text, bg, ..., 4.5)` (bold), `barFg = ensureContrast(pal.Red, bg, ..., 3.0)`.
 - **Z-order, click absorption & Kitty occlusion (`tui/compositor.go`):**
   - Drawn **last** in `renderFrame()` — above panes, desktop status bar, modals, and mobile menu bar.
   - Registers a no-op `hits.OnClick(rect, ...)` so clicking a toast does not fall through to underlying chrome or panes.
@@ -80,7 +81,7 @@ Mode evaluation runs in strict top-down priority order:
 - [ ] Every desktop status bar chord (`prefix`, `tab`, `split`, `sidebar`, `files`, `detach`, and `PREFIX` mode hints) reflects live user overrides in `cfg.Keybinds`.
 - [ ] Clicking `! N` in the idle status bar jumps directly to the highest-priority attention terminal (`actionJumpAttention`).
 - [ ] Transient modes (`PREFIX`, `RESIZE`, `SCROLL`) override idle/panel/mobile bottom bars and disappear immediately on exit.
-- [ ] Floating toasts auto-dismiss after `3s`, reset cleanly on consecutive toasts, absorb clicks, and register as Kitty graphics occluders.
+- [ ] Floating toasts auto-dismiss after `cfg.ToastDurationMs` (`1000..15000ms`, default `3000ms`), reset cleanly on consecutive toasts, meet `>= 4.5:1` text / `>= 3.0:1` accent contrast, absorb clicks, and register as Kitty graphics occluders.
 - [ ] All modal badges (`SEARCH`, `FILTERED`, `CAPTURE`, `CONFIRM`) achieve `>= 4.5:1` contrast across all 13 themes.
 
 ---

@@ -8,13 +8,13 @@ A fast Go terminal UI and CLI workspace controller for [`herdr-core`](https://gi
 
 ## Features
 
-- **Persistent multi-machine workspaces:** Interoperates directly with `herdr-core` (`hc`) layouts (`herdr-app` schema), multi-viewer attachment (`--takeover` and automatic standby promotion), and remote SSH peer machines (`prefix+m`).
-- **i3-style pane layouts & Kitty graphics:** Splits, stacks, zoom, resize mode, synchronized output (DEC Mode 2026), Kitty graphics virtualization with zero-copy Linux `/dev/shm` hard-links, SGR-Pixel mouse (`?1016h`), and native `terminal-browser --split` host socket integration (`TERMINAL_BROWSER_TERMINAL_SOCKET`).
-- **Agent triage & Board (`prefix+i`):** Live OSC 7501 status tracking across `BLOCKED`, `WORKING`, `DONE`, and `IDLE` agents in a Desktop 4-column Kanban, Tablet 2×2 grid, or Mobile Vertical Accordion, with `/` search, seen/unseen toggle (`u` / `Shift+U`), and pinning (`*`).
+- **Persistent multi-machine workspaces:** Interoperates directly with `herdr-core` (`hc`) layouts (`herdr-app` schema), multi-viewer attachment (`--takeover` and automatic standby promotion), remote SSH peer machines (`prefix+m`), and per-session last-active pane & per-space tab memory across detach/reattach.
+- **i3-style pane layouts & Kitty graphics:** Splits, stacks, inward pane title bar, configurable `border_style` (`rounded` / `square` / `none`) and `focus_color`, zoom, resize mode, synchronized output (DEC Mode 2026), Kitty graphics virtualization over local shared memory (`t=s`, zero-copy hard-links on Linux) and temp files (`t=t`), SGR-Pixel mouse (`?1016h`), and native `terminal-browser --split` host socket integration (`TERMINAL_BROWSER_TERMINAL_SOCKET`).
+- **Agent triage, Board & Notifications (`prefix+i`, `prefix+shift+o`, `prefix+shift+e`):** Live OSC 7501 status tracking across `BLOCKED`, `WORKING`, `DONE`, and `IDLE` agents in a workspace-grouped compact 1-row Agent Board (Desktop 4-column Kanban, Tablet 2×2 grid, Mobile Vertical Accordion), live working-agent spinners on `SPACES` and workspace tabs, plus a private per-session JSONL activity log (`[ Notifications ] [ Errors ]` modal) with decoupled OS/OSC notification twintail.
 - **Built-in `FILES` & `CHANGES` reviewer:** Confined file tree and Markdown/HTML/syntax/image previewer (`FILE VIEWER`), plus uncommitted `git` diff reviewer (`DIFF VIEWER`) with multi-file review comments delivered safely via bracketed paste (`?2004h`).
-- **Unified Tabbed Dialog (`prefix+ctrl+p` / `prefix+?` / `prefix+,`):** `[ Search ]`, `[ Keybinds ]` (live chord capture and alternate bindings), and `[ Settings ]` (13 built-in themes + live Omarchy theme sync).
-- **Responsive Mobile mode:** Automatic `< 80`-column or forced mobile layout with `[SPACES] [AGENTS] [SEARCH] [FILES] [CHANGES]` bottom menu bar and full `Tab` / `Shift+Tab` rotation.
-- **Scriptable CLI & shell completions:** `ship ls` (with headless `hc` fallback), `status`, `do`, `commands`, `focus`, `split`, `tab`, `ws`, `toast`, `completion {bash,zsh,fish}`, and `--skill`.
+- **Unified Tabbed Dialog & Safe Confirmations (`prefix+ctrl+p` / `prefix+?` / `prefix+,`):** `[ Search ]`, `[ Keybinds ]` (live chord capture and alternate bindings), and `[ Settings ]` (13 built-in themes + live Omarchy theme sync, `border_style`, `focus_color`, `confirm_close`, `notifications`, `toast_duration_ms`, and more), plus configurable destructive-action confirmation (`confirm_close`: `smart` / `always` / `never`).
+- **Responsive Mobile & Overflow Controls:** Automatic `< 80`-column or forced mobile layout with `[SPACES] [AGENTS] [SEARCH] [FILES] [CHANGES]` bottom menu bar, tab bar `<`/`>` overflow focus arrows, mobile `▾` tab switcher dropdown, and full `Tab` / `Shift+Tab` rotation.
+- **Scriptable CLI & shell completions:** `ship ls` (with headless `hc` fallback), `status`, `do`, `commands`, `focus`, `split`, `tab`, `ws`, `toast`, `completion {bash,zsh,fish}`, and `ship skill` / `--skill`.
 
 ---
 
@@ -61,7 +61,7 @@ ship --session dev
 ship --session dev --takeover
 ```
 
-### Common Keybindings (default prefix: `Ctrl+Space`)
+### Common Keybindings (default prefix: `Ctrl+B`)
 
 | Chord | Action |
 | :--- | :--- |
@@ -69,11 +69,14 @@ ship --session dev --takeover
 | `prefix+?` | Open Keybinds tab |
 | `prefix+,` | Open Settings tab |
 | `prefix+i` | Toggle Agent Board |
+| `prefix+shift+o` / `prefix+shift+e` | Open Notifications / Errors modal |
 | `prefix+t` | Launch `hc` template or shell |
 | `prefix+m` | Open Machines (connect / add / rename / remove) |
 | `prefix+c` / `prefix+n` / `prefix+p` | New / next / previous tab |
 | `prefix+1`..`9` | Switch to tab 1–9 |
-| `prefix+\|` / `prefix+-` | Split right / split down |
+| `prefix+v` / `prefix+%` | Split right |
+| `prefix+-` / `prefix+"` | Split down |
+| `prefix+x` / `prefix+shift+x` | Close pane / close tab (with smart confirmation) |
 | `prefix+z` | Toggle pane zoom |
 | `prefix+r` | Enter resize mode |
 | `prefix+[` / `prefix+/` | Enter scroll mode / scrollback search |
@@ -98,7 +101,13 @@ ship --skill                               # Print the embedded runtime guide fo
 
 ## Configuration
 
-Configuration lives at `~/.config/ship/config.toml` (override with `--config <path>`) and reloads automatically on save. Theme palettes, prefix key, sidebar/layout preferences, and keybindings can also be edited live inside `prefix+,` (**Settings**) and `prefix+?` (**Keybinds**).
+Configuration lives at `~/.config/ship/config.toml` (override with `--config <path>`) and reloads automatically on save. Theme palettes, `border_style`, `focus_color`, `prefix_key`, `confirm_close`, `notifications`, `bell_on_alert`, `toast_duration_ms`, `show_tab_bar`, `keep_terminals`, sidebar/drawer widths, layout preferences, and keybindings can also be edited live inside `prefix+,` (**Settings**) and `prefix+?` (**Keybinds**).
+
+---
+
+## Security
+
+See [SECURITY.md](./SECURITY.md) for private vulnerability reporting and security boundary notes (untrusted PTY output bounds, confined file previews, and private `0700`/`0600` local IPC sockets and state files).
 
 ---
 

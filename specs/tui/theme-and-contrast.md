@@ -84,7 +84,7 @@ All foreground/background pairs MUST satisfy WCAG 2.1 relative-luminance contras
 - **Border styles (`drawStyledBox` in `tui/surface.go`):** All framed Bento surfaces (pane cards, 3-row workspace tab bar, `SPACES`, `HERD`, `FILES`, `CHANGES`, `FILE VIEWER`, `DIFF VIEWER`, and framed/desktop modals) honor `cfg.BorderStyle`:
   - `rounded` *(default)*: `╭─╮│╰─╯`.
   - `square`: `┌─┐│└─┘`.
-  - `none`: borderless solid fill keeping identical inner content geometry, hitboxes, and Kitty graphics clip rects so live toggles never shift layout (pane headers omit `╭`/`╮`/`─` strokes and rely on header contrast + `dim_inactive_panes`).
+  - `none`: borderless solid fill keeping identical inner content geometry, hitboxes, and Kitty graphics clip rects so live toggles never shift layout (continuous top/bottom/side borders are omitted while inward pane title bars on `card.Min.Y + 1` stay aligned and rely on header contrast + `dim_inactive_panes`).
 - **Tiny-viewport degradation:** `drawStyledBox` degrades to solid fill when `area.Dx() < 2 || area.Dy() < 2`; pane cards omit borders below `4x3`; framed modals omit borders below `6x6` when edge-to-edge.
 - **Focus color override (`cfg.FocusColor`, `applyFocusColorOverride` in `tui/theme.go`):** Accepts `"theme"` (default), `"accent"`, 8 presets (`peach`, `coral`, `amber`, `ember`, `rose`, `lavender`, `sage`, `sky`), or `"#rrggbb"`, applied before `deriveTheme(&pal)` so all derived focus/cursor/pill contrast floors hold.
 

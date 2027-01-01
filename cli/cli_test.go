@@ -366,3 +366,37 @@ func runBashCheck(t *testing.T, script, marker string, want, forbid []string) {
 		}
 	}
 }
+
+func TestCommandCatalogValidityAndCompleteness(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	opts := &cli.GlobalOptions{JSONFlag: true}
+	if code := cli.Run(context.Background(), []string{"commands"}, opts, &out, &errBuf); code != 0 {
+		t.Fatalf("commands --json exit=%d stderr=%q", code, errBuf.String())
+	}
+	var specs []cli.CommandSpec
+	if err := json.Unmarshal(out.Bytes(), &specs); err != nil {
+		t.Fatalf("unmarshal commands JSON: %v\n%s", err, out.String())
+	}
+	seen := make(map[string]bool, len(specs))
+	for _, s := range specs {
+		if s.Action == "" || s.Desc == "" {
+			t.Fatalf("incomplete catalog entry: %+v", s)
+		}
+		if seen[s.Action] {
+			t.Fatalf("duplicate catalog action %q", s.Action)
+		}
+		seen[s.Action] = true
+	}
+	for _, want := range []string{
+		"open_notifications", "open_errors", "toggle_board", "set_layout_mode",
+		"open_settings", "open_help", "open_launcher", "open_machines",
+		"search_scrollback", "rename_tab", "rename_pane", "select_tab",
+		"focus_sidebar", "focus_drawer", "toggle_spaces", "toggle_herd",
+		"toggle_files", "toggle_changes", "toggle_zoom", "close_pane",
+		"scroll_mode", "toggle_pin", "mark_seen", "split_left", "split_up",
+	} {
+		if !seen[want] {
+			t.Errorf("command catalog missing %q", want)
+		}
+	}
+}

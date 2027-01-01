@@ -6,7 +6,7 @@ Greenfield specification series for **ship** (`github.com/jmmaranan/ship`), a fa
 
 ## Architecture & Package Layout
 
-`ship` v2 uses **Ben Johnson's Standard Package Layout**: a zero-dependency root domain package (`package ship`) surrounded by dependency-scoped subpackages (`hc/`, `vt/`, `tui/`, `toml/`, `control/`, `cli/`, `mock/`) wired together solely in `cmd/ship/main.go`.
+`ship` v2 uses **Ben Johnson's Standard Package Layout**: a zero-dependency root domain package (`package ship`) surrounded by dependency-scoped subpackages (`hc/`, `vt/`, `preview/`, `tui/`, `toml/`, `control/`, `termbrowser/`, `cli/`, `mock/`) wired together solely in `cmd/ship/main.go`.
 
 - **[project-layout.md](./project-layout.md)** — Package layout rules, directory & dependency DAG, file-by-file breakdown of root `package ship` (`error.go`, `terminal.go`, `layout.go`, `tree.go`, `solve.go`, `session.go`, `config.go`, `service.go`) across every subpackage, and engineering guardrails.
 - **[000-system-architecture/diagram.html](./000-system-architecture/diagram.html)** — High-level `ship` v2 layers, CLI/TUI process boundaries, and `herdr-core` (`hc`) runtime interop diagram.
@@ -32,3 +32,20 @@ Greenfield specification series for **ship** (`github.com/jmmaranan/ship`), a fa
 14. **[014-board-workspace-grouping/spec.md](./014-board-workspace-grouping/spec.md)** — Workspace-grouped Agent Board sections with non-selectable workspace subheaders, `+2` card indentation, and unified variable-height column/accordion scrolling on desktop and mobile (`#34`).
 15. **[015-tab-scroll-and-dropdown/spec.md](./015-tab-scroll-and-dropdown/spec.md)** — Clickable `<` / `>` tab overflow scroll arrows and vertical tab switcher dropdown menu (`▾`) on desktop and mobile (`#26`).
 16. **[016-persist-last-active-pane/spec.md](./016-persist-last-active-pane/spec.md)** — Private per-session cursor state persistence (`state-<hash>.json`), startup restore cascade, and per-space last-tab memory across detach/reattach (`#31`).
+
+---
+
+## Canonical TUI Design Specs (`specs/tui/`)
+
+Evaluable visual, layout, accessibility, and interaction consistency rubrics governing every TUI surface:
+
+- **[tui/modal.md](./tui/modal.md)** — Modal frames, borders, unified `padX = 1` content rail, workspace-grouped compact Agent Board, `confirmModal`/`activityModal`/`tabMenuModal`, scrollbars, and identity-safe mouse handling.
+- **[tui/tabs.md](./tui/tabs.md)** — Tabbed-modal borderless tab strips (`hubModal`, `activityModal`), `hubTabsSpan` alignment, shortcuts, and state isolation.
+- **[tui/pane.md](./tui/pane.md)** — Bento pane cards, inward title bar, focus/dimming, `NodeStack` union headers (`s1:name`), split seams, Kitty graphics clipping/occlusion, and `scroll_mode`.
+- **[tui/sidebar.md](./tui/sidebar.md)** — `SPACES`, `HERD`, `FILES`, `CHANGES`, grouped `+2` indent, working-agent spinners, blank spacers, `listScroll`, `Esc`/`q` dismiss, and mobile bottom bar.
+- **[tui/tab.md](./tui/tab.md)** — Workspace tab bar (3-row/1-row responsive chrome, `1:name` labels, `<<`/`>>` toggles, `<`/`>` overflow arrows, mobile `▾` dropdown, zoom/close/`+`).
+- **[tui/theme-and-contrast.md](./tui/theme-and-contrast.md)** — Semantic color tokens, Omarchy live themes, contrast floors (`>= 4.5` / `>= 3.0` / `>= 2.0`), `icon_style`, `border_style`, and `focus_color`.
+- **[tui/viewer-and-diff.md](./tui/viewer-and-diff.md)** — `FILE VIEWER` & `DIFF VIEWER` rendering, unwrapped horizontal scrollbars, `/` search, multi-file review comments, and `?2004h` Send guard.
+- **[tui/statusbar-and-toasts.md](./tui/statusbar-and-toasts.md)** — Desktop status bar, modal status bars, floating toast contrast/timing/occlusion, and activity log / notification integration.
+- **[tui/input-and-mouse.md](./tui/input-and-mouse.md)** — Event priority stack, Kitty CSI-u / `ShiftedCode` / lock-bit rules, `HitMap` Z-order, draw-time identity safety, and `?1016h` SGR-Pixel passthrough.
+- **[tui/responsive.md](./tui/responsive.md)** — Viewport breakpoint matrix (`>= 140`, `110..139`, `80..109`, `< 80`, tiny `40x5`/`60x6`), desktop preference preservation, and zero-panic resize invariants.

@@ -1,6 +1,6 @@
 # TUI Input, Keybinding & Mouse Routing Design Specification
 
-Canonical event-dispatch priority, Kitty keyboard/lock-bit normalization, keybind capture safety, `HitMap` Z-order, press/release identity safety, drag cleanup, and SGR-Pixel (`?1016h`) mouse specification for **ship** (`tui/input.go`, `tui/hitmap.go`, `tui/keymap.go`, `tui/modal_common.go`, `tui/modal_keybinds.go`, `tui/modal_settings.go`, `tui/modal_vscroll.go`, `tui/list_filter.go`, `tui/compositor.go`).
+Canonical event-dispatch priority, Kitty keyboard/lock-bit normalization, keybind capture safety, `HitMap` Z-order, press/release identity safety, drag cleanup, and SGR-Pixel (`?1016h`) mouse specification for **ship** (`tui/input.go`, `tui/input_mouse.go`, `tui/hitmap.go`, `tui/keymap.go`, `tui/modal_common.go`, `tui/modal_keybinds.go`, `tui/modal_settings.go`, `tui/modal_vscroll.go`, `tui/list_filter.go`, `tui/compositor.go`).
 
 ---
 
@@ -66,7 +66,7 @@ Lock bits (`ModCapsLock | ModNumLock | ModScrollLock`) MUST never break plain sh
 - **Identity-safe click/tap activation:** Scrollable lists and interactive rows (`hubSearchTab`, `hubKeybindsTab`, `hubSettingsTab`, `boardModal`, `machinesModal`, `launcherModal`, `tabMenuModal`) capture each drawn item's stable identity at draw/press time (terminal `Address`, `settingID`, `(action, chord, args)`, machine `name`, template `(name, isShell)`, `(machine, spaceID, tabID)`) and re-locate/re-verify it against live state on release—never indexing a live slice by a stale press-time index.
 - **List drag vs. tap (`registerModalListDrag`, `boardModal`, overflowing `drawSegmentedTabs`):** Drag scrolls without activating the pressed item; release fires the captured tap callback **only** when `!dragged` and release remains inside the pressed target span. On overflowing workspace tab strips, `OnDrag` (3-cell horizontal deadzone, 4-cell step) and `OnHWheel` scroll tabs naturally without selecting or closing.
 - **Scrollbar thumb drag (`drawModalVScroll`, `hScrollState.drawBar`):** Computes `grabOff = press - thumbStart` on press (zero jump), ignores perpendicular jitter until motion along the scroll axis starts, and pages when clicking track outside the thumb.
-- **Drag latch cleanup (`in.drag = dragLatch{}`):** MUST clear whenever a modal pops (`popModalNow`, `popModalBySeq`, `dismissNonHubModals`), switches tabs (`hubModal.switchTab`), taps a mobile menu item (`handleMobileMenuTap`), or finishes `handleMouseRelease`.
+- **Drag latch cleanup (`in.drag = dragLatch{}`):** MUST clear whenever a modal pops (`popModalNow`, `popModalBySeq`, `dismissNonHubModals`), switches tabs (`hubModal.switchTab`), taps a mobile menu item (`handleMobileMenuTap`), finishes `handleMouseRelease`, receives a non-drag left click in `handleMouseClick` (which also cancels pending startup cursor restore), or loses outer terminal focus (`uv.BlurEvent`).
 
 ---
 
@@ -75,8 +75,8 @@ Lock bits (`ModCapsLock | ModNumLock | ModScrollLock`) MUST never break plain sh
 - **Dynamic outer protocol sync (`updateMouseMode`):**
   - When `cfg.Mouse == false`, disables outer mouse tracking (`MouseModeNone`, `MouseEncodingSGR`).
   - When `cfg.Mouse == true`, switches `MouseModeDrag` ↔ `MouseModeMotion` (`active.vt.MouseAnyMotionEnabled()`) and `MouseEncodingSGR` ↔ `MouseEncodingSGRPixel` (`active.vt.MousePixelEnabled() && outerCaps.pixelMouseSupported()`, gated on host DECRPM `?1016` confirming `ModeSet`, `ModeReset`, or `ModePermanentlySet`). Unanswered, `ModeNotRecognized`, and `ModePermanentlyReset` hosts stay on `MouseEncodingSGR`.
-- **Pixel-to-cell & pane-local pixel translation (`mouseCoords`, `encodePaneMouse`):**
-  - Incoming `?1016h` pixel events convert to cell coordinates (`m.X / max(cellPxW, 1)`, `m.Y / max(cellPxH, 1)`) for all `HitMap` dispatch while preserving `(pxX, pxY)` (`hasPixel = true`).
+- **Pixel-to-cell & pane-local pixel translation (`mouseCoords`, `encodePaneMouse` in `tui/input_mouse.go`):**
+  - Incoming `?1016h` pixel events convert to cell coordinates using exact window pixel dimensions (`m.X * width / winPxW`, `m.Y * height / winPxH`) when known, falling back to `m.X / max(cellPxW, 1)` and `m.Y / max(cellPxH, 1)`, clamped to `[0, width - 1]` and `[0, height - 1]` for all `HitMap` dispatch while preserving `(pxX, pxY)` (`hasPixel = true`).
   - Forwarding to a pane with `?1016h` enabled translates to pane-local pixels: `max(0, pxX - inner.Min.X*pw)` and `max(0, pxY - inner.Min.Y*ph)` (or cell-center `(cell - inner.Min)*px + px/2` when outer pixel data is absent).
   - Forwarding to non-pixel panes uses pane-local cell coordinates `(cellX - inner.Min.X, cellY - inner.Min.Y)`.
 - **Shift-override & wheel routing:** Holding `ModShift` bypasses application mouse passthrough to allow native ship text selection/OSC 52 copy (left drag/multi-click) and horizontal wheel (`Shift+WheelUp`/`Down` → `HitMap.OnHWheel`, `±4` cols). Vertical wheel (`delta = ±3`) routes to `HitMap.dispatchWheel`, forwarding to alt-screen or mouse-tracking panes when `!ModShift` (except active `scrollMode`, which scrolls local scrollback).

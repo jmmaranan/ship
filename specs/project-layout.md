@@ -9,21 +9,22 @@ For the visual runtime & dependency schematic, see **[000-system-architecture/di
 ## 1. Core Principles
 
 1. **Root package (`package ship` at repository root) owns pure domain types, pure domain logic, and boundary interfaces:**
-   - Imports **only the Go standard library** (`context`, `encoding/json`, `errors`, `image/color`, `maps`, `path/filepath`, `slices`, `strconv`, `strings`).
-   - Zero imports of `ultraviolet`, `lipgloss`, `bubbles`, `cvt`, `toml`, or any subpackage in this module.
+   - Imports **only the Go standard library** (`context`, `crypto/rand`, `encoding/hex`, `encoding/json`, `errors`, `image/color`, `maps`, `math`, `path/filepath`, `slices`, `sort`, `strconv`, `strings`).
+   - Zero imports of `ultraviolet`, `lipgloss`, `cvt`, `glamour`, `chroma`, `toml`, or any subpackage in this module.
    - Defines the shared domain vocabulary (`ship.Terminal`, `ship.Status`, `ship.Machine`, `ship.Template`, `ship.LayoutDoc`, `ship.Space`, `ship.Tab`, `ship.Node`, `ship.Session`, `ship.Config`, `ship.Palette`, `ship.Error`) and service contracts (`ship.CoreClient`, `ship.Stream`, `ship.EventStream`, `ship.Controller`).
 2. **Subpackages wrap external dependencies and depend inward on `package ship`:**
    - `hc/` — `herdr-core` 9-byte framed wire protocol and OpenRPC 1.3.2 JSON-RPC client (`hc-schema.json`).
    - `vt/` — Virtual terminal pane engine wrapping `charm.land/cvt` and `github.com/charmbracelet/ultraviolet` cell buffers / Kitty graphics state.
    - `preview/` — Pure, UI-free workspace file/dir reader (`os.OpenRoot` + `O_NOFOLLOW`), Markdown (`charm.land/glamour/v2` with truecolor ANSI-to-`Span` parsing and light/dark styles), HTML reader (`x/net/html`), syntax highlighter (`chroma/v2`), safe image decoder/scaler/half-block renderer (`x/image/webp`), grapheme-aware soft wrapper, and safe editor/OS-opener command builders.
-   - `tui/` — Multiplexer event loop and visual surfaces over `ultraviolet` (`uv.TerminalScreen`, `uv.Buffer`, `uv.Window`), `charm.land/lipgloss/v2`, and headless `charm.land/bubbles/v2`.
+   - `tui/` — Multiplexer event loop and visual surfaces over `ultraviolet` (`uv.TerminalScreen`, `uv.Buffer`, `uv.Window`) and `charm.land/lipgloss/v2`.
    - `toml/` — TOML configuration parser, `image/color` theme palettes, and live Omarchy theme loader.
    - `control/` — Per-session single-instance file lock (`flock`) and Unix domain JSON control socket (`ship` CLI ↔ running TUI).
+   - `termbrowser/` — Dedicated `TERMINAL_BROWSER_TERMINAL_SOCKET` v1 host bridge for `terminal-browser --split` integration.
    - `cli/` — CLI subcommand parser, `ship do` action client, headless fallback commands, and `bash`/`zsh`/`fish` dynamic completions.
 3. **Shared `mock/` subpackage for deterministic testing:**
    - Provides in-memory implementations of `ship.CoreClient`, `ship.Stream`, `ship.EventStream`, and `ship.Controller` so `tui/`, `cli/`, and `control/` run fast table-driven unit tests without spawning daemons or binding sockets.
 4. **`cmd/ship/main.go` is the sole composition root:**
-   - Parses process entrypoint flags, instantiates concrete subpackages (`toml`, `hc`, `vt`, `control`, `tui`, `cli`), wires them together via `package ship` interfaces, and manages process lifecycle.
+   - Parses process entrypoint flags, instantiates top-level concrete subpackages (`toml`, `hc`, `control`, `termbrowser`, `tui`, `cli`), wires them together via `package ship` interfaces, and manages process lifecycle (`tui/` instantiates `vt/` and uses `preview/`; `cmd/ship` does not import `vt/`, `preview/`, or `mock/`).
    - **Build convention:** Always output local binaries to `bin/ship2` (`go build -o bin/ship2 ./cmd/ship`, with `/bin/` ignored in `.gitignore`) so root `package ship` `.go` source files stay separated from compiled artifacts and local v2 builds never collide on `PATH` with v1 `ship`.
 
 ---
@@ -42,6 +43,7 @@ ship/                         (package ship — stdlib only: domain types, i3 tr
 ├── session.go                (Session store, crypto/rand IDs, Machine rename/forget, ApplyEvent reducer)
 ├── session_sync.go           (CAS save/in-flight/ForceApplyRemoteDoc, orphan adoption, PendingLabelSyncs)
 ├── session_ops.go            (Session read views and workspace/tab/pane/resize commands)
+├── session_split.go          (targeted SplitTarget & StackTarget anchor/weight mounting)
 ├── session_focus.go          (ActiveCursor, SelectSpace/Tab, FocusNode/Terminal/Dir, CycleFocusedStack, zoom)
 ├── config.go                 (pure Config, stdlib image/color Palette, Keybind descriptors)
 ├── service.go                (CoreClient, Stream, EventStream, Controller interfaces & request types)
@@ -50,6 +52,7 @@ ship/                         (package ship — stdlib only: domain types, i3 tr
 ├── preview/                  (confined file reader, markdown/html/chroma/image preview, safe opener builders)
 ├── toml/                     (parses config.toml + Omarchy colors.toml -> ship.Config & ship.Palette)
 ├── control/                  (Unix socket Server/Client wrapping ship.Controller + session flock)
+├── termbrowser/              (TERMINAL_BROWSER_TERMINAL_SOCKET v1 host bridge for terminal-browser --split)
 ├── tui/                      (uv.TerminalScreen loop, HitMap, Surfaces/Modals; implements ship.Controller)
 ├── cli/                      (CLI commands & completions driving ship.Controller or ship.CoreClient)
 ├── mock/                     (in-memory test doubles for ship interfaces)
@@ -59,10 +62,10 @@ ship/                         (package ship — stdlib only: domain types, i3 tr
 ```
 
 **Allowed import edges:**
-- Every subpackage (`hc/`, `vt/`, `preview/`, `toml/`, `control/`, `tui/`, `cli/`, `mock/`) imports root `package ship`.
+- Every domain-facing subpackage (`hc/`, `vt/`, `toml/`, `control/`, `termbrowser/`, `tui/`, `cli/`, `mock/`) imports root `package ship`. `preview/` is a pure leaf package and imports nothing from this module (not even root `package ship`).
 - `tui/` additionally imports `vt/` as its leaf virtual-terminal cell buffer and input encoder, and `preview/` for confined file viewing and safe opener builders.
-- No other subpackage-to-subpackage imports are permitted (`tui/` never imports `hc/`, `toml/`, or `control/`; `cli/` never imports `tui/` or `hc/` directly).
-- `cmd/ship` imports root `package ship` and all concrete subpackages to wire them together.
+- No other subpackage-to-subpackage imports are permitted (`tui/` never imports `hc/`, `toml/`, `control/`, or `termbrowser/`; `cli/` never imports `tui/` or `hc/` directly).
+- `cmd/ship` imports root `package ship` and the top-level runtime subpackages (`toml/`, `hc/`, `control/`, `termbrowser/`, `tui/`, `cli/`) to wire them together (`cmd/ship` does not import `vt/`, `preview/`, or `mock/`).
 
 ---
 
@@ -108,7 +111,7 @@ Aggregates per-machine `LayoutDoc` snapshots (with their CAS `uint64` versions a
 
 ### 3.5 `config.go` — Pure Configuration & Theme Contracts (`ship.Config`, `ship.Palette`, `ship.Keybind`)
 
-Holds decoded runtime preferences (`PrefixKey`, `Theme`, `SidebarVisible`, `SidebarWidth`, `Mouse`, `AnimateSpinner`, `DimInactivePanes`, `KittyGraphics`, `ScrollbackLines`), keybinding mappings, and semantic color tokens (`ship.Palette`) typed with stdlib `image/color.Color`.
+Holds decoded runtime preferences (`PrefixKey`, `Theme`, `SidebarVisible`, `SidebarWidth`, `Mouse`, `AnimateSpinner`, `DimInactivePanes`, `KittyGraphics`, `ScrollbackLines`, `IconStyle`, `PillStyle`, `LayoutMode`, `StatusBar`, `ConfirmClose`, `Notifications`, `BellOnAlert`, `BorderStyle`, `FocusColor`, `ShowTabBar`, `ToastDurationMs`, `KeepTerminals`, `DrawerWidth`), keybinding mappings, and semantic color tokens (`ship.Palette`) typed with stdlib `image/color.Color`.
 
 - **`toml/` (Producer):** Parses `~/.config/ship/config.toml`, resolves built-in themes or live Omarchy `colors.toml` palettes into `image/color.Color` values, validates keybindings, and emits `ship.Config` + `ship.Palette` snapshots on startup and live file-watch reload.
 - **`tui/` (Consumer):** Styles borders, headers, status pills, modals, and dimmed panes directly from `ship.Palette` (`image/color.Color` interoperates natively with `charm.land/lipgloss/v2` and `ultraviolet`) and configures prefix/mouse/spinner/sidebar behavior from `ship.Config`.
@@ -135,7 +138,7 @@ Defines the transport-agnostic interfaces and request/response value types (`Run
 | `error.go` | `Error`, `ErrorKind`, `IsErrorKind` | `hc/`, `toml/`, `control/`, `ship` | `tui/`, `cli/`, `control/` |
 | `terminal.go` | `Terminal`, `Status`, `Foreground`, `Display`, `Machine`, `Template`, `Label*` | `hc/` | `tui/`, `vt/`, `cli/`, `control/`, `session.go` |
 | `layout.go`, `tree.go`, `tree_ops.go`, `solve.go` | `LayoutDoc`, `Space`, `Tab`, `Node` (`Active`), `Rect`, `TilePlacement`, `SplitDivider`, `SolveOptions` | `ship` (i3 ops & solver), `hc/` (`DocGet`/`DocSet`) | `tui/`, `vt/`, `cli/`, `control/`, `session.go` |
-| `session.go`, `session_sync.go`, `session_ops.go`, `session_focus.go` | `Session`, `MachineDoc` (`MachineID`), `LabelSync`, `DocNotice` | `ship` (pure reducer), owned by `tui/` | `tui/`, `control/` (via `Controller`), tests |
+| `session.go`, `session_sync.go`, `session_ops.go`, `session_split.go`, `session_focus.go` | `Session`, `MachineDoc` (`MachineID`), `SplitSpec`, `LabelSync`, `DocNotice` | `ship` (pure reducer), owned by `tui/` | `tui/`, `control/` (via `Controller`), tests |
 | `config.go` | `Config`, `Palette` (`color.Color`), `Keybind` | `toml/`, `cmd/ship` | `tui/`, `vt/` |
 | `service.go` | `CoreClient`, `Stream`, `EventStream`, `Controller`, `*Request` | `hc/` (`CoreClient`, streams), `tui/` & `control/` (`Controller`), `mock/` | `tui/`, `cli/`, `control/`, `cmd/ship` |
 

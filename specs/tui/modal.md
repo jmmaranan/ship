@@ -17,13 +17,14 @@ Canonical visual, layout, interaction, and accessibility standard for every moda
   - Draw a focus-colored border (`pal.Focus` on `boxBg`, matching `SPACES`, `FILES`, and `CHANGES` in mobile mode) whenever `box.Dx() >= 6 && box.Dy() >= 6` (`drawModalFramedBox` / `modalFramedInnerRect`).
   - Degrade to borderless fill only on ultra-tiny viewports (`box.Dx() < 6 || box.Dy() < 6`, e.g., `40x5`, `60x6`) so content remains visible with zero panics.
 - **Compact Utility Modals (`launcherModal`, `machinesModal`, `renameModal`):**
-  - Desktop: rounded muted border (`borderFg` on `boxBg`).
+  - Desktop: muted border (`borderFg` on `boxBg`, honoring `cfg.BorderStyle`).
   - Mobile: edge-to-edge above the bottom menu bar with a 1-row blank bottom breathing spacer (`modalInnerRect`) when `box.Dy() >= 7`.
 - **Confirmation Modal (`confirmModal`):**
-  - Compact centered card on **both** Desktop and Mobile (up to `58` cols × `8` rows, taller when wrapped summary text needs more rows, clamped inside the area above the mobile bottom menu bar; never stretched full-height on mobile), rounded muted border when space permits, degrading cleanly on tiny viewports (`40x5`, `60x6`).
+  - Compact centered card on **both** Desktop and Mobile (up to `58` cols × `8` rows, taller when wrapped summary text needs more rows, clamped inside the area above the mobile bottom menu bar; never stretched full-height on mobile), muted border honoring `cfg.BorderStyle` when space permits, degrading cleanly on tiny viewports (`40x5`, `60x6`).
   - Omits the bottom modal status bar; right-aligned `" Cancel "` and `" Confirm/y "` pills sit at `inner.Max.Y - 1` flush with `inner.Max.X - 1`.
-- **Floating Overlays (`scrollSearchModal`):**
-  - Non-dimming 1-row bar anchored to top or bottom of the active pane so underlying matches stay visible.
+- **Floating Overlays (`scrollSearchModal`, `tabMenuModal`):**
+  - `scrollSearchModal`: non-dimming 1-row bar anchored to top or bottom of the active pane so underlying matches stay visible.
+  - `tabMenuModal`: mobile-only non-dimming vertical tab switcher dropdown (`ID() = "tab_menu"`) anchored right-aligned below the workspace tab bar (clamped above the mobile bottom bar, dropping borders below `6x4`).
 
 ### 1.3 Backdrop & Mobile Bottom Bar Interop
 - Clicking the backdrop outside `Bounds(full)` dismisses the modal (suppressed during active key-chord capture).
@@ -72,7 +73,7 @@ Every modal uses a single consistent padding grid inside `inner`:
   - Every pane item is a compact **1-row** entry (`cardH = 1`): left-aligned optional program icon (`c.icon + " "`, honoring `cfg.IconStyle`, omitted if `maxX - x <= 6`) + display name (bold when selected); right-aligned optional bold `★` (when pinned) + muted pane ID (`c.localAddr`, or `c.localAddr + " ◦ " + c.machine` for unmounted remote panes; when its workspace subheader is scrolled off-screen or hidden, `<space> · <addr>` or `<space> ◦ <machine> · <addr>` falling back cleanly to `<addr>` when tight; omitted when `maxX - x <= 4`). No tab name line, no `•` unseen dot, no age, and no status snippet. `haystack` still indexes workspace, tab, program, address, machine, and status text for `/` filtering.
   - Both desktop columns and mobile accordion treat a workspace subheader and its first card as one scroll unit (`revealLine`), use entry-aligned `boardMaxScroll`, count only fully visible entries for `PgUp`/`PgDn`, hit-test exact `[minY, maxY)` card spans (subheader/spacer clicks are no-ops), and pass `total = maxScroll + viewH`.
 - **Items / Cards Under a Section:** Indented **+2 columns** relative to their section header (`inner.Min.X + 4` in `Search` and nested panels, stepping by `+2` per depth; `boxInner.Min.X + 3` in `SPACES` and `HERD`).
-- **Non-First Grouped Sections:** Separated from the preceding section by a **1-row non-selectable blank spacer** above the section header (in `Search` between `SESSIONS` and `ACTIONS`, in `SPACES` above `OTHERS`, and in `HERD` above non-first `AGENTS`/`TERMINALS` groups). In the Mobile Agent Board accordion (`tui/modal_board_mobile.go`), headers are `1` row with `0` blank rows immediately below them, cards are `2` rows when `area.Dy() >= 10` (else `1`), and a `1`-row non-selectable blank spacer sits after the last card of each expanded non-empty section when followed by another section.
+- **Non-First Grouped Sections:** Separated from the preceding section by a **1-row non-selectable blank spacer** above the section header (in `Search` between `SESSIONS` and `ACTIONS`, in `SPACES` above `OTHERS`, and in `HERD` above non-first `AGENTS`/`TERMINALS` groups). In the Mobile Agent Board accordion (`tui/modal_board_mobile.go`), status headers, workspace subheaders, and pane cards are all `1` row with `0` blank rows immediately below headers/subheaders, and a `1`-row non-selectable blank spacer separates workspace groups and expanded non-empty status sections (never doubled).
 
 ### 3.2 Active Row Highlight Alignment
 - In single-column modals (`hubModal` tabs, `boardModal` Mobile Accordion), the active row highlight (`cursorBg`) spans strictly across the content rail: **`[inner.Min.X + 1 .. min(inner.Max.X - 1, content.Max.X))`** (left edge of header title / first tab to right edge of `" x "`, clamped before any vertical scrollbar), leaving `rowBg` on the 1-col outer margins.
