@@ -17,7 +17,7 @@ permissions: {}
 
 jobs:
   analyze:
-    name: Analyze (go)
+    name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
     # Manual workflow_dispatch on a private repo requires GitHub Code Security / GHAS enabled.
     if: github.repository_visibility == 'public' || github.event_name == 'workflow_dispatch'
@@ -26,6 +26,10 @@ jobs:
       contents: read
       security-events: write
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [go, actions]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,6 +37,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned toolchain via mise
+        if: matrix.language == 'go'
         uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           version: "2026.12.16"
@@ -43,13 +48,14 @@ jobs:
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          languages: go
+          languages: ${{ matrix.language }}
           queries: security-extended
 
       - name: Autobuild
+        if: matrix.language == 'go'
         uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          category: "/language:go"
+          category: "/language:${{ matrix.language }}"

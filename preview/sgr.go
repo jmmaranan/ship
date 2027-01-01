@@ -2,6 +2,7 @@ package preview
 
 import (
 	"image/color"
+	"math"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -114,12 +115,7 @@ func (st *sgrState) applyExtendedColor(code int, rest []string) int {
 		if er != nil || eg != nil || eb != nil {
 			return 0
 		}
-		clr = color.RGBA{
-			R: uint8(max(0, min(r, 255))),
-			G: uint8(max(0, min(g, 255))),
-			B: uint8(max(0, min(b, 255))),
-			A: 255,
-		}
+		clr = color.RGBA{R: clampByte(r), G: clampByte(g), B: clampByte(b), A: 255}
 		consumed = 4
 	default:
 		return 0
@@ -130,6 +126,17 @@ func (st *sgrState) applyExtendedColor(code int, rest []string) int {
 		st.bg = clr
 	}
 	return consumed
+}
+
+// clampByte saturates n to the 0..255 range of a color channel.
+func clampByte(n int) uint8 {
+	if n < 0 {
+		return 0
+	}
+	if n > math.MaxUint8 {
+		return math.MaxUint8
+	}
+	return uint8(n)
 }
 
 func parseANSIToStyledLines(raw string) []StyledLine {

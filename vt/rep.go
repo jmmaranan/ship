@@ -23,6 +23,12 @@ const (
 const (
 	maxRepCount = 65535
 	maxSeqBuf   = 64
+	// maxClusterBytes bounds a grapheme cluster tracked for REP expansion or
+	// retroactive joins; longer clusters are never repeated or extended.
+	maxClusterBytes = 64
+	// minRepBudgetBytes ensures small panes do not drop legitimate horizontal
+	// rules in a burst while keeping per-call REP expansion tightly bounded.
+	minRepBudgetBytes = 512 << 10
 )
 
 // repFilter is a streaming state machine that expands CSI Pn b (REP) when the
@@ -37,6 +43,7 @@ type repFilter struct {
 	csiBuf      []byte
 	seqBuf      []byte // holds in-flight ESC/CSI prefix across chunk boundaries
 	maxRepeat   int
+	budget      int // REP expansion bytes left for the current filter call
 	utf8Buf     [utf8.UTFMax]byte
 	utf8Len     int
 	clusterBuf  []byte
@@ -72,6 +79,9 @@ func (f *repFilter) filter(data []byte) []byte {
 		f.scanGroundOnly(data)
 		return data
 	}
+	// One call may expand REP to at most one screenful of maximum-size clusters
+	// (with a 512 KiB floor so small panes never drop legitimate rule bursts).
+	f.budget = max(f.maxRepeat*maxClusterBytes, minRepBudgetBytes)
 	var out []byte
 	copiedUpTo := 0
 	for i := 0; i < len(data); i++ {
@@ -85,7 +95,7 @@ func (f *repFilter) filter(data []byte) []byte {
 			continue
 		}
 		if out == nil {
-			out = make([]byte, 0, len(data)+len(replace))
+			out = make([]byte, 0, len(data))
 		}
 		if startIdx >= copiedUpTo {
 			out = append(out, data[copiedUpTo:startIdx]...)
@@ -231,7 +241,7 @@ func (f *repFilter) stepPendingUTF8(b byte) {
 }
 
 func (f *repFilter) appendRuneToCluster(r rune, raw []byte) {
-	if canExtendCluster(f.lastCluster, r) && len(f.lastCluster)+len(raw) <= 64 {
+	if canExtendCluster(f.lastCluster, r) && len(f.lastCluster)+len(raw) <= maxClusterBytes {
 		f.lastCluster = append(f.lastCluster, raw...)
 		f.hasUTF8 = true
 		f.suppress = false
@@ -294,11 +304,19 @@ func (f *repFilter) stepCsi(i int, b byte) (rewrite bool, startIdx int, replace 
 	if !f.hasUTF8 || len(f.lastCluster) == 0 {
 		return false, 0, nil
 	}
-	count := parseRepCount(f.csiBuf, f.maxRepeat)
+	count := min(parseRepCount(f.csiBuf, f.maxRepeat), f.budget/len(f.lastCluster))
+	f.budget -= count * len(f.lastCluster)
 	return true, startIdx, bytes.Repeat(f.lastCluster, count)
 }
 
 func (f *repFilter) recordCluster(cluster []byte) {
+	if len(cluster) > maxClusterBytes {
+		// Too long to repeat: drop a following REP instead of expanding it.
+		f.lastCluster = f.lastCluster[:0]
+		f.hasUTF8 = false
+		f.suppress = true
+		return
+	}
 	f.lastCluster = append(f.lastCluster[:0], cluster...)
 	f.hasUTF8 = len(cluster) > 1 || (len(cluster) == 1 && cluster[0] >= 0x80)
 	f.suppress = false

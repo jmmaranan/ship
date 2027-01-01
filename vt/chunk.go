@@ -41,12 +41,7 @@ func (p *PaneVT) prependCarriesLocked(raw []byte) []byte {
 	if len(p.utf8Carry) == 0 && len(p.syncClusterCarry) == 0 && len(p.csiCarry) == 0 {
 		return raw
 	}
-	total := len(p.syncClusterCarry) + len(p.utf8Carry) + len(p.csiCarry) + len(raw)
-	buf := make([]byte, total)
-	n := copy(buf, p.syncClusterCarry)
-	n += copy(buf[n:], p.utf8Carry)
-	n += copy(buf[n:], p.csiCarry)
-	copy(buf[n:], raw)
+	buf := slices.Concat(p.syncClusterCarry, p.utf8Carry, p.csiCarry, raw)
 	p.syncClusterCarry = p.syncClusterCarry[:0]
 	p.utf8Carry = p.utf8Carry[:0]
 	p.csiCarry = p.csiCarry[:0]
@@ -103,12 +98,9 @@ func trailingGroundPrintStart(data []byte, startEsc escScanState) int {
 }
 
 func (p *PaneVT) tryRetroactiveGraphemeJoinLocked(data []byte) (rest []byte, joinedAny bool) {
-	probeLen := min(len(data), 64)
-	probe := make([]byte, len(p.lastPrint.cluster)+probeLen)
-	copy(probe, p.lastPrint.cluster)
-	copy(probe[len(p.lastPrint.cluster):], data[:probeLen])
+	probe := slices.Concat(p.lastPrint.cluster, data[:min(len(data), maxClusterBytes)])
 	joined, newW := ansi.FirstGraphemeCluster(probe, ansi.GraphemeWidth)
-	if len(joined) <= len(p.lastPrint.cluster) {
+	if len(joined) <= len(p.lastPrint.cluster) || len(joined) > maxClusterBytes {
 		p.lastPrint.valid = false
 		return data, false
 	}
@@ -239,7 +231,7 @@ func (p *PaneVT) updateLastPrintAfterChunkLocked(chunk []byte, startEsc escScanS
 		return
 	}
 	c, w := lastGraphemeCluster(chunk[runStart:])
-	if len(c) == 0 {
+	if len(c) == 0 || len(c) > maxClusterBytes {
 		p.lastPrint.valid = false
 		return
 	}

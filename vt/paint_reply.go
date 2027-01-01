@@ -2,6 +2,7 @@ package vt
 
 import (
 	"bytes"
+	"slices"
 	"sync"
 )
 
@@ -161,9 +162,7 @@ func (ps *paintScanner) process(data []byte) []paintSegment {
 	ps.sawPaint = false
 	var input []byte
 	if len(ps.carry) > 0 {
-		input = make([]byte, 0, len(ps.carry)+len(data))
-		input = append(input, ps.carry...)
-		input = append(input, data...)
+		input = slices.Concat(ps.carry, data)
 		ps.carry = ps.carry[:0]
 	} else {
 		input = data

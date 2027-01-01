@@ -155,6 +155,7 @@ Coding agents built on Ink/React (`agy`, `claude`, `gemini`) frequently clear or
 - `repFilter` scans byte chunks in streaming ground/ESC/CSI/OSC/string states across `Write` boundaries (buffering in-flight `ESC`/`CSI` prefixes across chunk splits and aborting active sequences cleanly on `CAN` `0x18` / `SUB` `0x1a`):
   - **Zero-allocation fast path:** When a chunk contains no `ESC` / `8-bit CSI` (`0x9b`) while in ground state, returns the input slice untouched (`0` heap allocations).
   - **UTF-8 & grapheme cluster expansion:** Segments non-ASCII printables via `ansi.FirstGraphemeCluster` and expands strict digit-only `CSI Pn b` (`Pn` clamped to `min(cols*rows, 65535)`, default `1`; private/intermediate forms like `CSI ? 3 b` are untouched) into copies of the last printed non-ASCII rune or multi-rune grapheme cluster (flags, skin-tone/ZWJ emoji, box-drawing), while suppressing `CSI Pn b` immediately after `RIS` or `DECSTR` so stale characters never leak.
+  - **Cluster & expansion bounds (`maxClusterBytes = 64`):** Any grapheme cluster longer than `64` bytes is never stored for `REP` expansion (`recordCluster` clears `lastCluster`, sets `hasUTF8 = false` and `suppress = true` so a following `REP` is dropped) and never tracked or extended by retroactive grapheme joins (`vt/chunk.go`). Each `filter` call enforces a per-chunk `REP` expansion budget of `max(maxRepeat * maxClusterBytes, 512 KiB)` bytes, capping repeated output across many `CSI Pn b` sequences in a single write while ensuring small panes never drop legitimate horizontal-rule bursts.
 
 ---
 

@@ -225,7 +225,7 @@ func (s *Server) dispatch(req *request) reply {
 	if !isSupportedMethod(req.Method) {
 		return reply{ID: req.ID, Error: &replyError{Message: fmt.Sprintf("unsupported method %q", req.Method)}}
 	}
-	args := make(map[string]any, len(req.Params)+3)
+	args := make(map[string]any, len(req.Params))
 	maps.Copy(args, req.Params)
 	populateCallerArgs(args, req.Caller)
 	rCtx, cancel := context.WithTimeout(s.ctx, requestTimeout)
