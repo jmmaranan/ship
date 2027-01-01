@@ -244,7 +244,7 @@ func isSmartRiskyTerminal(term *ship.Terminal) bool {
 	if term == nil || !term.IsLive() || term.IsLost() {
 		return false
 	}
-	if isAgentTerminal(term) {
+	if term.Keep || isAgentTerminal(term) {
 		return true
 	}
 	spec, _ := detectProgramSpec(term)
@@ -315,9 +315,14 @@ func (in *inputState) buildClosePaneSummary(machine, tabID, addr string, term *s
 	label := "pane"
 	name := addr
 	if term != nil {
-		if isAgentTerminal(term) {
+		switch {
+		case isAgentTerminal(term) && term.Keep:
+			label = "kept agent pane"
+		case isAgentTerminal(term):
 			label = "live agent pane"
-		} else {
+		case term.Keep:
+			label = "kept pane"
+		default:
 			label = "live pane"
 		}
 		if dn := term.DisplayName(); dn != "" {

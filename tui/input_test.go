@@ -3,6 +3,8 @@ package tui_test
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -122,17 +124,30 @@ func TestInputClosePaneCallerAndKeepSafety(t *testing.T) {
 	}
 
 	var mu sync.Mutex
+	var events []string
 	var killed []string
 	var removed []string
+	var setKeepOff []string
 	var clearedLabels []string
+	core.SetKeepFunc = func(_ context.Context, addr string, keep bool) (ship.Terminal, error) {
+		mu.Lock()
+		events = append(events, fmt.Sprintf("keep:%s:%v", addr, keep))
+		if !keep {
+			setKeepOff = append(setKeepOff, addr)
+		}
+		mu.Unlock()
+		return ship.Terminal{Address: addr, State: "live", Keep: keep}, nil
+	}
 	core.KillTerminalFunc = func(_ context.Context, addr string) (ship.Terminal, error) {
 		mu.Lock()
+		events = append(events, "kill:"+addr)
 		killed = append(killed, addr)
 		mu.Unlock()
 		return ship.Terminal{Address: addr, State: "finished"}, nil
 	}
 	core.RemoveTerminalFunc = func(_ context.Context, addr string) error {
 		mu.Lock()
+		events = append(events, "rm:"+addr)
 		removed = append(removed, addr)
 		mu.Unlock()
 		return nil
@@ -163,23 +178,35 @@ func TestInputClosePaneCallerAndKeepSafety(t *testing.T) {
 	_, _ = app.Execute(context.Background(), ship.ControlRequest{Op: "do", Action: "focus_terminal", Args: map[string]any{"terminal": "t1"}})
 	_, _ = app.Execute(context.Background(), ship.ControlRequest{Op: "do", Action: "close_pane"})
 
-	// Focus and close t2 (Keep==true) -> labels cleared, NOT killed.
+	// Focus and close t2 (Keep==true) -> SetKeep(false), then killed and removed.
 	_, _ = app.Execute(context.Background(), ship.ControlRequest{Op: "do", Action: "focus_terminal", Args: map[string]any{"terminal": "t2"}})
 	_, _ = app.Execute(context.Background(), ship.ControlRequest{Op: "do", Action: "close_pane"})
 
-	// Focus and close t3 (normal) -> killed and removed.
+	// Focus and close t3 (normal) -> killed and removed without SetKeep.
 	_, _ = app.Execute(context.Background(), ship.ControlRequest{Op: "do", Action: "focus_terminal", Args: map[string]any{"terminal": "t3"}})
 	_, _ = app.Execute(context.Background(), ship.ControlRequest{Op: "do", Action: "close_pane"})
 
 	waitCond(t, 2*time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return len(clearedLabels) == 2 && len(killed) == 1 && len(removed) == 1
-	}, "Caller and Keep preserved while normal pane killed")
+		return len(clearedLabels) == 1 && len(setKeepOff) == 1 && len(killed) == 2 && len(removed) == 2
+	}, "Caller preserved while Keep and normal panes killed and removed")
 	mu.Lock()
 	defer mu.Unlock()
-	if killed[0] != "t3" || removed[0] != "t3" {
-		t.Fatalf("unexpected kill/remove targets: killed=%v removed=%v", killed, removed)
+	if clearedLabels[0] != "t1" {
+		t.Fatalf("unexpected cleared labels target: %v", clearedLabels)
+	}
+	if setKeepOff[0] != "t2" {
+		t.Fatalf("unexpected SetKeep(false) target: %v", setKeepOff)
+	}
+	idxKeep := slices.Index(events, "keep:t2:false")
+	idxKill := slices.Index(events, "kill:t2")
+	idxRm := slices.Index(events, "rm:t2")
+	if idxKeep < 0 || idxKill <= idxKeep || idxRm <= idxKill {
+		t.Fatalf("expected t2 sequence keep:false -> kill -> rm, got %v", events)
+	}
+	if slices.Contains(events, "kill:t1") || slices.Contains(events, "rm:t1") {
+		t.Fatalf("Caller t1 must never be killed or removed: %v", events)
 	}
 }
 

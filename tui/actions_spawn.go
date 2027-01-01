@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 
@@ -46,7 +47,10 @@ type pendingSpawn struct {
 	disposeAddr string
 }
 
-const defaultSpaceName = "space"
+const (
+	defaultSpaceName  = "space"
+	disposeRPCTimeout = 2 * time.Second
+)
 
 func (s *coreSync) actionNewSpace() {
 	a := s.app
@@ -245,6 +249,7 @@ func (s *coreSync) mountSpawnedTerminal(target *spawnTarget, term *ship.Terminal
 	}
 	prevM, prevS, prevT, prevN := a.session.ActiveCursor()
 	localID := ship.LocalID(term.Address, target.machine)
+	delete(s.pendingCloses, term.Address)
 	s.recordPendingSpawn(term.Address, localID, target)
 	s.applySpawnTarget(target, localID)
 	if target.noFocus && prevN != "" {
@@ -573,11 +578,14 @@ func (s *coreSync) pruneEmptySpacesAndMaybeQuit() {
 	}
 }
 
-// disposeTerminals closes attached streams and kills only non-Caller, non-Keep
-// terminals. Caller and Keep==true terminals have their placement labels cleared instead.
+// disposeTerminals closes attached streams and terminates closed terminals.
+// Only ship's own host terminal (opts.Caller) stays unmount-only, deferring
+// placement-label clearing until DocSet commits so peer viewers do not race.
+// Explicit closes of keep==true terminals clear keep before killing/removing.
 func (s *coreSync) disposeTerminals(addrs []string) {
 	a := s.app
 	client := s.client
+	hasUnmountClear := false
 	for _, addr := range addrs {
 		s.dropPendingSpawn(addr)
 		if rt, ok := a.runtimes[addr]; ok {
@@ -588,25 +596,101 @@ func (s *coreSync) disposeTerminals(addrs []string) {
 		if !exists {
 			continue
 		}
-		if (a.opts.Caller != "" && addr == a.opts.Caller) || term.Keep {
-			clearLabels := map[string]string{
-				ship.LabelSpace: "",
-				ship.LabelTab:   "",
-				ship.LabelWhere: "",
-			}
-			tAddr := addr
-			a.loop.spawnBG(func(ctx context.Context) {
-				_, _ = client.SetLabels(ctx, tAddr, clearLabels)
-			})
+		isCaller := a.opts.Caller != "" && addr == a.opts.Caller
+		if s.pendingCloses == nil {
+			s.pendingCloses = make(map[string]bool)
+		}
+		s.pendingCloses[addr] = isCaller
+		if isCaller {
+			delete(s.labelSyncSent, addr)
+			hasUnmountClear = true
 			continue
 		}
 		tAddr := addr
 		live := term.IsLive() && !term.IsLost()
+		keep := term.Keep
 		a.loop.spawnBG(func(ctx context.Context) {
-			if live {
-				_, _ = client.KillTerminal(ctx, tAddr)
+			dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), disposeRPCTimeout)
+			defer cancel()
+			if keep && live {
+				_, _ = client.SetKeep(dctx, tAddr, false)
 			}
-			_ = client.RemoveTerminal(ctx, tAddr)
+			if live {
+				_, _ = client.KillTerminal(dctx, tAddr)
+			}
+			_ = client.RemoveTerminal(dctx, tAddr)
+		})
+	}
+	if hasUnmountClear {
+		s.flushDirtyDocs()
+	}
+}
+
+func (s *coreSync) reapplyPendingCloses(machine string) bool {
+	if len(s.pendingCloses) == 0 {
+		return false
+	}
+	a := s.app
+	md, ok := a.session.Doc(machine)
+	if !ok {
+		return false
+	}
+	changed := false
+	for addr := range s.pendingCloses {
+		m, localID := ship.SplitAddr(addr)
+		if m != machine {
+			continue
+		}
+		for {
+			_, _, n := md.Doc.FindTerminal(localID)
+			if n == nil {
+				break
+			}
+			if _, closed := a.session.CloseNode(machine, n.ID); !closed {
+				break
+			}
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (s *coreSync) flushPendingCloses(machine string, savedDoc *ship.LayoutDoc) {
+	if len(s.pendingCloses) == 0 {
+		return
+	}
+	a := s.app
+	client := s.client
+	curDoc, hasCur := a.session.Doc(machine)
+	for addr, clearLabelsNeeded := range s.pendingCloses {
+		m, localID := ship.SplitAddr(addr)
+		if m != machine {
+			continue
+		}
+		if hasCur {
+			if _, _, n := curDoc.Doc.FindTerminal(localID); n != nil {
+				delete(s.pendingCloses, addr)
+				continue
+			}
+		}
+		if _, _, n := savedDoc.FindTerminal(localID); n != nil {
+			continue
+		}
+		delete(s.pendingCloses, addr)
+		if !clearLabelsNeeded {
+			continue
+		}
+		delete(s.labelSyncSent, addr)
+		clearLabels := map[string]string{
+			ship.LabelSpace: "",
+			ship.LabelTab:   "",
+			ship.LabelWhere: "",
+		}
+		tAddr := addr
+		a.loop.spawnBG(func(ctx context.Context) {
+			dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), disposeRPCTimeout)
+			defer cancel()
+			_, _ = client.SetLabels(dctx, tAddr, clearLabels)
 		})
 	}
 }

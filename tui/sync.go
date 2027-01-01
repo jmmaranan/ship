@@ -41,6 +41,7 @@ type coreSync struct {
 	docSaveToasted      map[string]bool
 	labelSyncInFlight   map[string]bool
 	labelSyncSent       map[string]string
+	pendingCloses       map[string]bool
 	seenSentTurn        map[string]uint64
 	prevAgentState      map[string]agentNotifState
 	inFlightSpaceSpawns map[string]int
@@ -560,6 +561,7 @@ func (s *coreSync) waitInFlightDocSavesAndFlush() {
 		newVer, err := s.client.DocSet(ctx, a.session.DocName(), machine, doc, ver)
 		if err == nil {
 			s.clearCommittedPendingSpawns(machine, &doc)
+			s.flushPendingCloses(machine, &doc)
 			a.session.MarkSaved(machine, saveGen, newVer)
 		} else {
 			a.session.AbortSave(machine, saveGen)
@@ -624,6 +626,7 @@ func (s *coreSync) saveDocAsync(machine string, doc ship.LayoutDoc, ver, saveGen
 			delete(s.docSaveRetryAt, machine)
 			delete(s.docSaveToasted, machine)
 			s.clearCommittedPendingSpawns(machine, &doc)
+			s.flushPendingCloses(machine, &doc)
 			if notice := a.session.MarkSaved(machine, saveGen, newVer); notice != nil {
 				if notice.Version > s.maxSeenDocVersion[machine] {
 					s.maxSeenDocVersion[machine] = notice.Version
@@ -685,12 +688,15 @@ func (s *coreSync) handleDocConflict(machine string, saveGen uint64) {
 				a.activity.recordErrorAndToast("doc.apply", fmt.Sprintf("ForceApplyRemoteDoc failed: %v", err), err, "", a.showToastNow)
 				return
 			}
-			if s.reapplyPendingSpawns(machine) {
+			reappliedClose := s.reapplyPendingCloses(machine)
+			reappliedSpawn := s.reapplyPendingSpawns(machine)
+			if reappliedClose || reappliedSpawn {
 				if focused != "" {
 					a.session.FocusTerminal(focused)
 				}
 				s.flushDirtyDocs()
 			}
+			s.pruneEmptySpacesAndMaybeQuit()
 			s.reconcileAttachments()
 			if activeTileLayoutKey(a) != beforeLayout {
 				syncLayoutAndModes(a)
@@ -705,8 +711,11 @@ func (s *coreSync) dispatchLabelSyncs() {
 	a := s.app
 	client := s.client
 	for _, ls := range a.session.PendingLabelSyncs() {
+		if _, pending := s.pendingCloses[ls.Terminal]; pending {
+			continue
+		}
 		machine, _ := ship.SplitAddr(ls.Terminal)
-		if md, ok := a.session.Doc(machine); ok && (md.Dirty || s.hasPendingSpawnsForMachine(machine)) {
+		if md, ok := a.session.Doc(machine); ok && (md.Dirty || md.Version < s.maxSeenDocVersion[machine] || s.hasPendingSpawnsForMachine(machine)) {
 			continue
 		}
 		if s.labelSyncInFlight[ls.Terminal] {

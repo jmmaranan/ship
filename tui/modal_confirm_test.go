@@ -372,3 +372,49 @@ func TestConfirmSmartShellScriptsAndCLIMobilePanelOpen(t *testing.T) {
 		t.Fatalf("CLI close_tab on mobile with panel open should close tab, got %d tabs", len(md.Doc.Spaces[0].Tabs))
 	}
 }
+
+func TestConfirmSmartKeptIdleShell(t *testing.T) {
+	mkDoc := func() *ship.LayoutDoc {
+		return &ship.LayoutDoc{Spaces: []ship.Space{{
+			ID: "sp1", Name: "main",
+			Tabs: []ship.Tab{
+				{ID: "tb1", Name: "a", Root: &ship.Node{ID: "n1", Type: ship.NodeBlock, Content: &ship.NodeContent{Terminal: "t1"}}},
+				{ID: "tb2", Name: "b", Root: &ship.Node{ID: "n2", Type: ship.NodeBlock, Content: &ship.NodeContent{Terminal: "t2"}}},
+			},
+		}}}
+	}
+
+	// Live idle keep=true shell prompts under smart with "kept pane" summary.
+	a := seedConfirmApp(t, "smart", []ship.Terminal{
+		{Address: "t1", State: "live", Argv: []string{"bash"}, Keep: true},
+		{Address: "t2", State: "live", Argv: []string{"bash"}, Keep: false},
+	}, mkDoc())
+	a.session.FocusTerminal("t1")
+	a.input.requestCloseFocusedPane()
+	if len(a.input.modals) != 1 || a.input.modals[0].modal.ID() != modalConfirmID {
+		t.Fatal("smart mode must prompt for live idle keep=true shell")
+	}
+	cm := a.input.modals[0].modal.(*confirmModal)
+	if !strings.Contains(cm.summary, "kept pane") {
+		t.Fatalf("expected kept pane summary, got %q", cm.summary)
+	}
+	cm.cancel()
+
+	// Non-kept idle shell closes immediately under smart.
+	a.session.FocusTerminal("t2")
+	a.input.requestCloseFocusedPane()
+	if len(a.input.modals) != 0 {
+		t.Fatal("smart mode must not prompt for non-kept idle shell")
+	}
+
+	// Dead keep=true pane closes immediately under smart.
+	a2 := seedConfirmApp(t, "smart", []ship.Terminal{
+		{Address: "t1", State: "finished", Argv: []string{"bash"}, Keep: true},
+		{Address: "t2", State: "live", Argv: []string{"bash"}},
+	}, mkDoc())
+	a2.session.FocusTerminal("t1")
+	a2.input.requestCloseFocusedPane()
+	if len(a2.input.modals) != 0 {
+		t.Fatal("smart mode must not prompt for finished keep=true pane")
+	}
+}

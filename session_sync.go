@@ -236,6 +236,9 @@ func (s *Session) PendingLabelSyncs() []LabelSync {
 	var syncs []LabelSync
 	for _, machine := range s.sortedLoadedMachines() {
 		md := s.docs[machine]
+		if md.Dirty || md.inFlightGen != 0 || md.knownRemoteVersion > md.Version {
+			continue
+		}
 		for i := range md.Doc.Spaces {
 			sp := &md.Doc.Spaces[i]
 			spName := spaceDisplayName(sp)

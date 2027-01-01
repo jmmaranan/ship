@@ -2,7 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/jmmaranan/ship"
 )
@@ -534,6 +536,7 @@ func (a *App) actionJumpAttention() {
 
 func (a *App) focusOrMountTerminal(addr string) {
 	if a.session.FocusTerminal(addr) {
+		delete(a.sync.pendingCloses, addr)
 		a.sync.maybeAdvanceSeen(addr)
 		a.sync.reconcileAttachments()
 		a.syncPaneSizes()
@@ -544,17 +547,57 @@ func (a *App) focusOrMountTerminal(addr string) {
 	if !ok || !term.IsLive() {
 		return
 	}
+	delete(a.sync.pendingCloses, addr)
 	machine, localID := ship.SplitAddr(addr)
+	activeM, activeSpaceID, _, _ := a.session.ActiveCursor()
 	md, hasDoc := a.session.Doc(machine)
-	if !hasDoc || len(md.Doc.Spaces) == 0 {
+	var spaceID string
+	if hasDoc {
+		spaceID = selectMountSpaceID(&md.Doc, activeM, activeSpaceID, machine, term.EffectiveCwd())
+	}
+	if spaceID == "" {
 		a.session.CreateSpace(machine, "herd", term.EffectiveCwd(), term.DisplayName(), localID)
 	} else {
-		a.session.CreateTab(machine, md.Doc.Spaces[0].ID, term.DisplayName(), localID)
+		a.session.CreateTab(machine, spaceID, term.DisplayName(), localID)
 	}
 	a.sync.maybeAdvanceSeen(addr)
 	a.sync.reconcileAttachments()
 	a.syncPaneSizes()
 	a.loop.markFrameDirty()
+}
+
+func selectMountSpaceID(doc *ship.LayoutDoc, activeMachine, activeSpaceID, targetMachine, cwd string) string {
+	if doc == nil || len(doc.Spaces) == 0 {
+		return ""
+	}
+	cleanCwd := ""
+	if strings.TrimSpace(cwd) != "" {
+		cleanCwd = filepath.Clean(cwd)
+	}
+	activeExists := false
+	firstFolderMatch := ""
+	for i := range doc.Spaces {
+		sp := &doc.Spaces[i]
+		isActive := activeMachine == targetMachine && activeSpaceID != "" && sp.ID == activeSpaceID
+		if isActive {
+			activeExists = true
+		}
+		if cleanCwd != "" && strings.TrimSpace(sp.Folder) != "" && filepath.Clean(sp.Folder) == cleanCwd {
+			if isActive {
+				return sp.ID
+			}
+			if firstFolderMatch == "" {
+				firstFolderMatch = sp.ID
+			}
+		}
+	}
+	if firstFolderMatch != "" {
+		return firstFolderMatch
+	}
+	if activeExists {
+		return activeSpaceID
+	}
+	return doc.Spaces[0].ID
 }
 
 func (a *App) focusNodeByID(machine, nodeID string) {

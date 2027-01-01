@@ -150,6 +150,9 @@ func TestSessionOrphanSpacesTabsDismissedAndWhereFallback(t *testing.T) {
 	// where fallback: empty Space.Name -> filepath.Base(Folder); empty Tab.Name -> 1-based index.
 	s.RenameSpace("", "sp-ext", "")
 	s.RenameTab("", md.Doc.Spaces[0].Tabs[0].ID, "")
+	if _, ver, gen, ok := s.SnapshotForSave(""); ok {
+		s.MarkSaved("", gen, ver+1)
+	}
 	syncs := s.PendingLabelSyncs()
 	if len(syncs) != 1 || syncs[0].Labels[ship.LabelWhere] != "proj / 1" {
 		t.Fatalf("where fallback mismatch: %+v", syncs)
@@ -273,6 +276,9 @@ func TestSessionAdditionalSyncAndEdgeCoverage(t *testing.T) {
 		t.Fatal("RenameMachineInSession must preserve active zoom state")
 	}
 	// Trigger collision-retry path & empty-space/folder label sync fallback.
+	if _, ver, gen, ok := s.SnapshotForSave("gamma"); ok {
+		s.MarkSaved("gamma", gen, ver+1)
+	}
 	if syncs := s.PendingLabelSyncs(); len(syncs) == 0 {
 		t.Fatal("expected PendingLabelSyncs for gamma/t3")
 	}

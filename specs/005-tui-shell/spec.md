@@ -408,8 +408,12 @@ type Modal interface {
 4. **Safe `close_pane` / `close_tab` / `delete_space` Terminal Disposition:**
    - Unmounts target node(s) from `Session` (recording `dismissed` and dirtying `LayoutDoc`) and closes attached `paneRuntime` streams.
    - For each closed terminal `addr`:
-     - If `addr == opts.Caller` (our own host terminal in the same session!) or `term.Keep == true`: **never kills** the process — clears placement labels (`herdr.space: ""`, `herdr.tab: ""`, `where: ""`) via `Client.SetLabels` so the terminal stays alive in `HERD`.
-     - Otherwise (`Keep == false` and `addr != opts.Caller`): calls `Client.KillTerminal` (if `IsLive() && !IsLost()`) followed by `Client.RemoveTerminal`.
+     - If `addr == opts.Caller` (our own host terminal in the same session!): **never kills** the process — defers clearing placement labels (`herdr.space: ""`, `herdr.tab: ""`, `where: ""`) via `Client.SetLabels` until after the machine's `DocSet` commits (canceling the clear if re-mounted before commit, and re-applying pending closes across CAS conflicts) so peer viewers never race ahead and re-label it. `Session.PendingLabelSyncs()` skips any machine with `md.Dirty || md.inFlightGen != 0 || md.knownRemoteVersion > md.Version`.
+     - Otherwise (including `term.Keep == true`): when `term.Keep && term.IsLive() && !term.IsLost()`, calls `Client.SetKeep(ctx, addr, false)` best-effort first so `herdr-core` does not auto-recover it on signal death, then unconditionally calls `Client.KillTerminal` (if `IsLive() && !IsLost()`) followed by `Client.RemoveTerminal` using a non-canceled short shutdown-safe timeout (`disposeRPCTimeout`) so closing the last pane still completes cleanly during quit. (`shouldAutoCloseFinished` still keeps crashed/finished `Keep == true` panes mounted with their recovery banner when not explicitly closed.)
+   - **Target space selection when mounting unmounted live terminals (`focusOrMountTerminal`):**
+     1. Exact clean folder match (`filepath.Clean(sp.Folder) == filepath.Clean(cwd)`, non-empty): prefer the active space on `machine` (`activeM == machine`) if it matches, else the first matching space on `machine`.
+     2. Otherwise, if the active space is on `machine` (`activeM == machine && activeSpaceID != ""`) and exists in `md.Doc.Spaces`, mount into `activeSpaceID`.
+     3. Otherwise fall back to `md.Doc.Spaces[0].ID` (or create a `"herd"` space if empty).
 
 ### 5.4 Live `ship.Controller` Contract (`tui/controller.go`)
 
