@@ -267,7 +267,7 @@ func (c *outerCompositor) drawModeStatusBar(scr uv.Screen, area uv.Rectangle, pi
 	if x < area.Max.X {
 		x += drawTextAt(scr, x, y, area.Max.X-x, "  ", uv.Style{Bg: a.theme.BarBg})
 	}
-	keySt := uv.Style{Fg: a.pal.Focus, Bg: a.theme.BarBg, Attrs: uv.AttrBold}
+	keySt := uv.Style{Fg: focusTextFg(a.pal.Focus, a.theme.BarBg, a.pal.Text), Bg: a.theme.BarBg, Attrs: uv.AttrBold}
 	descSt := uv.Style{Fg: a.pal.Text, Bg: a.theme.BarBg}
 	sepSt := uv.Style{Fg: a.theme.BarMuted, Bg: a.theme.BarBg}
 	for i, h := range hints {

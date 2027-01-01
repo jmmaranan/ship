@@ -160,6 +160,7 @@ func (s *coreSync) initialSpawnSize(target *spawnTarget) (cols, rows int) {
 	a := s.app
 	full := uv.Rect(0, 0, max(20, a.comp.width), max(6, a.comp.height))
 	layout := computeBentoLayout(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth, a.panels.drawerOpen, a.panels.drawerWidth, a.cfg.StatusBar)
+	hideTabBarIfDisabled(&layout, a.cfg.ShowTabBar)
 	paneArea := layout.panes
 	cols, rows = max(20, paneArea.Dx()-2), max(6, paneArea.Dy()-2)
 	if addr := a.activeTerminalAddr(); addr != "" && (target.kind == spawnSplitRow || target.kind == spawnSplitCol || target.kind == spawnStack || target.kind == spawnRespawn) {
@@ -191,7 +192,8 @@ func (s *coreSync) spawnTerminalForAction(target *spawnTarget) {
 		// dispatchLabelSyncs pushes herdr.space/herdr.tab/where once DocSet commits.
 		// R2: keep Rm false so daemon restarts preserve saved layouts;
 		// mounted interactive shells are removed on "finished" in handleTerminalFinished.
-		Rm: false,
+		Rm:   false,
+		Keep: a.cfg.KeepTerminals,
 	}
 	if len(target.argv) > 0 {
 		req.Argv = append([]string(nil), target.argv...)

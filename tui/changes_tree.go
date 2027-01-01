@@ -180,9 +180,9 @@ func (d *drawerState) drawChangesBox(scr uv.Screen, box uv.Rectangle, hits *HitM
 	focused := p.focus == panelChanges
 	borderFg, hdrFg := a.theme.Hairline, a.pal.Text
 	if focused {
-		borderFg, hdrFg = a.pal.Focus, a.pal.Focus
+		borderFg, hdrFg = a.pal.Focus, focusTextFg(a.pal.Focus, a.theme.RailBg, a.pal.Text)
 	}
-	drawRoundedBox(scr, box, uv.Style{Fg: borderFg, Bg: a.theme.RailBg}, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
+	drawStyledBox(scr, box, a.cfg.BorderStyle, uv.Style{Fg: borderFg, Bg: a.theme.RailBg}, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
 	d.drawChangesHeader(scr, box, hdrFg, hits)
 	if !a.isMobile() && p.changesFolded {
 		d.filter.changes.editing = false
@@ -215,7 +215,7 @@ func (d *drawerState) drawChangesHeader(scr uv.Screen, box uv.Rectangle, hdrFg u
 			cx := rightEnd - cw
 			sx := cx - sw - 1
 			sendBg := a.pal.Focus
-			drawTextAt(scr, sx, hdrY, sw, sendLbl, uv.Style{Fg: contrastInk(sendBg), Bg: sendBg, Attrs: uv.AttrBold})
+			drawTextAt(scr, sx, hdrY, sw, sendLbl, uv.Style{Fg: modePillFg(sendBg), Bg: sendBg, Attrs: uv.AttrBold})
 			hits.OnClick(uv.Rect(sx, hdrY, sw, 1), func(_, _ int) { d.sendAllReviewComments() })
 			drawTextAt(scr, cx, hdrY, cw-1, clearLbl, uv.Style{Fg: a.pal.Subtext, Bg: a.theme.RailBg})
 			hits.OnClick(uv.Rect(cx, hdrY, cw-1, 1), func(_, _ int) { d.clearAllReviewComments() })
@@ -302,7 +302,7 @@ func (d *drawerState) drawChangeTreeRow(scr uv.Screen, row uv.Rectangle, r *chan
 	textSt := uv.Style{Fg: a.pal.Subtext, Bg: rowBg}
 	if isCur {
 		rowBg = a.theme.CursorRowBg
-		textSt = uv.Style{Fg: a.pal.Text, Bg: rowBg, Attrs: uv.AttrBold}
+		textSt = uv.Style{Fg: cursorTextFg(a.pal.Text, rowBg), Bg: rowBg, Attrs: uv.AttrBold}
 		fillRect(scr, row, textSt)
 	}
 	rightX := row.Max.X - 1

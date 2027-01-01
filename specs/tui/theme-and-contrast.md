@@ -72,7 +72,7 @@ All foreground/background pairs MUST satisfy WCAG 2.1 relative-luminance contras
 - **Program icons (`tui/programs.go`):**
   - Agents: `claude` (`✦` / `\uf0e7`, `Focus`), `agy` (`◈` / `\uf135`, `Accent`), `codex` (`⬢` / `\uf121`, `Green`), `gemini` (`❖` / `\uf005`, `GeminiColor`), generic agent (`◉` / `\uf544`, `Blue`).
   - Tools: editor (`✎` / `\ue62b`, `Green`), git (`⎇` / `\ue702`, `Focus`), shell (`❯` / `\uf120`, `Subtext` / `GreenOnSubtle` on pane card), CLI (`▪` / `\uf489`, `Subtext`).
-- **Triage spinner (`cfg.AnimateSpinner`):** 10-frame Braille spinner (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`) ticked at `100ms` (`spinnerInterval`) only while `workingTerminalCount() > 0`; freezes on `⠋` when `AnimateSpinner == false`.
+- **Triage spinner (`cfg.AnimateSpinner`):** 8-frame vertically-centered 2×2 middle-row Braille spinner (`⠖⠒⠲⠰⠴⠤⠦⠆`, matching v1 so it aligns dead-center with lowercase labels and dots) ticked at `100ms` (`spinnerInterval`) only while `workingTerminalCount() > 0`; freezes on `⠖` when `AnimateSpinner == false`.
 
 ### 4.3 Pill Style (`cfg.PillStyle`: `tonal` | `nerd` | `plain`)
 - Used by `drawPill` (stack member pills, status bar mode pills, status triage badges):
@@ -80,10 +80,13 @@ All foreground/background pairs MUST satisfy WCAG 2.1 relative-luminance contras
   - `nerd`: Powerline rounded caps `"\ue0b6"` / `"\ue0b4"`.
   - `plain`: space-padded rectangular fill (`" " + text + " "`); also used automatically when `maxW < 4`.
 
-### 4.4 Border Style Conventions & Planned Extension Seam (gh#7)
-- **Current standard:** All framed Bento surfaces (pane cards, 3-row workspace tab bar, `SPACES`, `HERD`, `FILES`, `CHANGES`, `FILE VIEWER`, `DIFF VIEWER`, and framed/desktop modals) render rounded box-drawing glyphs (`╭─╮│╰─╯`) via `drawRoundedBox`.
-- **Tiny-viewport degradation:** `drawRoundedBox` degrades to solid fill when `area.Dx() < 2 || area.Dy() < 2`; pane cards omit borders below `4x3`; framed modals omit borders below `6x6` when edge-to-edge.
-- **Planned `border_style` extension seam (gh#7):** Future support for `rounded` (default), `square` (`┌─┐│└─┘`), and `none` (borderless inset) must centralize glyph selection inside `drawRoundedBox` (and paired border-header inset helpers in `tui/panes.go`) while preserving `>= 2.0:1` border contrast when visible and identical inner-content coordinate invariants.
+### 4.4 Border Style (`cfg.BorderStyle`: `rounded` | `square` | `none`) & `focus_color`
+- **Border styles (`drawStyledBox` in `tui/surface.go`):** All framed Bento surfaces (pane cards, 3-row workspace tab bar, `SPACES`, `HERD`, `FILES`, `CHANGES`, `FILE VIEWER`, `DIFF VIEWER`, and framed/desktop modals) honor `cfg.BorderStyle`:
+  - `rounded` *(default)*: `╭─╮│╰─╯`.
+  - `square`: `┌─┐│└─┘`.
+  - `none`: borderless solid fill keeping identical inner content geometry, hitboxes, and Kitty graphics clip rects so live toggles never shift layout (pane headers omit `╭`/`╮`/`─` strokes and rely on header contrast + `dim_inactive_panes`).
+- **Tiny-viewport degradation:** `drawStyledBox` degrades to solid fill when `area.Dx() < 2 || area.Dy() < 2`; pane cards omit borders below `4x3`; framed modals omit borders below `6x6` when edge-to-edge.
+- **Focus color override (`cfg.FocusColor`, `applyFocusColorOverride` in `tui/theme.go`):** Accepts `"theme"` (default), `"accent"`, 8 presets (`peach`, `coral`, `amber`, `ember`, `rose`, `lavender`, `sage`, `sky`), or `"#rrggbb"`, applied before `deriveTheme(&pal)` so all derived focus/cursor/pill contrast floors hold.
 
 ---
 

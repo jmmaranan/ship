@@ -49,6 +49,12 @@ type Config struct {
 	ConfirmClose     string
 	Notifications    string
 	BellOnAlert      bool
+	BorderStyle      string
+	FocusColor       string
+	ShowTabBar       bool
+	ToastDurationMs  int
+	KeepTerminals    bool
+	DrawerWidth      int
 	Keybinds         []Keybind
 }
 
@@ -71,6 +77,12 @@ func DefaultConfig() Config {
 		ConfirmClose:     "smart",
 		Notifications:    "auto",
 		BellOnAlert:      false,
+		BorderStyle:      "rounded",
+		FocusColor:       "theme",
+		ShowTabBar:       true,
+		ToastDurationMs:  3000,
+		KeepTerminals:    false,
+		DrawerWidth:      28,
 	}
 }
 

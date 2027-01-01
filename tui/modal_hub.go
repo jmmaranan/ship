@@ -110,6 +110,7 @@ func (h *hubModal) switchTab(tab hubTab) {
 
 func (h *hubModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv.Cursor {
 	mp := modalTextStyles(&h.app.pal, &h.app.theme)
+	mp.borderStyle = h.app.cfg.BorderStyle
 	box := h.Bounds(full)
 	drawModalFramedBox(scr, full, box, &mp, hits, func() {
 		if !h.isCapturing() {

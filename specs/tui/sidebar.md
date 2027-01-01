@@ -78,7 +78,8 @@ Consistent with [`specs/tui/modal.md`](./modal.md), grouped sidebar sections fol
 ### 3.3 `SPACES` Tree (`tui/spaces_tree.go`)
 - **Header:** `"SPACES"`, total space count, clickable `" + "` (`theme.GreenOnSubtle`) to run `actionNewSpace`, active space preview when folded, and fold chevron (desktop/tablet).
 - **Grouping:** When any space has `Pinned == true`, renders collapsible `PINNED` (`★` / `\uf005`) and `OTHERS` groups; otherwise renders spaces flat at `depth = 0`.
-- **Tree hierarchy:** `Group` → `Space` (remote spaces prefix `"◦ "`, right-aligned tab count) → `Tab` (right-aligned pane count when `> 1`) → `Pane` (triage glyph + program icon + name + right-aligned local ID when `w >= 16`).
+- **Tree hierarchy:** `Group` → `Space` (remote spaces prefix `"◦ "`, right-aligned tab count + optional working agent spinner) → `Tab` (right-aligned pane count when `> 1` + optional working agent spinner) → `Pane` (triage glyph + program icon + name + right-aligned local ID when `w >= 16`).
+- **Working agent indicator (`tui/working_indicator.go`):** Agents-only (`IsLive() && !IsLost() && isAgentTerminal && TriageState() == triageWorking`). Space and expanded tab rows render the bold Braille spinner (`workingSpinnerFg`, `>= 4.5:1` against `RailBg`/`ActiveRowBg`/`CursorRowBg`) immediately left of the count (or trailing edge on single-pane tabs) whenever `>= 4` label columns remain, even when `icon_style = "off"`, keeping chevron hitboxes untouched.
 - **Click targets:** Clicking a space or tab's chevron (`[chevX .. chevEnd)`) toggles `spaceExpanded`/`tabExpanded` without switching tabs; clicking elsewhere on the row activates it (and exits the panel on mobile).
 - **Keys:** `j`/`k`/`Up`/`Down`/`g`/`G`/`Home`/`End`, `h`/`Left` (collapse → parent → fold box), `l`/`Right` (expand → first child → activate), `Enter` (activate & focus pane), `*` (toggle pin), `n` (new space).
 
@@ -86,7 +87,7 @@ Consistent with [`specs/tui/modal.md`](./modal.md), grouped sidebar sections fol
 - **Header:** `"HERD"`, live terminal count, and fold chevron (desktop/tablet).
 - **Sorting & grouping:** Includes all live terminals plus mounted exited panes, sorted by triage priority (`blocked/error` 10 → `done` 20 → `working` 30 → `lost` 40 → `idle` 50 → `exited` 60, with `-1` pin boost) into non-empty collapsible groups: `PINNED` (`★`), `AGENTS` (`◈`), `TERMINALS` (`❯`). Sub-terminals with an in-group `Parent` nest with `├ ` / `└ ` connectors up to `maxHerdNestDepth = 4` (cycle-safe).
 - **Collapsed alert badge:** Collapsed groups with `blockedCount > 0` show right-aligned `"! N "` in bold `theme.RailRedFg`.
-- **Row metadata:** Triage glyph (`!`, `●`, animated Braille spinner `⠋..⠏`, `?`, `×`, `○`), program icon, name, and right tag (`" wait"` when blocked & `w >= 20`; `" N%"` when working with progress & `w >= 18`; `" <localID>"` when `w >= 18`).
+- **Row metadata:** Triage glyph (`!`, `●`, animated vertically-centered Braille spinner `⠖⠒⠲⠰⠴⠤⠦⠆`, `?`, `×`, `○`), program icon, name, and right tag (`" wait"` when blocked & `w >= 20`; `" N%"` when working with progress & `w >= 18`; `" <localID>"` when `w >= 18`).
 - **`AGENTS (N)` chevron vs. label click split (`registerHerdGroupHits`):**
   - Clicking the chevron hitbox **`[d.x .. d.x + min(3, d.w))`** toggles `herdGroupCollapsed["agents"]`.
   - Clicking the label hitbox **`[d.x + 3 .. d.x + d.w)`** opens the Agents Kanban board modal (`openBoardModal()`).

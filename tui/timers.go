@@ -145,11 +145,14 @@ func (tb *timerBank) cancelResize() bool {
 	return true
 }
 
-func (tb *timerBank) armToast() {
+func (tb *timerBank) armToast(d time.Duration) {
+	if d <= 0 {
+		d = toastDuration
+	}
 	if tb.toastTimer == nil {
-		tb.toastTimer = time.NewTimer(toastDuration)
+		tb.toastTimer = time.NewTimer(d)
 	} else {
-		resetTimer(tb.toastTimer, toastDuration)
+		resetTimer(tb.toastTimer, d)
 	}
 }
 

@@ -11,9 +11,10 @@ Canonical layout, labeling, styling, overflow, and interaction specification for
 
 - **Placement (`tui/surface.go`):**
   - Anchored at the top of the main workspace column (`layout.tabBar`), spanning `availW` between optional left `sideGap` and right `drawerGap` (or full viewport width on mobile).
+  - Hidden (`0` rows; panes reclaim those rows cleanly on desktop and mobile) when `cfg.ShowTabBar == false`.
   - Skipped if `area.Empty() || area.Dx() < 4` (and omitted while tablet split-viewer mode yields the main column).
 - **Responsive height:**
-  - **3-row Bento box (`bodyH >= 7`, `boxed = area.Dy() >= 3`):** Draws a rounded box (`╭─╮│╰─╯`, `theme.Hairline` border on `theme.BarBg`). Controls and tabs render on the center row (`area.Min.Y + 1`) inset horizontally to `[area.Min.X + 1 .. area.Max.X - 1)`.
+  - **3-row Bento box (`bodyH >= 7`, `boxed = area.Dy() >= 3`):** Draws a styled box (`drawStyledBox` honoring `cfg.BorderStyle`: `rounded`, `square`, or `none`, `theme.Hairline` border on `theme.BarBg`). Controls and tabs render on the center row (`area.Min.Y + 1`) inset horizontally to `[area.Min.X + 1 .. area.Max.X - 1)`.
   - **1-row compact fallback (`bodyH < 7`):** Draws a borderless 1-row `theme.BarBg` strip spanning the full `[area.Min.X .. area.Max.X)` on `area.Min.Y`.
 
 ---
@@ -59,16 +60,16 @@ Both edge toggles use `sidebarToggleW = 4` (`" << "` or `" >> "`) in `pal.Subtex
 Tabs are separated by a **1-column `theme.BarBg` gap** with **no `│` separator walls**.
 
 ### 4.1 Active Tab Segment (`drawActiveTabSegment`)
-- **Width:** `ansi.StringWidth(label) + 5` (`" " + label + "  × "`).
-- **Styling & contrast:** Filled with `pal.Focus` background and bold `contrastInk(pal.Focus)` foreground (**`>= 4.5:1`** WCAG contrast across all themes).
-- **Close button (`×`):** When `seg.w >= 5`, reserves the rightmost 2 columns (`closeW = 2`) for `"× "`; title draws at `seg.x + 1` truncated to `max(1, seg.w - closeW - 1)`.
+- **Width:** `ansi.StringWidth(label) + 5` (`" " + label + "  × "`), plus `+2` columns when the tab contains a live working coding agent (`workingSpinnerGlyph` + `" "`).
+- **Styling & contrast:** Filled with `pal.Focus` background and bold `contrastInk(pal.Focus)` foreground (**`>= 4.5:1`** WCAG contrast across all themes). Leading spinner draws in bold `contrastInk(pal.Focus)` when `seg.w >= 7`.
+- **Close button (`×`):** When `seg.w >= 5`, reserves the rightmost 2 columns (`closeW = 2`) for `"× "`; title draws after the left pad / optional spinner truncated to fit cleanly.
 - **Split hitboxes:**
   - Body `[seg.x .. seg.x + max(1, seg.w - closeW))`: clears `panels.focus`, selects the tab (`SelectTab`), reconciles attachments, and resizes panes.
   - Close `[seg.x + seg.w - 2 .. seg.x + seg.w)`: closes that specific tab (`closeTabByID(machine, tabID)`).
 
 ### 4.2 Inactive Tab Segment (`drawInactiveTabSegment`)
-- **Width:** `ansi.StringWidth(label) + 4` (`"  " + label + "  "`).
-- **Styling & contrast:** Filled with `theme.BarBg` background and regular `pal.Subtext` foreground (**`>= 3.0:1`** contrast).
+- **Width:** `ansi.StringWidth(label) + 4` (`"  " + label + "  "`), plus `+2` columns when the tab contains a live working coding agent (`workingSpinnerGlyph` + `" "`).
+- **Styling & contrast:** Filled with `theme.BarBg` background and regular `pal.Subtext` foreground (**`>= 3.0:1`** contrast). Leading spinner draws in bold `workingSpinnerFg` (`>= 4.5:1` against `BarBg`) when `seg.w >= 6`.
 - **Padding:** 2-column left pad (degrading to 1 column when `seg.w < 5`).
 - **Hitbox:** Full segment width selects the tab, clears `panels.focus`, reconciles attachments, and resizes panes.
 

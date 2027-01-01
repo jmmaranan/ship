@@ -12,8 +12,9 @@ Canonical visual, layout, interaction, and accessibility standard for every moda
 - **Mobile (`isMobile()`):** Full-width box spanning `[full.Min.X .. full.Max.X)` and `[full.Min.Y .. full.Max.Y - 1)` when `full.Dy() >= minMobileMenuRows` (reserving row `full.Max.Y - 1` for the mobile bottom menu bar).
 
 ### 1.2 Borders
+- **Borders honor `cfg.BorderStyle`** (`drawStyledBox`): `rounded` (`╭─╮│╰─╯`, default), `square` (`┌─┐│└─┘`), or `none` (borderless filled box keeping identical `inner` rail margins and `" x "` close pill alignment).
 - **Primary Full Dialogs (`hubModal`, `boardModal`, `activityModal`):**
-  - Draw a rounded focus-colored border (`╭─╮│╰─╯`, `pal.Focus` on `boxBg`, matching `SPACES`, `FILES`, and `CHANGES` in mobile mode) whenever `box.Dx() >= 6 && box.Dy() >= 6` (`drawModalFramedBox` / `modalFramedInnerRect`).
+  - Draw a focus-colored border (`pal.Focus` on `boxBg`, matching `SPACES`, `FILES`, and `CHANGES` in mobile mode) whenever `box.Dx() >= 6 && box.Dy() >= 6` (`drawModalFramedBox` / `modalFramedInnerRect`).
   - Degrade to borderless fill only on ultra-tiny viewports (`box.Dx() < 6 || box.Dy() < 6`, e.g., `40x5`, `60x6`) so content remains visible with zero panics.
 - **Compact Utility Modals (`launcherModal`, `machinesModal`, `renameModal`):**
   - Desktop: rounded muted border (`borderFg` on `boxBg`).

@@ -15,17 +15,23 @@ type settingID uint8
 
 const (
 	setTheme settingID = iota
+	setBorderStyle
+	setFocusColor
 	setIconStyle
 	setPillStyle
 	setLayoutMode
+	setShowTabBar
 	setStatusBar
 	setSidebarVisible
 	setSidebarWidth
+	setDrawerWidth
 	setDimInactive
 	setAnimateSpinner
+	setToastDuration
 	setMouse
 	setKittyGraphics
 	setScrollbackLines
+	setKeepTerminals
 	setConfirmClose
 	setNotifications
 	setBellOnAlert
@@ -41,22 +47,30 @@ type settingRow struct {
 
 var settingsRows = []settingRow{
 	{setTheme, "Theme", "Color palette (live preview)"},
+	{setBorderStyle, "Border Style", "rounded / square / none"},
+	{setFocusColor, "Focus Color", "theme / preset / accent / #rrggbb"},
 	{setIconStyle, "Icon Style", "unicode / nerd / off"},
 	{setPillStyle, "Pill Style", "tonal / nerd / plain"},
 	{setLayoutMode, "Layout Mode", "auto / desktop / mobile"},
+	{setShowTabBar, "Show Tab Bar", "Show top workspace tab bar"},
 	{setStatusBar, "Status Bar", "Show bottom status bar"},
 	{setSidebarVisible, "Sidebar Visible", "Show left SPACES/HERD sidebar"},
 	{setSidebarWidth, "Sidebar Width", "Columns (18..60)"},
+	{setDrawerWidth, "Drawer Width", "Right drawer columns (20..56)"},
 	{setDimInactive, "Dim Inactive Panes", "Dim unfocused terminal panes"},
 	{setAnimateSpinner, "Animate Spinner", "Animate working agent indicators"},
+	{setToastDuration, "Toast Duration", "Auto-dismiss delay (1000..15000 ms)"},
 	{setMouse, "Mouse", "Forward mouse events and clicks"},
 	{setKittyGraphics, "Kitty Graphics", "Inline images via Kitty protocol"},
 	{setScrollbackLines, "Scrollback Lines", "History lines per pane (100..100000)"},
+	{setKeepTerminals, "Keep Terminals", "Recover on loss (--keep; prompts on close)"},
 	{setConfirmClose, "Confirm Close", "smart / always / never"},
 	{setNotifications, "Notifications", "auto / osc / desktop / off"},
 	{setBellOnAlert, "Alert Bell", "Emit BEL on alert notifications"},
 	{setPrefixKey, "Prefix Key", "Multiplexer leader chord"},
 }
+
+var focusColorOptions = []string{"theme", "peach", "coral", "amber", "ember", "rose", "lavender", "sage", "sky", "accent"}
 
 var scrollbackSteps = []int{100, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000}
 
@@ -106,24 +120,20 @@ func (st *hubSettingsTab) refresh(a *App) {
 
 func (st *hubSettingsTab) valueLabel(a *App, id settingID) string {
 	switch id {
-	case setTheme:
-		return a.cfg.Theme
-	case setIconStyle:
-		return a.cfg.IconStyle
-	case setPillStyle:
-		return a.cfg.PillStyle
-	case setLayoutMode:
-		return a.cfg.LayoutMode
-	case setStatusBar:
-		return boolLabel(a.cfg.StatusBar)
+	case setTheme, setBorderStyle, setFocusColor, setIconStyle, setPillStyle, setLayoutMode, setShowTabBar, setStatusBar:
+		return st.styleValueLabel(a, id)
 	case setSidebarVisible:
 		return boolLabel(a.cfg.SidebarVisible)
 	case setSidebarWidth:
 		return strconv.Itoa(a.cfg.SidebarWidth)
+	case setDrawerWidth:
+		return strconv.Itoa(effectiveDrawerWidth(a.cfg.DrawerWidth))
 	case setDimInactive:
 		return boolLabel(a.cfg.DimInactivePanes)
 	case setAnimateSpinner:
 		return boolLabel(a.cfg.AnimateSpinner)
+	case setToastDuration:
+		return strconv.Itoa(effectiveToastMs(a.cfg.ToastDurationMs)) + " ms"
 	case setMouse:
 		return boolLabel(a.cfg.Mouse)
 	case setKittyGraphics:
@@ -140,6 +150,57 @@ func (st *hubSettingsTab) valueLabel(a *App, id settingID) string {
 	}
 }
 
+func effectiveDrawerWidth(dw int) int {
+	if dw <= 0 {
+		return defaultDrawerWidth
+	}
+	return dw
+}
+
+func effectiveToastMs(ms int) int {
+	if ms <= 0 {
+		return int(toastDuration / 1e6)
+	}
+	return ms
+}
+
+func (st *hubSettingsTab) styleValueLabel(a *App, id settingID) string {
+	switch id {
+	case setTheme:
+		return formatThemeValue(a.cfg.Theme, a.pal.Name)
+	case setBorderStyle:
+		if a.cfg.BorderStyle == "" {
+			return borderStyleRounded
+		}
+		return a.cfg.BorderStyle
+	case setFocusColor:
+		if a.cfg.FocusColor == "" {
+			return focusColorTheme
+		}
+		return a.cfg.FocusColor
+	case setIconStyle:
+		return a.cfg.IconStyle
+	case setPillStyle:
+		return a.cfg.PillStyle
+	case setLayoutMode:
+		return a.cfg.LayoutMode
+	case setShowTabBar:
+		return boolLabel(a.cfg.ShowTabBar)
+	case setStatusBar:
+		return boolLabel(a.cfg.StatusBar)
+	default:
+		return ""
+	}
+}
+
+func formatThemeValue(slug, resolvedName string) string {
+	norm := strings.ToLower(strings.TrimSpace(slug))
+	if (norm == layoutModeAuto || norm == "default" || norm == "omarchy") && resolvedName != "" && !strings.EqualFold(norm, resolvedName) {
+		return slug + " (" + resolvedName + ")"
+	}
+	return slug
+}
+
 func (st *hubSettingsTab) behaviorValueLabel(a *App, id settingID) string {
 	switch id {
 	case setConfirmClose:
@@ -154,6 +215,8 @@ func (st *hubSettingsTab) behaviorValueLabel(a *App, id settingID) string {
 		return a.cfg.Notifications
 	case setBellOnAlert:
 		return boolLabel(a.cfg.BellOnAlert)
+	case setKeepTerminals:
+		return boolLabel(a.cfg.KeepTerminals)
 	default:
 		return ""
 	}
@@ -416,7 +479,7 @@ func (st *hubSettingsTab) handlePrefixCapture(a *App, ev uv.KeyPressEvent) {
 	}
 	next := a.cfg.Clone()
 	next.PrefixKey = chord
-	pal := a.pal
+	pal := basePalette(&a.pal, &a.theme)
 	if err := a.input.saveConfigWithRollback(&next, &pal); err == nil {
 		a.showToastNow(fmt.Sprintf("Prefix key set to %s", chord), false)
 	}
@@ -429,12 +492,15 @@ func (st *hubSettingsTab) adjust(a *App, id settingID, dir int) {
 		return
 	}
 	next := a.cfg.Clone()
-	pal := a.pal
-	if id == setTheme {
+	pal := basePalette(&a.pal, &a.theme)
+	switch id {
+	case setTheme:
 		if !st.applyThemeStep(a, &next, &pal, dir) {
 			return
 		}
-	} else {
+	case setFocusColor:
+		next.FocusColor = cycleOptionNormalized(focusColorOptions, next.FocusColor, dir)
+	default:
 		applyNonThemeSetting(&next, id, dir)
 	}
 	_ = a.input.saveConfigWithRollback(&next, &pal)
@@ -461,29 +527,30 @@ func (st *hubSettingsTab) applyThemeStep(a *App, next *ship.Config, pal *ship.Pa
 }
 
 func applyNonThemeSetting(next *ship.Config, id settingID, dir int) {
+	if applyStyleSetting(next, id, dir) {
+		return
+	}
 	switch id {
-	case setIconStyle:
-		next.IconStyle = cycleOption([]string{iconStyleUnicode, iconStyleNerd, iconStyleOff}, next.IconStyle, dir)
-	case setPillStyle:
-		next.PillStyle = cycleOption([]string{pillStyleTonal, pillStyleNerd, pillStylePlain}, next.PillStyle, dir)
-	case setLayoutMode:
-		next.LayoutMode = cycleOption([]string{layoutModeAuto, layoutModeDesktop, "mobile"}, next.LayoutMode, dir)
-	case setStatusBar:
-		next.StatusBar = !next.StatusBar
 	case setSidebarVisible:
 		next.SidebarVisible = !next.SidebarVisible
 	case setSidebarWidth:
 		next.SidebarWidth = max(18, min(60, next.SidebarWidth+dir*2))
+	case setDrawerWidth:
+		next.DrawerWidth = max(20, min(56, effectiveDrawerWidth(next.DrawerWidth)+dir*2))
 	case setDimInactive:
 		next.DimInactivePanes = !next.DimInactivePanes
 	case setAnimateSpinner:
 		next.AnimateSpinner = !next.AnimateSpinner
+	case setToastDuration:
+		next.ToastDurationMs = max(1000, min(15000, effectiveToastMs(next.ToastDurationMs)+dir*1000))
 	case setMouse:
 		next.Mouse = !next.Mouse
 	case setKittyGraphics:
 		next.KittyGraphics = !next.KittyGraphics
 	case setScrollbackLines:
 		next.ScrollbackLines = cycleIntStep(scrollbackSteps, next.ScrollbackLines, dir)
+	case setKeepTerminals:
+		next.KeepTerminals = !next.KeepTerminals
 	case setConfirmClose:
 		next.ConfirmClose = cycleOption([]string{confirmSmart, confirmAlways, confirmNever}, next.ConfirmClose, dir)
 	case setNotifications:
@@ -491,6 +558,26 @@ func applyNonThemeSetting(next *ship.Config, id settingID, dir int) {
 	case setBellOnAlert:
 		next.BellOnAlert = !next.BellOnAlert
 	}
+}
+
+func applyStyleSetting(next *ship.Config, id settingID, dir int) bool {
+	switch id {
+	case setBorderStyle:
+		next.BorderStyle = cycleOption([]string{borderStyleRounded, borderStyleSquare, borderStyleNone}, next.BorderStyle, dir)
+	case setIconStyle:
+		next.IconStyle = cycleOption([]string{iconStyleUnicode, iconStyleNerd, iconStyleOff}, next.IconStyle, dir)
+	case setPillStyle:
+		next.PillStyle = cycleOption([]string{pillStyleTonal, pillStyleNerd, pillStylePlain}, next.PillStyle, dir)
+	case setLayoutMode:
+		next.LayoutMode = cycleOption([]string{layoutModeAuto, layoutModeDesktop, "mobile"}, next.LayoutMode, dir)
+	case setShowTabBar:
+		next.ShowTabBar = !next.ShowTabBar
+	case setStatusBar:
+		next.StatusBar = !next.StatusBar
+	default:
+		return false
+	}
+	return true
 }
 
 func cycleOptionNormalized(opts []string, cur string, dir int) string {

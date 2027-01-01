@@ -21,6 +21,7 @@ func (m *boardModal) inkPole() color.Color {
 
 func (m *boardModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv.Cursor {
 	mp := modalTextStyles(&m.app.pal, &m.app.theme)
+	mp.borderStyle = m.app.cfg.BorderStyle
 	box := m.Bounds(full)
 	drawModalFramedBox(scr, full, box, &mp, hits, func() {
 		m.app.input.drag = dragLatch{}

@@ -3,6 +3,7 @@ package tui
 import (
 	"image/color"
 	"math"
+	"strings"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -22,7 +23,110 @@ const (
 	nearBlackLuminance = 24.0
 	minPillContrast    = 4.5
 	minMutedContrast   = 3.2
+
+	borderStyleRounded = "rounded"
+	borderStyleSquare  = "square"
+	borderStyleNone    = "none"
+	focusColorTheme    = "theme"
+	focusColorAccent   = "accent"
 )
+
+var focusColorPresets = []struct {
+	name string
+	hex  color.RGBA
+}{
+	{"peach", color.RGBA{R: 0xfa, G: 0xb3, B: 0x87, A: 0xff}},
+	{"coral", color.RGBA{R: 0xf3, G: 0x8b, B: 0xa8, A: 0xff}},
+	{"amber", color.RGBA{R: 0xf9, G: 0xe2, B: 0xaf, A: 0xff}},
+	{"ember", color.RGBA{R: 0xe7, G: 0x82, B: 0x84, A: 0xff}},
+	{"rose", color.RGBA{R: 0xf5, G: 0xc2, B: 0xe7, A: 0xff}},
+	{"lavender", color.RGBA{R: 0xb4, G: 0xbe, B: 0xfe, A: 0xff}},
+	{"sage", color.RGBA{R: 0xa6, G: 0xe3, B: 0xa1, A: 0xff}},
+	{"sky", color.RGBA{R: 0x89, G: 0xdc, B: 0xeb, A: 0xff}},
+}
+
+func applyFocusColorOverride(pal *ship.Palette, focusColor string) {
+	if pal == nil {
+		return
+	}
+	fc := strings.ToLower(strings.TrimSpace(focusColor))
+	if fc == "" || fc == focusColorTheme {
+		return
+	}
+	var override color.Color
+	switch fc {
+	case focusColorAccent:
+		override = pal.Accent
+	default:
+		for i := range focusColorPresets {
+			if focusColorPresets[i].name == fc {
+				override = focusColorPresets[i].hex
+				break
+			}
+		}
+		if override == nil {
+			if c, ok := parseHexColorRGB(fc); ok {
+				override = c
+			}
+		}
+	}
+	if override == nil {
+		return
+	}
+	bgLum := luminance(pal.Bg)
+	isLight := bgLum >= 130
+	railBg, _ := deriveBasePlanes(pal.Bg, bgLum, isLight)
+	pole := color.Color(color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	if isLight {
+		pole = color.RGBA{R: 0x11, G: 0x11, B: 0x1b, A: 0xff}
+	}
+	pal.Focus = ensureContrastBoth(override, pal.Bg, railBg, pal.Text, pole, 3.0)
+}
+
+func basePalette(pal *ship.Palette, th *themeTokens) ship.Palette {
+	p := *pal
+	if th != nil && th.BaseFocus != nil {
+		p.Focus = th.BaseFocus
+	}
+	return p
+}
+
+func cursorTextFg(text, cursorBg color.Color) color.Color {
+	pole := modePillFg(cursorBg)
+	return ensureContrast(text, cursorBg, pole, pole, minPillContrast)
+}
+
+func focusTextFg(focus, bg, text color.Color) color.Color {
+	return ensureContrast(focus, bg, text, contrastInk(bg), minPillContrast)
+}
+
+func parseHexColorRGB(s string) (color.RGBA, bool) {
+	if len(s) != 7 || s[0] != '#' {
+		return color.RGBA{}, false
+	}
+	var v uint32
+	for i := 1; i < 7; i++ {
+		c := s[i]
+		var d uint32
+		switch {
+		case c >= '0' && c <= '9':
+			d = uint32(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = uint32(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = uint32(c-'A') + 10
+		default:
+			return color.RGBA{}, false
+		}
+		v = (v << 4) | d
+	}
+	return color.RGBA{
+		R: uint8((v >> 16) & 0xff),
+		G: uint8((v >> 8) & 0xff),
+		B: uint8(v & 0xff),
+		A: 0xff,
+	}, true
+}
 
 // themeTokens holds the 5-step tonal elevation planes, soft semantic pill
 // containers, and WCAG-checked foreground tokens derived from a ship.Palette.
@@ -55,6 +159,7 @@ type themeTokens struct {
 	BarMuted       color.Color
 	RailMuted      color.Color
 	CanvasMuted    color.Color
+	BaseFocus      color.Color
 }
 
 func deriveBasePlanes(bg color.Color, bgLum float64, isLight bool) (railBg, barBg color.Color) {
@@ -178,6 +283,28 @@ func ensureContrast(fg, bg, text, pole color.Color, minRatio float64) color.Colo
 	for step := 1; step <= 10; step++ {
 		cand := mixRGB(fg, pole, float64(step)/10.0)
 		if contrastRatio(cand, bg) >= minRatio {
+			return cand
+		}
+	}
+	return pole
+}
+
+func ensureContrastBoth(fg, bg1, bg2, text, pole color.Color, minRatio float64) color.Color {
+	ok := func(c color.Color) bool {
+		return contrastRatio(c, bg1) >= minRatio && contrastRatio(c, bg2) >= minRatio
+	}
+	if ok(fg) {
+		return fg
+	}
+	if text != nil {
+		for step := 1; step <= 10; step++ {
+			if cand := mixRGB(fg, text, float64(step)/10.0); ok(cand) {
+				return cand
+			}
+		}
+	}
+	for step := 1; step <= 10; step++ {
+		if cand := mixRGB(fg, pole, float64(step)/10.0); ok(cand) {
 			return cand
 		}
 	}

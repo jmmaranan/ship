@@ -235,7 +235,7 @@ func (p *panelState) drawHerdBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) 
 		borderFg = a.pal.Focus
 	}
 	borderSt := uv.Style{Fg: borderFg, Bg: a.theme.RailBg}
-	drawRoundedBox(scr, box, borderSt, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
+	drawStyledBox(scr, box, a.cfg.BorderStyle, borderSt, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
 
 	rows := p.buildHerdRows()
 	p.drawHerdHeader(scr, box, countLiveTerminals(p.sortedHerdTerminals()), focused, hits)
@@ -325,7 +325,7 @@ func (p *panelState) drawHerdHeader(scr uv.Screen, box uv.Rectangle, liveCount i
 	innerX, innerW, hdrY := box.Min.X+1, box.Dx()-2, box.Min.Y+1
 	hdrFg := a.pal.Text
 	if focused {
-		hdrFg = a.pal.Focus
+		hdrFg = focusTextFg(a.pal.Focus, a.theme.RailBg, a.pal.Text)
 	}
 	cx := innerX + 1
 	cx += drawTextAt(scr, cx, hdrY, max(1, innerW-6), "HERD", uv.Style{Fg: hdrFg, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
@@ -402,7 +402,9 @@ func (p *panelState) drawHerdGroupRow(scr uv.Screen, d herdRowDraw, hits *HitMap
 	}
 
 	titleFg := a.pal.Text
-	if r.collapsed && !d.isCursor && !isGroupActive {
+	if d.isCursor {
+		titleFg = cursorTextFg(titleFg, rowBg)
+	} else if r.collapsed && !isGroupActive {
 		titleFg = a.pal.Subtext
 	}
 	countFg := herdMutedFg(&a.theme, isGroupActive, d.isCursor, false)
@@ -501,7 +503,11 @@ func (p *panelState) drawHerdTermRow(scr uv.Screen, d herdRowDraw, hits *HitMap)
 	ts := t.TriageState()
 	isBlocked := t.IsLive() && (ts == triageBlocked || ts == triageError)
 	rowBg, bold := herdRowStyle(&a.theme, d.isActive, d.isCursor, isBlocked)
-	rowSt := uv.Style{Fg: a.pal.Text, Bg: rowBg}
+	fg := a.pal.Text
+	if d.isCursor {
+		fg = cursorTextFg(fg, rowBg)
+	}
+	rowSt := uv.Style{Fg: fg, Bg: rowBg}
 	if bold {
 		rowSt.Attrs |= uv.AttrBold
 	}

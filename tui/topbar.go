@@ -34,6 +34,7 @@ type tabSegDraw struct {
 	machine string
 	spaceID string
 	tabID   string
+	working bool
 }
 
 func sidebarToggleLabel(collapseLeft bool) string {
@@ -52,7 +53,7 @@ func (c *outerCompositor) drawTabBar(scr uv.Screen, area uv.Rectangle, hits *Hit
 	borderSt := uv.Style{Fg: a.theme.Hairline, Bg: a.theme.BarBg}
 	fillSt := uv.Style{Fg: a.pal.Text, Bg: a.theme.BarBg}
 	if boxed {
-		drawRoundedBox(scr, area, borderSt, fillSt)
+		drawStyledBox(scr, area, a.cfg.BorderStyle, borderSt, fillSt)
 	} else {
 		fillRect(scr, area, fillSt)
 	}
@@ -170,6 +171,7 @@ type tabMeasure struct {
 	label    string
 	width    int // interior cell width (not counting trailing │ wall)
 	isActive bool
+	working  bool
 }
 
 func windowNeeds(used, s, e, total int) int {
@@ -227,10 +229,14 @@ func (c *outerCompositor) measureTabs(machine string, tabs []ship.Tab, activeTab
 			activePos = idx
 		}
 		label := c.segmentedTabLabel(machine, tb, idx, isActive, zoomed)
+		working := tabHasWorkingAgent(c.app.session, machine, tb)
 		// Active tab: " " + label + "  × " (len+5); inactive tab: "  " + label + "  " (len+4).
 		w := ansi.StringWidth(label) + 4
 		if isActive {
 			w = ansi.StringWidth(label) + 5
+		}
+		if working {
+			w += 2
 		}
 		items[idx] = tabMeasure{
 			idx:      idx,
@@ -238,6 +244,7 @@ func (c *outerCompositor) measureTabs(machine string, tabs []ship.Tab, activeTab
 			label:    label,
 			width:    w,
 			isActive: isActive,
+			working:  working,
 		}
 	}
 	return items, activePos
@@ -298,7 +305,7 @@ func (c *outerCompositor) drawSegmentedTabs(
 }
 
 func (c *outerCompositor) drawVisibleSegmentedRange(scr uv.Screen, r *tabRangeDraw, hits *HitMap) int {
-	activeFg := contrastInk(c.app.pal.Focus)
+	activeFg := modePillFg(c.app.pal.Focus)
 	x := r.x
 	for i := r.startIdx; i <= r.endIdx && x < r.tabMaxX; i++ {
 		it := &r.items[i]
@@ -315,6 +322,7 @@ func (c *outerCompositor) drawVisibleSegmentedRange(scr uv.Screen, r *tabRangeDr
 			machine: r.machine,
 			spaceID: r.spaceID,
 			tabID:   it.tabID,
+			working: it.working,
 		}
 		if it.isActive {
 			c.drawActiveTabSegment(scr, &seg, hits)
@@ -337,8 +345,13 @@ func (c *outerCompositor) drawActiveTabSegment(scr uv.Screen, seg *tabSegDraw, h
 	if seg.w >= 5 {
 		closeW = 2
 	}
-	titleMax := max(1, seg.w-closeW-1)
-	drawTextAt(scr, seg.x+1, seg.y, titleMax, truncateText(seg.label, titleMax), st)
+	labelX := seg.x + 1
+	if seg.working && seg.w >= 7 {
+		glyph := workingSpinnerGlyph(a.cfg.AnimateSpinner, a.panels.spinnerFrame)
+		labelX += drawTextAt(scr, labelX, seg.y, 2, glyph+" ", st)
+	}
+	titleMax := max(1, seg.x+seg.w-closeW-labelX)
+	drawTextAt(scr, labelX, seg.y, titleMax, truncateText(seg.label, titleMax), st)
 	mCopy, sCopy, tCopy := seg.machine, seg.spaceID, seg.tabID
 	hits.OnClick(uv.Rect(seg.x, seg.y, max(1, seg.w-closeW), 1), func(_, _ int) {
 		a.panels.focus = panelNone
@@ -364,7 +377,13 @@ func (c *outerCompositor) drawInactiveTabSegment(scr uv.Screen, seg *tabSegDraw,
 	if seg.w < 5 {
 		pad = 1
 	}
-	drawTextAt(scr, seg.x+pad, seg.y, max(1, seg.w-pad), truncateText(seg.label, max(1, seg.w-pad)), st)
+	labelX := seg.x + pad
+	if seg.working && seg.w >= 6 {
+		glyph := workingSpinnerGlyph(a.cfg.AnimateSpinner, a.panels.spinnerFrame)
+		spinFg := workingSpinnerFg(&a.pal, &a.theme, a.theme.BarBg)
+		labelX += drawTextAt(scr, labelX, seg.y, 2, glyph+" ", uv.Style{Fg: spinFg, Bg: a.theme.BarBg, Attrs: uv.AttrBold})
+	}
+	drawTextAt(scr, labelX, seg.y, max(1, seg.x+seg.w-labelX), truncateText(seg.label, max(1, seg.x+seg.w-labelX)), st)
 	mCopy, sCopy, tCopy := seg.machine, seg.spaceID, seg.tabID
 	hits.OnClick(uv.Rect(seg.x, seg.y, seg.w, 1), func(_, _ int) {
 		a.panels.focus = panelNone

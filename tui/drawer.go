@@ -413,6 +413,7 @@ func (d *drawerState) drawDrawer(scr uv.Screen, area, gap uv.Rectangle, hits *Hi
 			nextW := max(minDrawerWidth, min(maxDrawerWidth, origW+(startX-x)))
 			if nextW != p.drawerWidth {
 				p.drawerWidth = nextW
+				a.cfg.DrawerWidth = nextW
 				p.reconcileFocus()
 				a.syncPaneSizes()
 				a.loop.markFrameDirty()
@@ -473,10 +474,10 @@ func (d *drawerState) drawFilesBox(scr uv.Screen, box uv.Rectangle, hits *HitMap
 	focused := p.focus == panelFiles
 	borderFg, hdrFg := a.theme.Hairline, a.pal.Text
 	if focused {
-		borderFg, hdrFg = a.pal.Focus, a.pal.Focus
+		borderFg, hdrFg = a.pal.Focus, focusTextFg(a.pal.Focus, a.theme.RailBg, a.pal.Text)
 	}
 	borderSt := uv.Style{Fg: borderFg, Bg: a.theme.RailBg}
-	drawRoundedBox(scr, box, borderSt, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
+	drawStyledBox(scr, box, a.cfg.BorderStyle, borderSt, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
 	innerX, innerW, hdrY := box.Min.X+1, box.Dx()-2, box.Min.Y+1
 
 	drawTextAt(scr, innerX+1, hdrY, max(1, innerW-5), "FILES", uv.Style{Fg: hdrFg, Bg: a.theme.RailBg, Attrs: uv.AttrBold})
@@ -549,7 +550,7 @@ func (d *drawerState) drawFilesList(scr uv.Screen, box, content uv.Rectangle, fo
 		rowSt := uv.Style{Fg: fg, Bg: rowBg}
 		if isCur {
 			rowBg = a.theme.CursorRowBg
-			rowSt = uv.Style{Fg: a.pal.Text, Bg: rowBg, Attrs: uv.AttrBold}
+			rowSt = uv.Style{Fg: cursorTextFg(a.pal.Text, rowBg), Bg: rowBg, Attrs: uv.AttrBold}
 			fillRect(scr, uv.Rect(x, y, w, 1), rowSt)
 		}
 		line := repeatChar(' ', ent.depth*2) + glyph + ent.name

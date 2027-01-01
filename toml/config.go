@@ -19,9 +19,14 @@ import (
 const (
 	opDecode = "toml.Decode"
 	opSave   = "toml.Save"
+	valNone  = "none"
 
 	minSidebarWidth    = 18
 	maxSidebarWidth    = 60
+	minDrawerWidth     = 20
+	maxDrawerWidth     = 56
+	minToastDurationMs = 1000
+	maxToastDurationMs = 15000
 	minScrollbackLines = 100
 	maxScrollbackLines = 100000
 )
@@ -49,6 +54,12 @@ type rawConfig struct {
 	ConfirmClose     *string      `toml:"confirm_close,omitempty"`
 	Notifications    *string      `toml:"notifications,omitempty"`
 	BellOnAlert      *bool        `toml:"bell_on_alert,omitempty"`
+	BorderStyle      *string      `toml:"border_style,omitempty"`
+	FocusColor       *string      `toml:"focus_color,omitempty"`
+	ShowTabBar       *bool        `toml:"show_tab_bar,omitempty"`
+	ToastDurationMs  *int         `toml:"toast_duration_ms,omitempty"`
+	KeepTerminals    *bool        `toml:"keep_terminals,omitempty"`
+	DrawerWidth      *int         `toml:"drawer_width,omitempty"`
 	Keybinds         []rawKeybind `toml:"keybinds,omitempty"`
 }
 
@@ -69,6 +80,12 @@ type encodeConfig struct {
 	ConfirmClose     string       `toml:"confirm_close,omitempty"`
 	Notifications    string       `toml:"notifications,omitempty"`
 	BellOnAlert      bool         `toml:"bell_on_alert,omitempty"`
+	BorderStyle      string       `toml:"border_style,omitempty"`
+	FocusColor       string       `toml:"focus_color,omitempty"`
+	ShowTabBar       bool         `toml:"show_tab_bar"`
+	ToastDurationMs  int          `toml:"toast_duration_ms,omitempty"`
+	KeepTerminals    bool         `toml:"keep_terminals,omitempty"`
+	DrawerWidth      int          `toml:"drawer_width,omitempty"`
 	Keybinds         []rawKeybind `toml:"keybinds,omitempty"`
 }
 
@@ -179,6 +196,12 @@ func Encode(cfg ship.Config) ([]byte, error) {
 		ConfirmClose:     cfg.ConfirmClose,
 		Notifications:    cfg.Notifications,
 		BellOnAlert:      cfg.BellOnAlert,
+		BorderStyle:      cfg.BorderStyle,
+		FocusColor:       cfg.FocusColor,
+		ShowTabBar:       cfg.ShowTabBar,
+		ToastDurationMs:  cfg.ToastDurationMs,
+		KeepTerminals:    cfg.KeepTerminals,
+		DrawerWidth:      cfg.DrawerWidth,
 		Keybinds:         make([]rawKeybind, 0, len(cfg.Keybinds)),
 	}
 	for _, kb := range cfg.Keybinds {
@@ -187,7 +210,7 @@ func Encode(cfg ship.Config) ([]byte, error) {
 			return nil, err
 		}
 		act := strings.TrimSpace(kb.Action)
-		if act != "" && act != "none" && !ValidateAction(act) {
+		if act != "" && act != valNone && !ValidateAction(act) {
 			return nil, &ship.Error{
 				Kind:    ship.ErrInvalid,
 				Op:      "toml.Encode",
@@ -350,6 +373,24 @@ func applyRawBehaviorScalars(cfg *ship.Config, raw *rawConfig) {
 	if raw.BellOnAlert != nil {
 		cfg.BellOnAlert = *raw.BellOnAlert
 	}
+	if raw.BorderStyle != nil {
+		cfg.BorderStyle = *raw.BorderStyle
+	}
+	if raw.FocusColor != nil {
+		cfg.FocusColor = *raw.FocusColor
+	}
+	if raw.ShowTabBar != nil {
+		cfg.ShowTabBar = *raw.ShowTabBar
+	}
+	if raw.ToastDurationMs != nil {
+		cfg.ToastDurationMs = *raw.ToastDurationMs
+	}
+	if raw.KeepTerminals != nil {
+		cfg.KeepTerminals = *raw.KeepTerminals
+	}
+	if raw.DrawerWidth != nil {
+		cfg.DrawerWidth = *raw.DrawerWidth
+	}
 }
 
 func validateConfigFields(cfg *ship.Config) error {
@@ -383,10 +424,72 @@ func validateConfigFields(cfg *ship.Config) error {
 	}
 	cfg.SidebarWidth = max(minSidebarWidth, min(maxSidebarWidth, cfg.SidebarWidth))
 	cfg.ScrollbackLines = max(minScrollbackLines, min(maxScrollbackLines, cfg.ScrollbackLines))
+	if cfg.DrawerWidth <= 0 {
+		cfg.DrawerWidth = ship.DefaultConfig().DrawerWidth
+	}
+	cfg.DrawerWidth = max(minDrawerWidth, min(maxDrawerWidth, cfg.DrawerWidth))
+	if cfg.ToastDurationMs <= 0 {
+		cfg.ToastDurationMs = ship.DefaultConfig().ToastDurationMs
+	}
+	cfg.ToastDurationMs = max(minToastDurationMs, min(maxToastDurationMs, cfg.ToastDurationMs))
 	if err := validateVisualFields(cfg); err != nil {
 		return err
 	}
+	if err := validateStyleOverrides(cfg); err != nil {
+		return err
+	}
 	return validateBehaviorFields(cfg)
+}
+
+func validateStyleOverrides(cfg *ship.Config) error {
+	bs := strings.ToLower(strings.TrimSpace(cfg.BorderStyle))
+	if bs == "" {
+		bs = "rounded"
+	}
+	switch bs {
+	case "rounded", "square", valNone:
+		cfg.BorderStyle = bs
+	default:
+		return &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opDecode,
+			Message: fmt.Sprintf("invalid border_style %q", cfg.BorderStyle),
+			Hint:    `use "rounded", "square", or "none"`,
+		}
+	}
+
+	fc := strings.ToLower(strings.TrimSpace(cfg.FocusColor))
+	if fc == "" {
+		fc = "theme"
+	}
+	if !isValidFocusColor(fc) {
+		return &ship.Error{
+			Kind:    ship.ErrInvalid,
+			Op:      opDecode,
+			Message: fmt.Sprintf("invalid focus_color %q", cfg.FocusColor),
+			Hint:    `use "theme", "accent", peach/coral/amber/ember/rose/lavender/sage/sky, or "#rrggbb"`,
+		}
+	}
+	cfg.FocusColor = fc
+	return nil
+}
+
+func isValidFocusColor(fc string) bool {
+	switch fc {
+	case "theme", "accent", "peach", "coral", "amber", "ember", "rose", "lavender", "sage", "sky":
+		return true
+	}
+	if len(fc) != 7 || fc[0] != '#' {
+		return false
+	}
+	for i := 1; i < 7; i++ {
+		c := fc[i]
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+		if !isHex {
+			return false
+		}
+	}
+	return true
 }
 
 func validateBehaviorFields(cfg *ship.Config) error {
@@ -489,7 +592,7 @@ func mergeKeybinds(base []ship.Keybind, overrides []rawKeybind) ([]ship.Keybind,
 			return nil, err
 		}
 		act := strings.TrimSpace(ov.Action)
-		if act == "" || act == "none" {
+		if act == "" || act == valNone {
 			if idx, ok := index[norm]; ok {
 				out[idx].Action = ""
 			}

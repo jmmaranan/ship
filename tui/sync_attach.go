@@ -87,8 +87,11 @@ func collectMatchingLeafIDs(n *ship.Node, localID, addr string, out *[]string) {
 }
 
 func shouldAutoCloseFinished(t *ship.Terminal) bool {
-	if t == nil || t.Keep || t.Reason == nil {
+	if t == nil || t.Reason == nil {
 		return false
+	}
+	if t.Keep {
+		return *t.Reason == "exited" && t.Signal == nil && !t.IsLost() && isInteractiveShell(t)
 	}
 	switch *t.Reason {
 	case "killed", "signaled", "closed":

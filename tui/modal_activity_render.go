@@ -12,6 +12,7 @@ import (
 
 func (m *activityModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv.Cursor {
 	mp := modalTextStyles(&m.app.pal, &m.app.theme)
+	mp.borderStyle = m.app.cfg.BorderStyle
 	box := m.Bounds(full)
 	drawModalFramedBox(scr, full, box, &mp, hits, func() {
 		m.app.input.popModalNow(modalActivityID)

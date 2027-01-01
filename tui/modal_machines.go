@@ -289,6 +289,7 @@ func (m *machinesModal) setCursor(idx int) {
 func (m *machinesModal) Draw(scr uv.Screen, full uv.Rectangle, hits *HitMap) *uv.Cursor {
 	m.rebuildRows()
 	mp := modalTextStyles(&m.app.pal, &m.app.theme)
+	mp.borderStyle = m.app.cfg.BorderStyle
 	box := m.Bounds(full)
 	drawModalBackdropAndBox(scr, full, box, &mp, hits, func() {
 		m.app.input.popModalNow(modalMachinesID)

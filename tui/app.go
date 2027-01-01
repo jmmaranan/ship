@@ -164,6 +164,10 @@ func New(opts Options) (*App, error) {
 	}
 	cfg = cfg.Clone()
 	pal := normalizePalette(&opts.Palette)
+	baseFocus := pal.Focus
+	applyFocusColorOverride(&pal, cfg.FocusColor)
+	th := deriveTheme(&pal)
+	th.BaseFocus = baseFocus
 	docName := opts.DocName
 	if docName == "" {
 		docName = ship.DocHerdrApp
@@ -178,7 +182,7 @@ func New(opts Options) (*App, error) {
 		session:  ship.NewSession(ship.SessionOptions{DocName: docName}),
 		cfg:      cfg,
 		pal:      pal,
-		theme:    deriveTheme(&pal),
+		theme:    th,
 		runtimes: make(map[string]*paneRuntime),
 		activity: newActivityLog(opts.ActivityLogPath),
 		loop:     newLoopQueue(),

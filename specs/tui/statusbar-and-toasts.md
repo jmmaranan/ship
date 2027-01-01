@@ -57,7 +57,7 @@ Mode evaluation runs in strict top-down priority order:
 
 ### 3.1 Lifecycle & Auto-Dismiss Timing
 - Triggered on the single-writer loop via `showToastNow(msg, isError)` (or cross-goroutine via `ShowToast(msg, isError)` which posts to `a.loop`).
-- Arms/resets a single `timers.toastTimer` with **`toastDuration = 3 * time.Second`**. Replacing an active toast resets the 3s countdown cleanly; expiry clears `toast.visible` and marks the frame dirty.
+- Arms/resets a single `timers.toastTimer` with `cfg.ToastDurationMs` (clamped `[1000, 15000]` ms; default **`3000ms`**). Replacing an active toast resets the countdown cleanly; expiry clears `toast.visible` and marks the frame dirty.
 - `ReloadConfig` suppresses redundant `"Config reloaded"` toasts within `toastDuration` of an in-app Settings/Keybinds save (`time.Since(a.input.lastSaveAt) > toastDuration`).
 
 ### 3.2 Geometry, Styling & Kitty Occlusion (`drawToast`, `renderFrame`)

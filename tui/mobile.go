@@ -440,7 +440,7 @@ func (c *outerCompositor) drawMobileMenuBar(scr uv.Screen, area uv.Rectangle, hi
 	y := area.Min.Y
 
 	activeBg := a.pal.Focus
-	activeFg := contrastInk(activeBg)
+	activeFg := modePillFg(activeBg)
 	inactiveBg := a.theme.ChipBg
 	inactiveFg := ensureContrast(a.pal.Subtext, inactiveBg, a.pal.Text, contrastInk(inactiveBg), minInactiveContrast)
 

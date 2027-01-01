@@ -529,7 +529,7 @@ func (kb *hubKeybindsTab) applyChord(a *App, row *keybindRow, chord string) {
 	}
 	kept = append(kept, ship.Keybind{Key: chord, Action: row.action, Args: maps.Clone(row.args)})
 	next.Keybinds = kept
-	pal := a.pal
+	pal := basePalette(&a.pal, &a.theme)
 	if err := a.input.saveConfigWithRollback(&next, &pal); err == nil {
 		a.showToastNow(fmt.Sprintf("Bound %s → %s", chord, row.action), false)
 	}
@@ -556,7 +556,7 @@ func (kb *hubKeybindsTab) unbindSelected(a *App) {
 		kept = append(kept, b)
 	}
 	next.Keybinds = kept
-	pal := a.pal
+	pal := basePalette(&a.pal, &a.theme)
 	if err := a.input.saveConfigWithRollback(&next, &pal); err == nil {
 		a.showToastNow(fmt.Sprintf("Unbound %s (%s)", row.chord, row.action), false)
 	}
@@ -603,7 +603,7 @@ func (kb *hubKeybindsTab) resetSelected(a *App) {
 		kept = append(kept, ship.Keybind{Key: d.Key, Action: d.Action, Args: maps.Clone(d.Args)})
 	}
 	next.Keybinds = kept
-	pal := a.pal
+	pal := basePalette(&a.pal, &a.theme)
 	if err := a.input.saveConfigWithRollback(&next, &pal); err == nil {
 		a.showToastNow(fmt.Sprintf("Reset %s", row.action), false)
 	}
@@ -656,7 +656,7 @@ func (kb *hubKeybindsTab) resetAll(a *App) {
 	for _, d := range defs {
 		next.Keybinds = append(next.Keybinds, ship.Keybind{Key: d.Key, Action: d.Action, Args: maps.Clone(d.Args)})
 	}
-	pal := a.pal
+	pal := basePalette(&a.pal, &a.theme)
 	if err := a.input.saveConfigWithRollback(&next, &pal); err == nil {
 		a.showToastNow("Reset all keybinds to defaults", false)
 	}

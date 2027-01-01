@@ -174,20 +174,25 @@ func (c *outerCompositor) drawPaneCardFrame(scr uv.Screen, d *paneCardDraw, hits
 	}
 	borderSt := uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg}
 	fillSt := uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg}
-	drawRoundedBox(scr, card, borderSt, fillSt)
+	drawStyledBox(scr, card, a.cfg.BorderStyle, borderSt, fillSt)
 
 	meta := c.resolvePaneCardMeta(d.addr)
 	topY := card.Min.Y
 	rightLimit := card.Max.X - 2
+	borderless := a.cfg.BorderStyle == borderStyleNone
+	sep := " ─ "
+	if borderless {
+		sep = " "
+	}
 
-	// Top-right inset: " <addr> ─╮"
+	// Top-right inset: " <addr> ─╮" (or " <addr> " when border_style="none")
 	addrText := truncateText(meta.addr, max(1, card.Dx()/3))
 	addrW := ansi.StringWidth(addrText)
 	addrX := card.Max.X - 2 - addrW - 1
 	if addrX > card.Min.X+4 {
 		addrSt := uv.Style{Fg: a.theme.CanvasMuted, Bg: a.theme.CanvasBg}
 		if d.focused {
-			addrSt = uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg, Attrs: uv.AttrBold}
+			addrSt = uv.Style{Fg: focusTextFg(borderFg, a.theme.CanvasBg, a.pal.Text), Bg: a.theme.CanvasBg, Attrs: uv.AttrBold}
 		}
 		drawTextAt(scr, addrX-1, topY, 1, " ", borderSt)
 		drawTextAt(scr, addrX, topY, addrW, addrText, addrSt)
@@ -199,8 +204,8 @@ func (c *outerCompositor) drawPaneCardFrame(scr uv.Screen, d *paneCardDraw, hits
 	badgeX, badgeW, rightLimit := c.placeMobileBadge(card.Min.X, rightLimit, d.mobileBadge)
 	rightLimit = c.drawScrollBadge(scr, card.Min.X, topY, rightLimit, d.addr, d.focused)
 
-	// Top-left inset: "╭─ <icon> ─ <name> "
-	c.drawCardTopLeft(scr, uv.Rect(card.Min.X+2, topY, max(0, rightLimit-(card.Min.X+2)), 1), &meta, borderSt, d.focused)
+	// Top-left inset: "╭─ <icon> ─ <name> " (or " <icon> <name> " when border_style="none")
+	c.drawCardTopLeft(scr, uv.Rect(card.Min.X+2, topY, max(0, rightLimit-(card.Min.X+2)), 1), &meta, borderSt, sep, d.focused)
 
 	machine, nodeID := d.machine, d.nodeID
 	hits.OnClick(uv.Rect(card.Min.X, topY, card.Dx(), 1), func(_, _ int) {
@@ -210,7 +215,7 @@ func (c *outerCompositor) drawPaneCardFrame(scr uv.Screen, d *paneCardDraw, hits
 
 	// Register badge HitMap target AFTER top-bar target so clicks cycle panes.
 	if badgeX > 0 {
-		badgeSt := uv.Style{Fg: contrastInk(a.pal.Focus), Bg: a.pal.Focus, Attrs: uv.AttrBold}
+		badgeSt := uv.Style{Fg: modePillFg(a.pal.Focus), Bg: a.pal.Focus, Attrs: uv.AttrBold}
 		drawTextAt(scr, badgeX, topY, badgeW, d.mobileBadge, badgeSt)
 		hits.OnClick(uv.Rect(badgeX, topY, badgeW, 1), func(_, _ int) {
 			c.cycleMobilePane(1)
@@ -218,7 +223,7 @@ func (c *outerCompositor) drawPaneCardFrame(scr uv.Screen, d *paneCardDraw, hits
 	}
 }
 
-func (c *outerCompositor) drawCardTopLeft(scr uv.Screen, span uv.Rectangle, meta *paneCardMeta, borderSt uv.Style, focused bool) {
+func (c *outerCompositor) drawCardTopLeft(scr uv.Screen, span uv.Rectangle, meta *paneCardMeta, borderSt uv.Style, sep string, focused bool) {
 	a := c.app
 	x, y, rightLimit := span.Min.X, span.Min.Y, span.Max.X
 	if x >= rightLimit {
@@ -228,8 +233,8 @@ func (c *outerCompositor) drawCardTopLeft(scr uv.Screen, span uv.Rectangle, meta
 	x++
 	if meta.icon != "" && x+3 < rightLimit {
 		x += drawTextAt(scr, x, y, rightLimit-x, meta.icon, uv.Style{Fg: meta.iconColor, Bg: a.theme.CanvasBg})
-		if x+3 < rightLimit {
-			x += drawTextAt(scr, x, y, rightLimit-x, " ─ ", borderSt)
+		if x+ansi.StringWidth(sep) < rightLimit {
+			x += drawTextAt(scr, x, y, rightLimit-x, sep, borderSt)
 		}
 	}
 	nameSt := uv.Style{Fg: a.pal.Subtext, Bg: a.theme.CanvasBg}
@@ -429,7 +434,7 @@ func (c *outerCompositor) drawStackHeaders(scr uv.Screen, groups []stackGroup, m
 			label := c.stackMemberLabel(&md.Doc, machine, memberID, idx+1)
 			fg, bg, bold := a.pal.Subtext, a.theme.ChipBg, false
 			if memberID == grp.activeID {
-				fg, bg, bold = contrastInk(a.pal.Focus), a.pal.Focus, true
+				fg, bg, bold = modePillFg(a.pal.Focus), a.pal.Focus, true
 			}
 			w := drawPill(scr, x, bar.Min.Y, bar.Max.X-x, &pillSpec{
 				text:    label,

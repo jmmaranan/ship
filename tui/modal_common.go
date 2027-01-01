@@ -120,6 +120,7 @@ type modalPalette struct {
 	errFg          color.Color
 	okFg           color.Color
 	cursorFg       color.Color
+	borderStyle    string
 	hlMinX         int
 	hlMaxX         int
 }
@@ -156,11 +157,11 @@ func modalTextStyles(pal *ship.Palette, th *themeTokens) modalPalette {
 		mutedFg:        ensureContrast(pal.Subtext, boxBg, pal.Text, pole, minModalMutedContrast+0.2),
 		accentFg:       ensureContrast(pal.Accent, boxBg, pal.Text, pole, minModalTextContrast),
 		activeBg:       activeBg,
-		activeFg:       ensureContrast(contrastInk(activeBg), activeBg, pole, pole, minModalTextContrast),
+		activeFg:       confirmButtonFg(activeBg),
 		warnFg:         ensureContrast(pal.Yellow, boxBg, pal.Text, pole, minModalTextContrast),
 		errFg:          ensureContrast(pal.Red, boxBg, pal.Text, pole, minModalTextContrast),
 		okFg:           ensureContrast(pal.Green, boxBg, pal.Text, pole, minModalTextContrast),
-		cursorFg:       ensureContrast(pal.Text, cursorBg, pal.Text, pole, minModalTextContrast),
+		cursorFg:       ensureContrast(pal.Text, cursorBg, pal.Text, modePillFg(cursorBg), minModalTextContrast),
 	}
 }
 
@@ -210,7 +211,7 @@ func drawModalBackdropAndBox(scr uv.Screen, full, box uv.Rectangle, mp *modalPal
 		fillRect(scr, box, fillSt)
 		return
 	}
-	drawRoundedBox(scr, box, borderSt, fillSt)
+	drawStyledBox(scr, box, mp.borderStyle, borderSt, fillSt)
 }
 
 func drawModalFramedBox(scr uv.Screen, full, box uv.Rectangle, mp *modalPalette, hits *HitMap, onBackdrop func()) {
@@ -228,7 +229,7 @@ func drawModalFramedBox(scr uv.Screen, full, box uv.Rectangle, mp *modalPalette,
 		fillRect(scr, box, fillSt)
 		return
 	}
-	drawRoundedBox(scr, box, borderSt, fillSt)
+	drawStyledBox(scr, box, mp.borderStyle, borderSt, fillSt)
 }
 
 func modalFramedInnerRect(full, box uv.Rectangle) uv.Rectangle {
@@ -624,7 +625,7 @@ func withDefaultTombstones(binds, defs []ship.Keybind) []ship.Keybind {
 func (in *inputState) saveConfigWithRollback(nextCfg *ship.Config, nextPal *ship.Palette) error {
 	a := in.app
 	prevCfg := a.cfg.Clone()
-	prevPal := a.pal
+	prevPal := basePalette(&a.pal, &a.theme)
 	a.applyConfig(nextCfg, nextPal)
 	if a.opts.OnSaveConfig != nil {
 		toSave := nextCfg.Clone()

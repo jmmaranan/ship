@@ -405,7 +405,7 @@ func viewerMatchStyle(v *fileViewerState, active bool) uv.Style {
 	a := v.app
 	if active {
 		bg := a.pal.Focus
-		return uv.Style{Fg: contrastInk(bg), Bg: bg, Attrs: uv.AttrBold}
+		return uv.Style{Fg: modePillFg(bg), Bg: bg, Attrs: uv.AttrBold}
 	}
 	bg := a.theme.YellowSubtle
 	fg := ensureContrast(a.pal.Text, bg, contrastInk(bg), contrastInk(bg), minMutedContrast)

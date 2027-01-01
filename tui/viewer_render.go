@@ -21,7 +21,7 @@ func (v *fileViewerState) drawBox(scr uv.Screen, box uv.Rectangle, hits *HitMap)
 	if focused {
 		borderFg = a.pal.Focus
 	}
-	drawRoundedBox(scr, box, uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg}, uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg})
+	drawStyledBox(scr, box, a.cfg.BorderStyle, uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg}, uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg})
 	hits.OnClick(box, func(_, _ int) {
 		a.panels.focusPanel(panelFileViewer)
 		a.loop.markFrameDirty()
@@ -70,7 +70,7 @@ func (v *fileViewerState) drawHeader(scr uv.Screen, hdr uv.Rectangle, focused bo
 		backLbl := " ← Back "
 		bw := ansi.StringWidth(backLbl)
 		if x+bw < maxX {
-			st := uv.Style{Fg: contrastInk(a.pal.Focus), Bg: a.pal.Focus, Attrs: uv.AttrBold}
+			st := uv.Style{Fg: modePillFg(a.pal.Focus), Bg: a.pal.Focus, Attrs: uv.AttrBold}
 			drawTextAt(scr, x, y, bw, backLbl, st)
 			hits.OnClick(uv.Rect(x, y, bw, 1), func(_, _ int) { v.close() })
 			x += bw + 1
@@ -91,7 +91,7 @@ func (v *fileViewerState) drawHeader(scr uv.Screen, hdr uv.Rectangle, focused bo
 	}
 	titleFg := a.pal.Text
 	if focused {
-		titleFg = a.pal.Focus
+		titleFg = focusTextFg(a.pal.Focus, a.theme.CanvasBg, a.pal.Text)
 	}
 	titleMax := max(1, maxX-x-rightW)
 	if titleMax < 6 {
@@ -115,7 +115,7 @@ func (v *fileViewerState) drawHeaderPills(scr uv.Screen, pills []viewerPill, rx,
 		fg := ensureContrast(a.pal.Subtext, bg, a.pal.Text, contrastInk(bg), minInactiveContrast)
 		if p.active {
 			bg = a.pal.Focus
-			fg = contrastInk(bg)
+			fg = modePillFg(bg)
 		}
 		st := uv.Style{Fg: fg, Bg: bg, Attrs: uv.AttrBold}
 		drawTextAt(scr, rx, y, pw, p.label, st)

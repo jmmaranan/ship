@@ -42,6 +42,7 @@ type spacesRow struct {
 	collapsed bool
 	expanded  bool
 	isActive  bool
+	working   bool
 }
 
 type spacesRowDraw struct {
@@ -163,6 +164,7 @@ func (s *spacesTreeState) appendSpaceRows(rows *[]spacesRow, it *sidebarSpaceIte
 		count:     len(it.space.Tabs),
 		expanded:  expanded,
 		isActive:  hasActiveSp && !expanded,
+		working:   spaceHasWorkingAgent(s.app.session, it.machine, &it.space),
 	})
 	if !expanded {
 		return
@@ -199,6 +201,7 @@ func (s *spacesTreeState) appendTabRows(
 		count:     len(leaves),
 		expanded:  expanded,
 		isActive:  hasActiveTb && !expanded,
+		working:   tabHasWorkingAgent(s.app.session, machine, tb),
 	})
 	if !expanded {
 		return
@@ -366,7 +369,7 @@ func (s *spacesTreeState) drawBox(scr uv.Screen, box uv.Rectangle, items []sideb
 		borderFg = a.pal.Focus
 	}
 	borderSt := uv.Style{Fg: borderFg, Bg: a.theme.RailBg}
-	drawRoundedBox(scr, box, borderSt, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
+	drawStyledBox(scr, box, a.cfg.BorderStyle, borderSt, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
 
 	activeM, activeS, activeT, activeN := a.session.ActiveCursor()
 	p.drawSpacesHeader(scr, box, items, activeSpaceName(items, activeM, activeS), focused, hits)
@@ -431,7 +434,7 @@ func (s *spacesTreeState) spacesRowStyle(isActive, isCursor bool) (bg, fg, muted
 		bg, fg, muted, bold = a.theme.ActiveRowBg, a.pal.Text, a.theme.ActiveMuted, true
 	}
 	if isCursor {
-		bg, fg, muted, bold = a.theme.CursorRowBg, a.pal.Text, a.theme.CursorMuted, true
+		bg, fg, muted, bold = a.theme.CursorRowBg, cursorTextFg(a.pal.Text, a.theme.CursorRowBg), a.theme.CursorMuted, true
 	}
 	return bg, fg, muted, bold
 }
@@ -498,10 +501,6 @@ func (s *spacesTreeState) drawSpaceRow(scr uv.Screen, d spacesRowDraw, hits *Hit
 	}
 	fillRect(scr, uv.Rect(d.x, d.y, d.w, 1), rowSt)
 
-	countStr := " " + strconv.Itoa(r.count) + " "
-	countW := ansi.StringWidth(countStr)
-	drawTextAt(scr, d.x+d.w-countW, d.y, countW, countStr, uv.Style{Fg: countFg, Bg: rowBg})
-
 	chevX := d.x + 1 + r.depth*2
 	chev, chevFg := "▸ ", countFg
 	if r.expanded {
@@ -510,8 +509,12 @@ func (s *spacesTreeState) drawSpaceRow(scr uv.Screen, d spacesRowDraw, hits *Hit
 	if d.isCursor {
 		chevFg = a.theme.FocusOnCursor
 	}
-	cx := chevX + drawTextAt(scr, chevX, d.y, max(0, d.x+d.w-countW-chevX), chev, uv.Style{Fg: chevFg, Bg: rowBg})
-	labelMax := max(1, d.x+d.w-countW-cx)
+	rightW := drawWorkingCountRight(scr, s, &workingCountOpts{
+		rect: uv.Rect(d.x, d.y, d.w, 1), count: r.count, showCount: true,
+		working: r.working, labelStartX: chevX + 2, rowBg: rowBg, countFg: countFg,
+	})
+	cx := chevX + drawTextAt(scr, chevX, d.y, max(0, d.x+d.w-rightW-chevX), chev, uv.Style{Fg: chevFg, Bg: rowBg})
+	labelMax := max(1, d.x+d.w-rightW-cx)
 	drawTextAt(scr, cx, d.y, labelMax, truncateText(r.label, labelMax), rowSt)
 
 	rc, idx := *r, d.idx
@@ -520,7 +523,7 @@ func (s *spacesTreeState) drawSpaceRow(scr uv.Screen, d spacesRowDraw, hits *Hit
 		a.panels.clickSidebarItem(panelSpaces, idx)
 		s.activateRow(&rc, a.isMobile())
 	})
-	chevEnd := min(cx, d.x+d.w-countW)
+	chevEnd := min(cx, d.x+d.w-rightW)
 	if chevEnd > chevX {
 		hits.OnClick(uv.Rect(chevX, d.y, chevEnd-chevX, 1), func(_, _ int) {
 			s.cursorKey = rc.key
@@ -541,12 +544,6 @@ func (s *spacesTreeState) drawTabRow(scr uv.Screen, d spacesRowDraw, hits *HitMa
 	}
 	fillRect(scr, uv.Rect(d.x, d.y, d.w, 1), rowSt)
 
-	countW := 0
-	if r.count > 1 {
-		countStr := " " + strconv.Itoa(r.count) + " "
-		countW = ansi.StringWidth(countStr)
-		drawTextAt(scr, d.x+d.w-countW, d.y, countW, countStr, uv.Style{Fg: countFg, Bg: rowBg})
-	}
 	chevX := d.x + 1 + r.depth*2
 	chev, chevFg := "▸ ", countFg
 	if r.expanded {
@@ -555,8 +552,12 @@ func (s *spacesTreeState) drawTabRow(scr uv.Screen, d spacesRowDraw, hits *HitMa
 	if d.isCursor {
 		chevFg = a.theme.FocusOnCursor
 	}
-	cx := chevX + drawTextAt(scr, chevX, d.y, max(0, d.x+d.w-countW-chevX), chev, uv.Style{Fg: chevFg, Bg: rowBg})
-	labelMax := max(1, d.x+d.w-countW-cx)
+	rightW := drawWorkingCountRight(scr, s, &workingCountOpts{
+		rect: uv.Rect(d.x, d.y, d.w, 1), count: r.count, showCount: r.count > 1,
+		working: r.working, labelStartX: chevX + 2, rowBg: rowBg, countFg: countFg,
+	})
+	cx := chevX + drawTextAt(scr, chevX, d.y, max(0, d.x+d.w-rightW-chevX), chev, uv.Style{Fg: chevFg, Bg: rowBg})
+	labelMax := max(1, d.x+d.w-rightW-cx)
 	drawTextAt(scr, cx, d.y, labelMax, truncateText(r.label, labelMax), rowSt)
 
 	rc, idx := *r, d.idx
@@ -565,7 +566,7 @@ func (s *spacesTreeState) drawTabRow(scr uv.Screen, d spacesRowDraw, hits *HitMa
 		a.panels.clickSidebarItem(panelSpaces, idx)
 		s.activateRow(&rc, a.isMobile())
 	})
-	chevEnd := min(cx, d.x+d.w-countW)
+	chevEnd := min(cx, d.x+d.w-rightW)
 	if chevEnd > chevX {
 		hits.OnClick(uv.Rect(chevX, d.y, chevEnd-chevX, 1), func(_, _ int) {
 			s.cursorKey = rc.key

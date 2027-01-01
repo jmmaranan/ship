@@ -78,7 +78,7 @@ func (d *diffReviewState) drawBox(scr uv.Screen, box uv.Rectangle, hits *HitMap)
 	if focused {
 		borderFg = a.pal.Focus
 	}
-	drawRoundedBox(scr, box, uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg}, uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg})
+	drawStyledBox(scr, box, a.cfg.BorderStyle, uv.Style{Fg: borderFg, Bg: a.theme.CanvasBg}, uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg})
 	hits.OnClick(box, func(_, _ int) {
 		a.panels.focusPanel(panelDiffViewer)
 		a.loop.markFrameDirty()
@@ -137,7 +137,7 @@ func (d *diffReviewState) drawHeader(scr uv.Screen, hdr uv.Rectangle, focused bo
 			useCompactBack = true
 		}
 		if x+bw < maxX {
-			drawTextAt(scr, x, y, bw, backLbl, uv.Style{Fg: contrastInk(a.pal.Focus), Bg: a.pal.Focus, Attrs: uv.AttrBold})
+			drawTextAt(scr, x, y, bw, backLbl, uv.Style{Fg: modePillFg(a.pal.Focus), Bg: a.pal.Focus, Attrs: uv.AttrBold})
 			hits.OnClick(uv.Rect(x, y, bw, 1), func(_, _ int) { d.close() })
 			x += bw + 1
 		}
@@ -150,7 +150,7 @@ func (d *diffReviewState) drawHeader(scr uv.Screen, hdr uv.Rectangle, focused bo
 	}
 	titleFg := a.pal.Text
 	if focused {
-		titleFg = a.pal.Focus
+		titleFg = focusTextFg(a.pal.Focus, a.theme.CanvasBg, a.pal.Text)
 	}
 	titleMax := max(1, avail-rightW)
 	drawTextAt(scr, x, y, titleMax, truncateText(title, titleMax), uv.Style{Fg: titleFg, Bg: a.theme.CanvasBg, Attrs: uv.AttrBold})
@@ -186,7 +186,7 @@ func (d *diffReviewState) drawHeaderPills(scr uv.Screen, pills []viewerPill, rx,
 		fg := ensureContrast(a.pal.Subtext, bg, a.pal.Text, contrastInk(bg), minInactiveContrast)
 		if p.active {
 			bg = a.pal.Focus
-			fg = contrastInk(bg)
+			fg = modePillFg(bg)
 		}
 		drawTextAt(scr, rx, y, pw, p.label, uv.Style{Fg: fg, Bg: bg, Attrs: uv.AttrBold})
 		if p.onClick != nil {

@@ -81,12 +81,21 @@ func (a *App) ReloadConfig(cfg ship.Config, pal ship.Palette) {
 
 func (a *App) applyConfig(cfg *ship.Config, pal *ship.Palette) {
 	prevMouse := a.cfg.Mouse
+	prevDrawerW := a.cfg.DrawerWidth
 	a.cfg = *cfg
+	if cfg.DrawerWidth > 0 && cfg.DrawerWidth != prevDrawerW {
+		a.panels.drawerWidth = max(20, min(56, cfg.DrawerWidth))
+	}
 	if a.isMobile() {
 		a.input.resizeMode = false
 	}
-	a.pal = *pal
-	a.theme = deriveTheme(&a.pal)
+	p := *pal
+	baseFocus := p.Focus
+	applyFocusColorOverride(&p, cfg.FocusColor)
+	a.pal = p
+	th := deriveTheme(&a.pal)
+	th.BaseFocus = baseFocus
+	a.theme = th
 	a.input.keymap = compileKeymap(cfg.PrefixKey, cfg.Keybinds)
 	a.comp.gfx.setEnabled(cfg.KittyGraphics)
 	gfxOn := cfg.KittyGraphics && a.comp.gfx.isConfirmed()
@@ -177,7 +186,11 @@ func (a *App) showToastNow(msg string, isError bool) {
 	if isError {
 		a.activity.recordErrorFromToast(msg)
 	}
-	a.timers.armToast()
+	dur := toastDuration
+	if a.cfg.ToastDurationMs > 0 {
+		dur = time.Duration(a.cfg.ToastDurationMs) * time.Millisecond
+	}
+	a.timers.armToast(dur)
 	a.loop.markFrameDirty()
 }
 

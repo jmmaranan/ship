@@ -128,6 +128,12 @@ pill_style = "tonal"         # "tonal", "nerd", or "plain"
 confirm_close = "smart"      # "smart", "always", or "never" (008)
 notifications = "auto"       # "auto", "osc", "desktop", or "off" (009)
 bell_on_alert = false        # emit BEL on alert notifications (009)
+border_style = "rounded"     # "rounded", "square", or "none" (010)
+focus_color = "theme"        # "theme", "accent", preset name, or "#rrggbb" (010)
+show_tab_bar = true          # show top workspace tab bar (010)
+drawer_width = 28            # clamped to [20, 56] (010)
+toast_duration_ms = 3000     # clamped to [1000, 15000] (010)
+keep_terminals = false       # set RunRequest.Keep on new spawns (010)
 status_bar = true            # 1-row contextual bottom status bar
 
 [[keybinds]]

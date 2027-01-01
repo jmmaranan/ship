@@ -42,7 +42,7 @@ The top border row (`card.Min.Y`) embeds left and right insets separated by hori
 
 ### 2.2 Icon, Program Detection & Name Resolution (`tui/programs.go`, `tui/panes.go`)
 - **Icon selection (`resolvePaneCardMeta`):**
-  - When the terminal is exited (`!IsLive()`), lost (`IsLost()`), or in an active triage state (`working`, `blocked`, `error`), the card displays the triage glyph (`×`, `?`, spinner `⠋..⠏`, `!`) and triage color via `triageGlyphFor(&term, false)`.
+  - When the terminal is exited (`!IsLive()`), lost (`IsLost()`), or in an active triage state (`working`, `blocked`, `error`), the card displays the triage glyph (`×`, `?`, spinner `⠖⠒⠲⠰⠴⠤⠦⠆`, `!`) and triage color via `triageGlyphFor(&term, false)`.
   - Otherwise, `detectProgram` resolves the icon according to `cfg.IconStyle` (`unicode`, `nerd`, or `off`). Shell icons render in `theme.GreenOnSubtle` on the card frame; other programs use their brand color (`claude` `✦`/`\uf0e7` `Focus`, `agy` `◈`/`\uf135` `Accent`, `codex` `⬢`/`\uf121` `Green`, `gemini` `❖`/`\uf005` `GeminiColor`, other agents `◉`/`\uf544` `Blue`, editors `✎`/`\ue62b` `Green`, git tools `⎇`/`\ue702` `Focus`, shells `❯`/`\uf120`, generic CLI `▪`/`\uf489`).
   - Program classification priority: `Template` (non-shell) → `Foreground` process (OSC window title hints consulted **only** for runtime wrappers `node`/`bun`/`deno`/`python`/`python3`/`ruby`) → `Argv[0]` → `DisplayName()`. `matchHint` strips path/host tokens containing `/`, `\`, `~`, `@`, `:/`, or `:~` before whole-token matching.
 - **Display name priority:**

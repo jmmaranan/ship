@@ -8,7 +8,7 @@ import (
 	"github.com/jmmaranan/ship"
 )
 
-var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+var spinnerFrames = []string{"⠖", "⠒", "⠲", "⠰", "⠴", "⠤", "⠦", "⠆"}
 
 type uvColor = interface{ RGBA() (r, g, b, a uint32) }
 
@@ -322,7 +322,7 @@ func (p *panelState) drawSpacesHeader(
 	hdrFg := a.pal.Text
 	countFg := a.theme.RailMuted
 	if focused {
-		hdrFg = a.pal.Focus
+		hdrFg = focusTextFg(a.pal.Focus, a.theme.RailBg, a.pal.Text)
 		countFg = a.pal.Subtext
 	}
 	mobile := a.isMobile()

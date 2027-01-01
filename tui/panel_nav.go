@@ -43,10 +43,14 @@ type panelState struct {
 }
 
 func newPanelState(app *App) panelState {
+	dw := defaultDrawerWidth
+	if app != nil && app.cfg.DrawerWidth > 0 {
+		dw = max(20, min(56, app.cfg.DrawerWidth))
+	}
 	return panelState{
 		app:                app,
 		herdGroupCollapsed: make(map[string]bool),
-		drawerWidth:        defaultDrawerWidth,
+		drawerWidth:        dw,
 		spaces:             newSpacesTreeState(app),
 		drawer:             newDrawerState(app),
 	}

@@ -80,9 +80,13 @@ func computeLayoutWithViewer(
 		return out
 	}
 	if !viewerOpen || !drawerOpen {
-		return computeBentoLayout(full, cfg.SidebarVisible, cfg.SidebarWidth, drawerOpen, drawerWidth, cfg.StatusBar)
+		out := computeBentoLayout(full, cfg.SidebarVisible, cfg.SidebarWidth, drawerOpen, drawerWidth, cfg.StatusBar)
+		hideTabBarIfDisabled(&out, cfg.ShowTabBar)
+		return out
 	}
-	return computeViewerDesktopOrTablet(full, cfg, drawerWidth)
+	out := computeViewerDesktopOrTablet(full, cfg, drawerWidth)
+	hideTabBarIfDisabled(&out, cfg.ShowTabBar)
+	return out
 }
 
 func computeViewerDesktopOrTablet(full uv.Rectangle, cfg *ship.Config, drawerWidth int) bentoLayout {
@@ -161,7 +165,16 @@ func computeResponsiveLayout(
 	}
 	out.tabBar = uv.Rect(full.Min.X, full.Min.Y, full.Dx(), min(tabH, bodyH))
 	out.panes = uv.Rect(full.Min.X, full.Min.Y+out.tabBar.Dy(), full.Dx(), max(0, bodyH-out.tabBar.Dy()))
+	hideTabBarIfDisabled(&out, cfg.ShowTabBar)
 	return out
+}
+
+func hideTabBarIfDisabled(out *bentoLayout, showTabBar bool) {
+	if showTabBar || out.tabBar.Empty() {
+		return
+	}
+	out.panes = out.panes.Union(out.tabBar)
+	out.tabBar = uv.Rectangle{}
 }
 
 func computeBentoLayout(
@@ -216,21 +229,29 @@ func (a *App) currentBentoLayout() bentoLayout {
 	return computeLayoutWithViewer(full, &a.cfg, a.panels.drawerOpen, a.panels.drawerWidth, viewerOpen)
 }
 
-func drawRoundedBox(scr uv.Screen, area uv.Rectangle, borderSt, fillSt uv.Style) {
-	if area.Dx() < 2 || area.Dy() < 2 {
+func boxCornerGlyphs(borderStyle string) (tl, tr, bl, br string) {
+	if borderStyle == borderStyleSquare {
+		return "┌", "┐", "└", "┘"
+	}
+	return "╭", "╮", "╰", "╯"
+}
+
+func drawStyledBox(scr uv.Screen, area uv.Rectangle, borderStyle string, borderSt, fillSt uv.Style) {
+	if borderStyle == borderStyleNone || area.Dx() < 2 || area.Dy() < 2 {
 		fillRect(scr, area, fillSt)
 		return
 	}
 	fillRect(scr, area, fillSt)
+	tl, tr, bl, br := boxCornerGlyphs(borderStyle)
 	topY, botY := area.Min.Y, area.Max.Y-1
 	leftX, rightX := area.Min.X, area.Max.X-1
 	innerW := area.Dx() - 2
-	drawTextAt(scr, leftX, topY, 1, "╭", borderSt)
+	drawTextAt(scr, leftX, topY, 1, tl, borderSt)
 	drawTextAt(scr, leftX+1, topY, innerW, repeatChar('─', innerW), borderSt)
-	drawTextAt(scr, rightX, topY, 1, "╮", borderSt)
-	drawTextAt(scr, leftX, botY, 1, "╰", borderSt)
+	drawTextAt(scr, rightX, topY, 1, tr, borderSt)
+	drawTextAt(scr, leftX, botY, 1, bl, borderSt)
 	drawTextAt(scr, leftX+1, botY, innerW, repeatChar('─', innerW), borderSt)
-	drawTextAt(scr, rightX, botY, 1, "╯", borderSt)
+	drawTextAt(scr, rightX, botY, 1, br, borderSt)
 	for y := topY + 1; y < botY; y++ {
 		drawTextAt(scr, leftX, y, 1, "│", borderSt)
 		drawTextAt(scr, rightX, y, 1, "│", borderSt)
