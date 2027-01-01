@@ -101,11 +101,15 @@ func TestOptionAR2BentoCardsAndSeamDrags(t *testing.T) {
 	a.comp.drawTabBar(&buf, layout.tabBar, &hits)
 	a.comp.drawPaneLayer(&buf, layout.panes, &hits)
 
-	// Side-by-side 4-sided rounded cards show both names and terminal IDs.
+	// Side-by-side 4-sided rounded cards keep continuous top borders and inward titles.
 	topCardLine := lineText(&buf, layout.panes.Min.Y)
-	for _, want := range []string{"ship-dev", "t1", "ship-cli", "t2", "╮╭"} {
-		if !strings.Contains(topCardLine, want) {
-			t.Fatalf("expected %q on touching card top row: %q", want, topCardLine)
+	if !strings.Contains(topCardLine, "╮╭") {
+		t.Fatalf("expected touching continuous top borders on card top row: %q", topCardLine)
+	}
+	titleCardLine := lineText(&buf, layout.panes.Min.Y+1)
+	for _, want := range []string{"ship-dev", "t1", "ship-cli", "t2"} {
+		if !strings.Contains(titleCardLine, want) {
+			t.Fatalf("expected %q on inward card title row: %q", want, titleCardLine)
 		}
 	}
 

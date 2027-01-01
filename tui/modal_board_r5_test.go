@@ -63,45 +63,45 @@ func TestBoardR5MobileOneActiveInvariantShellAlertAndHighlightSpan(t *testing.T)
 		{Address: "t2", State: "live", Cwd: "/tmp", Argv: []string{"agy"}},
 	})
 	a.comp.renderFrame()
-	if bar := drawnRowSlice(a, 23, 0, 60); strings.Contains(bar, "!") {
+	if bar := drawnRowSlice(a, 22, 0, 60); strings.Contains(bar, "!") {
 		t.Fatalf("blocked plain shell leaked alert onto [AGENTS]: %q", bar)
 	}
 
 	// FILES -> tap AGENTS -> ONLY [AGENTS] active; 2nd tap AGENTS -> panelNone, 0 active buttons.
-	fx := findColInRow(drawnRowSlice(a, 23, 0, 60), "FILES")
-	ax := findColInRow(drawnRowSlice(a, 23, 0, 60), "AGENTS")
-	sx := findColInRow(drawnRowSlice(a, 23, 0, 60), "SEARCH")
-	spx := findColInRow(drawnRowSlice(a, 23, 0, 60), "SPACES")
-	tapAt(a, fx+1, 23)
+	fx := findColInRow(drawnRowSlice(a, 22, 0, 60), "FILES")
+	ax := findColInRow(drawnRowSlice(a, 22, 0, 60), "AGENTS")
+	sx := findColInRow(drawnRowSlice(a, 22, 0, 60), "SEARCH")
+	spx := findColInRow(drawnRowSlice(a, 22, 0, 60), "SPACES")
+	tapAt(a, fx+1, 22)
 	if a.panels.focus != panelFiles {
 		t.Fatalf("expected panelFiles, got %v", a.panels.focus)
 	}
-	tapAt(a, ax+1, 23)
+	tapAt(a, ax+1, 22)
 	a.comp.renderFrame()
 	assertSingleActiveMobileBtn(t, a, panelHerd)
 	assertMobileRoundedFrameAndHighlight(t, a)
-	tapAt(a, ax+1, 23)
+	tapAt(a, ax+1, 22)
 	if a.input.hasBoardModal() || a.panels.focus != panelNone {
 		t.Fatalf("2nd [AGENTS] tap did not return to terminal pane: board=%v focus=%v", a.input.hasBoardModal(), a.panels.focus)
 	}
 
 	// FILES -> tap AGENTS -> tap FILES -> closes Board and focuses FILES.
-	tapAt(a, fx+1, 23)
-	tapAt(a, ax+1, 23)
-	tapAt(a, fx+1, 23)
+	tapAt(a, fx+1, 22)
+	tapAt(a, ax+1, 22)
+	tapAt(a, fx+1, 22)
 	if a.input.hasBoardModal() || a.panels.focus != panelFiles {
 		t.Fatalf("FILES->AGENTS->FILES failed: board=%v focus=%v", a.input.hasBoardModal(), a.panels.focus)
 	}
 
 	// SPACES -> tap SEARCH -> ONLY [SEARCH] active; 2nd tap SEARCH -> panelNone.
-	tapAt(a, spx+1, 23)
-	tapAt(a, sx+1, 23)
+	tapAt(a, spx+1, 22)
+	tapAt(a, sx+1, 22)
 	a.comp.renderFrame()
 	assertSingleActiveMobileBtn(t, a, panelNone)
 	if top := drawnRowSlice(a, 0, 0, 60); !strings.HasPrefix(top, "╭") || !strings.HasSuffix(top, "╮") {
 		t.Fatalf("mobile hubModal missing rounded border: %q", top)
 	}
-	tapAt(a, sx+1, 23)
+	tapAt(a, sx+1, 22)
 	if a.input.hasHubModal() || a.panels.focus != panelNone {
 		t.Fatalf("2nd [SEARCH] tap did not return to terminal pane: hub=%v focus=%v", a.input.hasHubModal(), a.panels.focus)
 	}
@@ -129,7 +129,7 @@ func assertMobileRoundedFrameAndHighlight(t *testing.T, a *App) {
 	if top := drawnRowSlice(a, 0, 0, 60); !strings.HasPrefix(top, "╭") || !strings.HasSuffix(top, "╮") {
 		t.Fatalf("mobile boardModal missing rounded top border: %q", top)
 	}
-	if bot := drawnRowSlice(a, 22, 0, 60); !strings.HasPrefix(bot, "╰") || !strings.HasSuffix(bot, "╯") {
+	if bot := drawnRowSlice(a, 21, 0, 60); !strings.HasPrefix(bot, "╰") || !strings.HasSuffix(bot, "╯") {
 		t.Fatalf("mobile boardModal missing rounded bottom border: %q", bot)
 	}
 	mp := modalTextStyles(&a.pal, &a.theme)
@@ -150,7 +150,7 @@ func assertMobileRoundedFrameAndHighlight(t *testing.T, a *App) {
 	// Expand IDLE ('4') and move down ('j') to selected card row; assert aligned highlight span.
 	pressAndDraw(a, uv.KeyPressEvent{Code: '4', Text: "4"})
 	pressAndDraw(a, uv.KeyPressEvent{Code: 'j', Text: "j"})
-	cardY := findRowContaining(a, 22, "t2")
+	cardY := findRowContaining(a, 21, "t2")
 	if cardY < 0 {
 		t.Fatalf("missing expanded mobile card t2:\n%s", dumpScreen(a.comp.scr))
 	}

@@ -150,9 +150,9 @@ func computeResponsiveLayout(
 	var out bentoLayout
 	out.mobile = true
 	bodyMaxY := full.Max.Y
-	if full.Dy() >= minMobileMenuRows {
-		bodyMaxY = full.Max.Y - 1
-		out.bottom = uv.Rect(full.Min.X, bodyMaxY, full.Dx(), 1)
+	if botH := mobileBottomBarHeight(full.Dy()); botH > 0 {
+		bodyMaxY = full.Max.Y - botH
+		out.bottom = uv.Rect(full.Min.X, bodyMaxY, full.Dx(), botH)
 	}
 	bodyH := max(0, bodyMaxY-full.Min.Y)
 	if bodyH == 0 {
@@ -388,6 +388,9 @@ func (c *outerCompositor) drawToast(scr uv.Screen, full, bottom uv.Rectangle, hi
 	y := full.Max.Y - 1
 	if !bottom.Empty() {
 		y = bottom.Min.Y
+		if a.isMobile() && bottom.Min.Y > full.Min.Y {
+			y = bottom.Min.Y - 1
+		}
 	}
 	bg := a.pal.SurfaceHi
 	barFg := a.pal.Accent

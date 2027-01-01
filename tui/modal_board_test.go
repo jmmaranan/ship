@@ -279,9 +279,9 @@ func TestBoardMobileAccordionTinyScreenAndDismiss(t *testing.T) {
 	if !bm.expanded[boardBlocked] || !bm.expanded[boardWorking] || bm.expanded[boardDone] || bm.expanded[boardIdle] {
 		t.Fatalf("unexpected default mobile accordion expand state: %+v", bm.expanded)
 	}
-	// Rounded bottom border above mobile bottom bar (y=22).
-	if bot := drawnRowSlice(a, 22, 0, 60); !strings.HasPrefix(bot, "╰") || !strings.HasSuffix(bot, "╯") {
-		t.Fatalf("mobile Board bottom border at y=22 missing: %q", bot)
+	// Rounded bottom border above 2-row mobile bottom bar (y=21).
+	if bot := drawnRowSlice(a, 21, 0, 60); !strings.HasPrefix(bot, "╰") || !strings.HasSuffix(bot, "╯") {
+		t.Fatalf("mobile Board bottom border at y=21 missing: %q", bot)
 	}
 	// Jump 3 expands DONE and moves cursor to DONE header; Space collapses it.
 	a.input.handleKeyPress(uv.KeyPressEvent{Code: '3', Text: "3"})
@@ -310,9 +310,9 @@ func TestBoardMobileAccordionTinyScreenAndDismiss(t *testing.T) {
 	a.comp.width, a.comp.height = 60, 24
 	a.comp.scr.Resize(60, 24)
 	a.comp.renderFrame()
-	fx := findColInRow(drawnRowSlice(a, 23, 0, 60), "FILES")
-	a.input.handleMouseClick(uv.MouseClickEvent{X: fx + 1, Y: 23, Button: uv.MouseLeft})
-	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: fx + 1, Y: 23, Button: uv.MouseLeft})
+	fx := findColInRow(drawnRowSlice(a, 22, 0, 60), "FILES")
+	a.input.handleMouseClick(uv.MouseClickEvent{X: fx + 1, Y: 22, Button: uv.MouseLeft})
+	a.input.handleMouseRelease(uv.MouseReleaseEvent{X: fx + 1, Y: 22, Button: uv.MouseLeft})
 	if len(a.input.modals) != 0 || a.panels.focus != panelFiles {
 		t.Fatalf("mobile bar tap over Board: modals=%d focus=%v", len(a.input.modals), a.panels.focus)
 	}

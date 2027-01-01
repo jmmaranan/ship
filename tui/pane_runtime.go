@@ -725,7 +725,8 @@ func (a *App) desiredPaneSize(addr string) (cols, rows int) {
 				return max(1, inner.Dx()), max(1, inner.Dy())
 			}
 		}
-		return max(1, paneArea.Dx()-2), max(1, paneArea.Dy()-2)
+		_, inner := paneCardInner(paneArea, false)
+		return max(1, inner.Dx()), max(1, inner.Dy())
 	}
 	tiles, _ := a.session.SolveActiveTabSeam(toShipRect(paneArea))
 	_, stackHeaders := buildStackGroups(tiles)
@@ -735,7 +736,8 @@ func (a *App) desiredPaneSize(addr string) (cols, rows int) {
 			return max(1, inner.Dx()), max(1, inner.Dy())
 		}
 	}
-	return max(1, paneArea.Dx()-2), max(1, paneArea.Dy()-2)
+	_, inner := paneCardInner(paneArea, false)
+	return max(1, inner.Dx()), max(1, inner.Dy())
 }
 
 func safeUint16(v int) uint16 {

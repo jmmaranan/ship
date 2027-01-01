@@ -288,22 +288,12 @@ type boardColCtrl struct {
 	cardH    int
 }
 
-type boardMobileCtrl struct {
-	area    uv.Rectangle
-	content uv.Rectangle
-	vscroll uv.Rectangle
-	hasBar  bool
-	acc     []boardAccRow
-	rowH    int
-}
-
 type boardDragSpec struct {
 	rect        uv.Rectangle
 	startY      int
 	startScroll int
 	rowH        int
 	bucket      boardBucket
-	target      *boardAccRow
 	addr        string
 	onScroll    func(int)
 }
@@ -466,158 +456,6 @@ func (m *boardModal) drawCardMetaRows(scr uv.Screen, r uv.Rectangle, c *boardCar
 	if r.Dy() >= 3 && showStatus && c.statusText != "" {
 		drawTextAt(scr, x, r.Min.Y+2, max(1, maxX-x), truncateText(c.statusText, max(1, maxX-x)), st)
 	}
-}
-
-func (m *boardModal) drawMobileAccordion(scr uv.Screen, area uv.Rectangle, mp *modalPalette, hits *HitMap) {
-	acc := m.accordionRows()
-	rowH := 1
-	if area.Dy() >= 10 {
-		rowH = 2
-	}
-	visible := max(1, area.Dy()/rowH)
-	m.accVisible = visible
-	content, vscroll, hasBar := splitModalListRect(area, len(acc), visible)
-	m.accScroll = clampListScroll(m.accCursor, m.accScroll, len(acc), visible)
-
-	for slot := range visible {
-		idx := m.accScroll + slot
-		if idx >= len(acc) {
-			break
-		}
-		y := area.Min.Y + slot*rowH
-		if y >= area.Max.Y {
-			break
-		}
-		sel := idx == m.accCursor
-		if acc[idx].isHeader {
-			m.drawAccordionHeader(scr, uv.Rect(content.Min.X, y, content.Dx(), 1), acc[idx].bucket, sel, mp)
-		} else if acc[idx].cardIdx < len(m.buckets[acc[idx].bucket]) {
-			ch := min(rowH, area.Max.Y-y)
-			m.drawCard(scr, uv.Rect(content.Min.X, y, content.Dx(), ch), &m.buckets[acc[idx].bucket][acc[idx].cardIdx], sel, mp)
-		}
-	}
-	m.registerMobileControls(scr, &boardMobileCtrl{
-		area: area, content: content, vscroll: vscroll, hasBar: hasBar, acc: acc, rowH: rowH,
-	}, mp, hits)
-}
-
-func (m *boardModal) drawAccordionHeader(scr uv.Screen, r uv.Rectangle, b boardBucket, sel bool, mp *modalPalette) {
-	pole := m.inkPole()
-	bg := fillBoardRow(scr, r, sel, mp, true)
-	tFg := ensureContrast(mp.primaryFg, bg, mp.primaryFg, pole, minModalTextContrast)
-	if sel {
-		tFg = ensureContrast(mp.cursorFg, bg, mp.cursorFg, pole, minModalTextContrast)
-	}
-	chev := "▸ "
-	if m.expanded[b] || (m.filter.text != "" && len(m.buckets[b]) > 0) {
-		chev = "▾ "
-	}
-	glyph, title := boardBucketMeta(b)
-	gFg := m.bucketAccent(b, bg, mp)
-	cFg := ensureContrast(mp.mutedFg, bg, tFg, pole, minModalMutedContrast)
-	cx := r.Min.X + 1
-	cx += drawTextAt(scr, cx, r.Min.Y, max(0, r.Max.X-cx), chev, uv.Style{Fg: tFg, Bg: bg})
-	cx += drawTextAt(scr, cx, r.Min.Y, max(0, r.Max.X-cx), glyph+" ", uv.Style{Fg: gFg, Bg: bg, Attrs: uv.AttrBold})
-	cx += drawTextAt(scr, cx, r.Min.Y, max(0, r.Max.X-cx), title, uv.Style{Fg: tFg, Bg: bg, Attrs: uv.AttrBold})
-	drawTextAt(scr, cx, r.Min.Y, max(0, r.Max.X-cx), fmt.Sprintf(" (%d)", len(m.buckets[b])), uv.Style{Fg: cFg, Bg: bg})
-}
-
-func (m *boardModal) registerMobileControls(scr uv.Screen, c *boardMobileCtrl, mp *modalPalette, hits *HitMap) {
-	acc, rowH := c.acc, max(1, c.rowH)
-	onScroll := func(next int) {
-		m.accScroll = next
-		cur := m.accordionRows()
-		m.accCursor = modalListScrollCursor(m.accCursor, next, len(cur), m.accVisible)
-		m.syncSelectedFromAcc(cur)
-	}
-	type drawnMobSlot struct {
-		target *boardAccRow
-		addr   string
-	}
-	drawnSlots := make([]drawnMobSlot, m.accVisible)
-	for slot := range m.accVisible {
-		idx := m.accScroll + slot
-		if idx < 0 || idx >= len(acc) {
-			break
-		}
-		cp := acc[idx]
-		ds := drawnMobSlot{target: &cp}
-		if !cp.isHeader && cp.cardIdx < len(m.buckets[cp.bucket]) {
-			ds.addr = m.buckets[cp.bucket][cp.cardIdx].addr
-		}
-		drawnSlots[slot] = ds
-	}
-	if hits != nil && !c.content.Empty() {
-		rect := c.content
-		hits.OnDrag(rect, func(_, sy int) (onMove, onEnd func(x, y int)) {
-			startScroll := m.accScroll
-			slot := (sy - rect.Min.Y) / rowH
-			var target *boardAccRow
-			var addr string
-			if slot >= 0 && slot < len(drawnSlots) {
-				target = drawnSlots[slot].target
-				addr = drawnSlots[slot].addr
-			}
-			return m.makeMobileDragHandlers(&boardDragSpec{
-				rect: rect, startY: sy, startScroll: startScroll,
-				rowH: rowH, target: target, addr: addr, onScroll: onScroll,
-			})
-		})
-	}
-	if c.hasBar {
-		drawModalVScroll(scr, hits, mp, &modalVScrollSpec{
-			rect: c.vscroll, scroll: m.accScroll, total: len(acc), visible: m.accVisible,
-			onScroll: onScroll, onRedraw: m.app.loop.markFrameDirty,
-		})
-	}
-	if hits != nil {
-		hits.OnWheel(c.area, func(_, _, delta int) {
-			cur := m.accordionRows()
-			if delta > 0 {
-				m.accCursor = max(0, m.accCursor-1)
-			} else {
-				m.accCursor = min(max(0, len(cur)-1), m.accCursor+1)
-			}
-			m.syncSelectedFromAcc(cur)
-			m.app.loop.markFrameDirty()
-		})
-	}
-}
-
-func (m *boardModal) makeMobileDragHandlers(sp *boardDragSpec) (onMove, onEnd func(int, int)) {
-	dragged := false
-	onMove = func(_, my int) {
-		if my == sp.startY && !dragged {
-			return
-		}
-		dragged = true
-		maxScroll := max(0, len(m.accordionRows())-m.accVisible)
-		sp.onScroll(max(0, min(maxScroll, sp.startScroll+(sp.startY-my)/sp.rowH)))
-		m.app.loop.markFrameDirty()
-	}
-	onEnd = func(ex, ey int) {
-		if dragged || sp.target == nil || !uv.Pos(ex, ey).In(sp.rect) {
-			return
-		}
-		if sp.target.isHeader {
-			m.expanded[sp.target.bucket] = !m.expanded[sp.target.bucket]
-			m.selectedAddr = ""
-			m.selectedHeader = int(sp.target.bucket)
-			m.hasSelected = true
-			m.app.loop.markFrameDirty()
-			return
-		}
-		if sp.addr != "" {
-			term, live := m.app.session.Terminal(sp.addr)
-			if !live || !term.IsLive() {
-				return
-			}
-			if _, _, ok := m.findCardAddr(sp.addr); ok {
-				m.focusCardAndClose(sp.addr)
-			}
-		}
-	}
-	return onMove, onEnd
 }
 
 func (m *boardModal) focusCardAndClose(addr string) {

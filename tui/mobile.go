@@ -16,10 +16,22 @@ const (
 	layoutModeDesktop = "desktop"
 	layoutModeMobile  = "mobile"
 
-	mobileBreakpointCols = 80
-	minMobileMenuRows    = 5
-	minInactiveContrast  = 3.0
+	mobileBreakpointCols    = 80
+	minMobileMenuRows       = 5
+	minMobileMenuSpacerRows = 14
+	minInactiveContrast     = 3.0
 )
+
+func mobileBottomBarHeight(fullH int) int {
+	switch {
+	case fullH >= minMobileMenuSpacerRows:
+		return 2
+	case fullH >= minMobileMenuRows:
+		return 1
+	default:
+		return 0
+	}
+}
 
 type mobileMenuItem struct {
 	id         panelID
@@ -157,7 +169,7 @@ func (p *panelState) handleMobileMenuTap(target panelID) {
 		p.resetToTerminalPane()
 		a.input.openHubModal(hubTabSearch)
 	default:
-		hadModal := a.input.hasBoardModal() || a.input.hasHubModal()
+		hadModal := len(a.input.modals) > 0
 		a.input.dismissNonHubModals()
 		a.input.popModalNow(modalHubID)
 		if hadModal {
@@ -467,7 +479,7 @@ func (c *outerCompositor) drawMobileMenuBar(scr uv.Screen, area uv.Rectangle, hi
 		drawTextAt(scr, x, y, w, truncateText(b.label, w), st)
 
 		target := b.id
-		hits.OnClick(btnRect, func(_, _ int) {
+		hits.OnClick(uv.Rect(x, y, w, area.Dy()), func(_, _ int) {
 			a.panels.handleMobileMenuTap(target)
 		})
 		x += w + gap

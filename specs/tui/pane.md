@@ -7,11 +7,12 @@ Canonical visual, layout, interaction, graphics, and input specification for ter
 ## 1. Bento Card Chrome & Focus States
 
 ### 1.1 Card Geometry & Degradation (`paneCardInner`)
-- Every visible terminal tile renders inside a rounded Bento card (`╭─╮│╰─╯`, `drawRoundedBox`) on `theme.CanvasBg`.
-- **Standard card (`card.Dx() >= 4 && card.Dy() >= 3`):**
-  - The 1-cell border frames the card; the blitted terminal body occupies `inner = Rect(card.Min.X + 1, card.Min.Y + 1, card.Dx() - 2, card.Dy() - 2)`.
-- **Tiny tile fallback (`card.Dx() < 4 || card.Dy() < 3`):**
-  - Skip the rounded border and map `inner = card` so output remains visible without panicking.
+- Every visible terminal tile renders inside a styled Bento card (`drawStyledBox`, honoring `cfg.BorderStyle`: `rounded` `╭─╮│╰─╯`, `square` `┌─┐│└─┘`, or `none`) on `theme.CanvasBg`.
+- `paneCardInner` is invariant across `cfg.BorderStyle` and enforces 4 height tiers inside `card`:
+  - **`card.Dx() < 4 || card.Dy() < 3` (borderless fallback):** Skip borders and map `inner = card` so output remains visible without panicking.
+  - **`card.Dy() == 3`:** Top border (`Min.Y`) and bottom border (`Max.Y-1`); no title bar, no spacer; `inner = Rect(Min.X + 1, Min.Y + 1, Dx - 2, 1)`.
+  - **`card.Dy() == 4 || card.Dy() == 5`:** Top border (`Min.Y`), inward title bar (`Min.Y + 1`), bottom border (`Max.Y-1`); no spacer; `inner = Rect(Min.X + 1, Min.Y + 2, Dx - 2, Dy - 3)`.
+  - **`card.Dy() >= 6` (standard):** Top border (`Min.Y`), inward title bar (`Min.Y + 1`), 1-row `CanvasBg` spacer (`Min.Y + 2`), bottom border (`Max.Y-1`); `inner = Rect(Min.X + 1, Min.Y + 3, Dx - 2, Dy - 4)`.
 - **Stack header inset:** When a tile is top-aligned inside a `>= 2`-member `NodeStack` (`hasStackHeader && tile.Dy() >= 2`), row `tile.Min.Y` is claimed by the stack bar and the card starts at `tile.Min.Y + 1` (`Dy - 1`).
 - **Empty tab placeholder:** When `solvePaneLayer` yields zero tiles, center the muted prompt `"No active pane. Press prefix+c to open a tab or prefix+shift+n for a space."` in `pal.Muted` on `theme.CanvasBg`.
 
@@ -29,16 +30,17 @@ Canonical visual, layout, interaction, graphics, and input specification for ter
 
 ## 2. Card Top Header, Badges & Banners
 
-### 2.1 Top Header Layout (`drawPaneCardFrame`)
-The top border row (`card.Min.Y`) embeds left and right insets separated by horizontal border strokes (`─`):
+### 2.1 Inward Title Bar Layout (`drawPaneCardFrame`)
+The top border row (`card.Min.Y`) stays **continuous** with no embedded labels. When `card.Dx() >= 4 && card.Dy() >= 4`, the title bar renders inward on `titleY := card.Min.Y + 1` inside `[card.Min.X + 2 .. card.Max.X - 2)` on `theme.CanvasBg` with single-space separators (no `─` strokes):
 
-- **Top-left inset (`╭─ <icon> ─ <name> `, starting at `card.Min.X + 2`):**
-  - Leading space, optional program/triage icon (`meta.icon`) followed by `" ─ "` when `x + 3 < rightLimit`, display name truncated to `max(0, rightLimit - x - 1)`, and a trailing space if space remains.
+- **Left inset (starting at `card.Min.X + 2`):**
+  - Optional program/triage icon (`meta.icon`) followed by a single space `" "` when `x + 2 < rightLimit`, then display name truncated to `max(0, rightLimit - x)`.
   - Name style: bold `pal.Text` when focused; regular `pal.Subtext` when inactive.
-- **Top-right address inset (` <addr> ─╮`):**
-  - Truncated to `max(1, card.Dx() / 3)` and drawn only when `addrX > card.Min.X + 4`.
-  - Address style: bold `borderFg` when focused; `theme.CanvasMuted` when inactive.
-- **Click target:** Clicking anywhere on the card top row (`card.Min.X .. card.Max.X, topY`) clears `panels.focus = panelNone` and focuses `nodeID`.
+- **Right-aligned address (`<addr>`):**
+  - Truncated to `max(1, card.Dx() / 3)`, anchored flush at `railMaxX = card.Max.X - 2`, drawn only when `addrX > card.Min.X + 3`.
+  - Address style: bold `focusTextFg(borderFg, theme.CanvasBg, pal.Text)` (`>= 4.5:1`) when focused; `theme.CanvasMuted` when inactive.
+- **Spacer row (`card.Min.Y + 2`, when `card.Dy() >= 6`):** Blank `theme.CanvasBg` row framed by left/right borders separating the title bar from `inner`.
+- **Click target:** Clicking anywhere on the top chrome rows (`card.Min.Y .. inner.Min.Y`, covering top border, inward title bar, and spacer when present) clears `panels.focus = panelNone` and focuses `nodeID`.
 
 ### 2.2 Icon, Program Detection & Name Resolution (`tui/programs.go`, `tui/panes.go`)
 - **Icon selection (`resolvePaneCardMeta`):**
@@ -53,13 +55,13 @@ The top border row (`card.Min.Y`) embeds left and right insets separated by hori
 
 ### 2.3 Inline Header Badges (Right-to-Left Before `<addr>`)
 1. **Mobile Pane Counter (`"1/2"`, `placeMobileBadge`):**
-   - Shown on mobile when the active tab contains `totalPanes > 1`, positioned immediately left of `<addr>` (`cand > card.Min.X + 3`).
-   - Styled in bold `contrastInk(pal.Focus)` on `pal.Focus`.
-   - Hitbox is registered **after** the top-bar click target so tapping it cycles panes (`cycleMobilePane(1)`).
+   - Shown on mobile when the active tab contains `totalPanes > 1`, positioned immediately left of `<addr>` with a 1-column gap (`cand > card.Min.X + 2`) on `titleY := card.Min.Y + 1`.
+   - Styled in bold `modePillFg(pal.Focus)` on `pal.Focus` (`>= 4.5:1`).
+   - Hitbox is registered **after** the header click target so tapping it cycles panes (`cycleMobilePane(1)`).
 2. **Scrollback Badge (`drawScrollBadge`, `paneScrollBadge`):**
    - Renders `" SCROLL +N "` whenever `rt.vt.ScrollOffset() > 0` (on focused or unfocused panes), or `" SCROLL "` when `focused && input.scrollMode` at offset `0`.
-   - Styled in bold `contrastInk(pal.Accent)` on `pal.Accent`, positioned left of the mobile badge (or `<addr>`) whenever `sx > card.Min.X + 3`.
-   - Because it lives directly on the pane card header, scroll state stays visible even when `status_bar = false` or on mobile viewports.
+   - Styled in bold `modePillFg(pal.Accent)` on `pal.Accent` (`>= 4.5:1`), positioned left of the mobile badge (or `<addr>`) with a 1-column gap whenever `sx > card.Min.X + 2`.
+   - Because it lives directly on the pane card title bar, scroll state stays visible even when `status_bar = false` or on mobile viewports.
 
 ### 2.4 Refusal & Recovery Overlays
 - **Self-attach refusal (`rt.isRefused()`):** Renders `"[current ship host terminal — self-attach suppressed]"` vertically centered inside `inner` in `theme.YellowOnSubtle`.

@@ -262,9 +262,9 @@ func TestMobileExclusiveSingleViewAndKittyGraphicsHideRestore(t *testing.T) {
 		a.panels.focusMobilePanel(tc.id)
 		a.comp.renderFrame()
 		body := dumpScreen(a.comp.scr)
-		// Exclude bottom menu bar row when checking exclusive single-view heading.
+		// Exclude bottom menu bar rows when checking exclusive single-view heading.
 		rows := strings.Split(body, "\n")
-		upper := strings.Join(rows[:len(rows)-1], "\n")
+		upper := strings.Join(rows[:len(rows)-mobileBottomBarHeight(len(rows))], "\n")
 		if !strings.Contains(upper, tc.heading) {
 			t.Fatalf("mobile view %v missing heading %q:\n%s", tc.id, tc.heading, upper)
 		}
@@ -329,12 +329,12 @@ func TestMobileSplitProjectionCycleAndDesktopRestore(t *testing.T) {
 
 	a.input.prefixArmed = true
 	a.comp.renderFrame()
-	if row := strings.Split(dumpScreen(a.comp.scr), "\n")[19]; !strings.Contains(row, "PREFIX") {
-		t.Fatalf("expected PREFIX mode bar on mobile bottom row, got %q", row)
+	if row := strings.Split(dumpScreen(a.comp.scr), "\n")[18]; !strings.Contains(row, "PREFIX") {
+		t.Fatalf("expected PREFIX mode bar on mobile bottom bar row, got %q", row)
 	}
 	a.input.prefixArmed = false
 	a.comp.renderFrame()
-	if row := strings.Split(dumpScreen(a.comp.scr), "\n")[19]; !strings.Contains(row, "SEARCH") {
+	if row := strings.Split(dumpScreen(a.comp.scr), "\n")[18]; !strings.Contains(row, "SEARCH") {
 		t.Fatalf("expected mobile menu bar restored after prefix cleared, got %q", row)
 	}
 

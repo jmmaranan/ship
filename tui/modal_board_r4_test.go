@@ -116,26 +116,26 @@ func TestBoardR4MobileAgentsButtonCrossModalAndCapture(t *testing.T) {
 	a.comp.renderFrame()
 
 	// Tap [AGENTS] opens Board and lights [AGENTS] (no alert while open).
-	ax := findColInRow(drawnRowSlice(a, 19, 0, 60), "AGENTS")
+	ax := findColInRow(drawnRowSlice(a, 18, 0, 60), "AGENTS")
 	if ax < 0 {
-		t.Fatalf("missing AGENTS button in mobile bar:\n%s", drawnRowSlice(a, 19, 0, 60))
+		t.Fatalf("missing AGENTS button in mobile bar:\n%s", drawnRowSlice(a, 18, 0, 60))
 	}
-	tapAt(a, ax+1, 19)
+	tapAt(a, ax+1, 18)
 	if !a.input.hasBoardModal() {
 		t.Fatal("[AGENTS] tap did not open Board")
 	}
 	a.comp.renderFrame()
-	barOpen := drawnRowSlice(a, 19, 0, 60)
+	barOpen := drawnRowSlice(a, 18, 0, 60)
 	if strings.Contains(barOpen, "!1") {
 		t.Fatalf("expected !1 hidden while Board open: %q", barOpen)
 	}
 	// Verify [AGENTS] cell is rendered with active Focus background.
-	c := a.comp.scr.CellAt(ax+1, 19)
+	c := a.comp.scr.CellAt(ax+1, 18)
 	if c == nil || c.Style.Bg != a.pal.Focus {
 		t.Fatalf("[AGENTS] button not highlighted active while Board open: cell=%+v", c)
 	}
 	// 2nd tap closes Board.
-	tapAt(a, ax+1, 19)
+	tapAt(a, ax+1, 18)
 	if a.input.hasBoardModal() {
 		t.Fatal("2nd [AGENTS] tap did not close Board")
 	}
@@ -148,7 +148,7 @@ func TestBoardR4MobileAgentsButtonCrossModalAndCapture(t *testing.T) {
 	h := a.input.modals[0].modal.(*hubModal)
 	h.keybinds.capturing = true
 	a.comp.renderFrame()
-	tapAt(a, ax+1, 19)
+	tapAt(a, ax+1, 18)
 	if !a.input.hasHubModal() || a.input.hasBoardModal() || !h.isCapturing() {
 		t.Fatal("capture guard failed on [AGENTS] tap")
 	}
@@ -159,26 +159,26 @@ func assertAgentsCrossModalSwitch(t *testing.T, a *App, ax int) {
 	t.Helper()
 	a.input.openBoardModal()
 	a.comp.renderFrame()
-	sx := findColInRow(drawnRowSlice(a, 19, 0, 60), "SEARCH")
-	tapAt(a, sx+1, 19)
+	sx := findColInRow(drawnRowSlice(a, 18, 0, 60), "SEARCH")
+	tapAt(a, sx+1, 18)
 	if a.input.hasBoardModal() || !a.input.hasHubModal() {
 		t.Fatalf("[SEARCH] over Board failed: board=%v hub=%v", a.input.hasBoardModal(), a.input.hasHubModal())
 	}
 	// [AGENTS] over Search closes Hub and opens Board.
-	tapAt(a, ax+1, 19)
+	tapAt(a, ax+1, 18)
 	if a.input.hasHubModal() || !a.input.hasBoardModal() {
 		t.Fatalf("[AGENTS] over Search failed: hub=%v board=%v", a.input.hasHubModal(), a.input.hasBoardModal())
 	}
 	// [FILES] over Board closes Board and focuses FILES.
-	fx := findColInRow(drawnRowSlice(a, 19, 0, 60), "FILES")
-	tapAt(a, fx+1, 19)
+	fx := findColInRow(drawnRowSlice(a, 18, 0, 60), "FILES")
+	tapAt(a, fx+1, 18)
 	if a.input.hasBoardModal() || a.panels.focus != panelFiles {
 		t.Fatalf("[FILES] over Board failed: board=%v focus=%v", a.input.hasBoardModal(), a.panels.focus)
 	}
 	// [AGENTS] over Machines closes Machines and opens Board.
 	_, _ = a.dispatchAction("open_machines", nil)
 	a.comp.renderFrame()
-	tapAt(a, ax+1, 19)
+	tapAt(a, ax+1, 18)
 	if len(a.input.modals) != 1 || !a.input.hasBoardModal() {
 		t.Fatalf("[AGENTS] over Machines failed: modals=%+v", a.input.modals)
 	}

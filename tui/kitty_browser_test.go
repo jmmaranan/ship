@@ -127,9 +127,9 @@ func TestOuterPixelMouseAndHorizontalWheelAndPrefixRelease(t *testing.T) {
 		return strings.Contains(hb.out.String(), "\x1b[?1016h")
 	}, "outer terminal switched to ?1016h SGR-Pixel")
 
-	// Send sub-cell pixel click inside pane body (tabBar=3 rows, card border=1 col/1 row -> inner.Min=(1,4) -> px (10,80)).
-	// Clicking at px (35, 110) => pane-local px (25, 30) => 1-based SGR-Pixel (26, 31).
-	hb.send(uv.MouseClickEvent{X: 35, Y: 110, Button: uv.MouseLeft})
+	// Send sub-cell pixel click inside pane body (tabBar=3 rows, card border+title+spacer=3 rows -> inner.Min=(1,6) -> px (10,120)).
+	// Clicking at px (35, 150) => pane-local px (25, 30) => 1-based SGR-Pixel (26, 31).
+	hb.send(uv.MouseClickEvent{X: 35, Y: 150, Button: uv.MouseLeft})
 	waitCond(t, 2*time.Second, func() bool {
 		for _, in := range stream.SentInputs() {
 			if strings.Contains(string(in), "\x1b[<0;26;31M") {
@@ -140,8 +140,8 @@ func TestOuterPixelMouseAndHorizontalWheelAndPrefixRelease(t *testing.T) {
 	}, "exact sub-cell pixel click forwarded")
 
 	// Horizontal wheel left/right forwarded.
-	hb.send(uv.MouseWheelEvent{X: 35, Y: 110, Button: uv.MouseWheelLeft})
-	hb.send(uv.MouseWheelEvent{X: 35, Y: 110, Button: uv.MouseWheelRight})
+	hb.send(uv.MouseWheelEvent{X: 35, Y: 150, Button: uv.MouseWheelLeft})
+	hb.send(uv.MouseWheelEvent{X: 35, Y: 150, Button: uv.MouseWheelRight})
 	waitCond(t, 2*time.Second, func() bool {
 		joined := joinBytes(stream.SentInputs())
 		return strings.Contains(joined, "<66;26;31M") && strings.Contains(joined, "<67;26;31M")

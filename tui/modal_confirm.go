@@ -35,8 +35,10 @@ func (m *confirmModal) Bounds(full uv.Rectangle) uv.Rectangle {
 		return full
 	}
 	avail := full
-	if m.app.isMobile() && full.Dy() >= minMobileMenuRows {
-		avail = uv.Rect(full.Min.X, full.Min.Y, full.Dx(), full.Dy()-1)
+	if m.app.isMobile() {
+		if bh := mobileBottomBarHeight(full.Dy()); bh > 0 {
+			avail = uv.Rect(full.Min.X, full.Min.Y, full.Dx(), full.Dy()-bh)
+		}
 	}
 	if avail.Dx() < 24 || avail.Dy() < 6 {
 		return avail

@@ -332,7 +332,8 @@ func newWcHostRig(t *testing.T, w, h int) *wcHostRig {
 	scr.Resize(w, h)
 	a.session.ApplyInitial(0, []ship.Terminal{{Address: "t1", State: "live"}})
 	a.session.CreateSpaceWithIDs("", "sp1", "work", "/tmp", "tb1", "1", "t1")
-	rt := newPaneRuntime(a, "t1", w-2, h-6)
+	cols, rows := a.desiredPaneSize("t1")
+	rt := newPaneRuntime(a, "t1", cols, rows)
 	t.Cleanup(rt.close)
 	a.runtimes["t1"] = rt
 	rt.releaseAttachHold() // otherwise the pane stays blank and every check passes

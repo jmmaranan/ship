@@ -261,11 +261,11 @@ func TestRound3F3DragSelectionClampedToOriginPane(t *testing.T) {
 	waitCond(t, 2*time.Second, func() bool { return strings.Contains(screenText(t, app), "LEFTPANE_START") }, "left text visible")
 
 	hb.out.Reset()
-	// Start drag at (1, 4) inside left pane card (3-row tab bar + 1-row card top border, 1-col card left border)
+	// Start drag at (1, 6) inside left pane card (3-row tab bar + 3-row card top chrome, 1-col left border)
 	// and drag into right pane (x=55).
-	hb.send(uv.MouseClickEvent{X: 1, Y: 4, Button: uv.MouseLeft})
-	hb.send(uv.MouseMotionEvent{X: 55, Y: 4, Button: uv.MouseLeft})
-	hb.send(uv.MouseReleaseEvent{X: 55, Y: 4, Button: uv.MouseLeft})
+	hb.send(uv.MouseClickEvent{X: 1, Y: 6, Button: uv.MouseLeft})
+	hb.send(uv.MouseMotionEvent{X: 55, Y: 6, Button: uv.MouseLeft})
+	hb.send(uv.MouseReleaseEvent{X: 55, Y: 6, Button: uv.MouseLeft})
 
 	waitCond(t, 2*time.Second, func() bool { return strings.Contains(hb.out.String(), "\x1b]52;c;") }, "OSC 52 emitted")
 	raw := hb.out.String()

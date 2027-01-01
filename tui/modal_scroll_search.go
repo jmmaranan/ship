@@ -62,9 +62,13 @@ func (m *scrollSearchModal) paneInner() (uv.Rectangle, bool) {
 		return uv.Rectangle{}, false
 	}
 	tiles, _, _ := m.app.solvePaneLayer(layout.panes)
+	var stackHeaders map[string]bool
+	if !m.app.isMobile() {
+		_, stackHeaders = buildStackGroups(tiles)
+	}
 	for _, tp := range tiles {
 		if tp.TerminalAddr == m.addr {
-			_, inner := paneCardInner(toUVRect(tp.Rect), tp.StackNodeID != "")
+			_, inner := paneCardInner(toUVRect(tp.Rect), stackHeaders[tp.NodeID])
 			if !inner.Empty() {
 				return inner, true
 			}

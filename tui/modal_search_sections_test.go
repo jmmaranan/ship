@@ -72,7 +72,7 @@ func assertMobileBarTapFlow(t *testing.T, w int, searchLbl, filesLbl string) {
 	t.Helper()
 	a := seedMobileTwoPaneApp(t, w, 16)
 	a.comp.renderFrame()
-	barY := 15
+	barY := 14
 	row := drawnRowSlice(a, barY, 0, w)
 	sx := findColInRow(row, searchLbl)
 	if sx < 0 {

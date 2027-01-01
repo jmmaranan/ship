@@ -9,7 +9,7 @@ Canonical visual, layout, interaction, and accessibility standard for every moda
 ### 1.1 Sizing & Kitty Occlusion
 - Every modal MUST implement `Bounds(full uv.Rectangle) uv.Rectangle` so the Kitty graphics compositor occludes underlying terminal images cleanly behind the dialog.
 - **Desktop / Tablet (`!isMobile()`):** Centered box (`modalBounds`) inset by at least 2 cells on each edge when space permits.
-- **Mobile (`isMobile()`):** Full-width box spanning `[full.Min.X .. full.Max.X)` and `[full.Min.Y .. full.Max.Y - 1)` when `full.Dy() >= minMobileMenuRows` (reserving row `full.Max.Y - 1` for the mobile bottom menu bar).
+- **Mobile (`isMobile()`):** Full-width box spanning `[full.Min.X .. full.Max.X)` and `[full.Min.Y .. full.Max.Y - mobileBottomBarHeight(full.Dy()))` (reserving `2` rows when `full.Dy() >= 14`, `1` row at `5..13`, and `0` below `5`). `isEdgeToEdgeModal` compares against `full.Max.Y - mobileBottomBarHeight(full.Dy())`.
 
 ### 1.2 Borders
 - **Borders honor `cfg.BorderStyle`** (`drawStyledBox`): `rounded` (`╭─╮│╰─╯`, default), `square` (`┌─┐│└─┘`), or `none` (borderless filled box keeping identical `inner` rail margins and `" x "` close pill alignment).
@@ -65,7 +65,7 @@ Every modal uses a single consistent padding grid inside `inner`:
 ### 3.1 Section & Item Indentation (Consistent with `SPACES` & `HERD`)
 - **Section / Column / Accordion Headers:** Text starts 1 column inside the content rail (`inner.Min.X + 2` in single-column modals such as `Search` and Mobile Accordion; `col.Min.X + 1` in Desktop/Tablet Kanban columns; `boxInner.Min.X + 1` in `SPACES`/`HERD`).
 - **Items / Cards Under a Section:** Indented **+2 columns** relative to their section header (`inner.Min.X + 4` in `Search` and Mobile Accordion, with nested levels stepping by `+2` per depth; `col.Min.X + 3` in Kanban columns; `boxInner.Min.X + 3` in `SPACES` and `HERD`).
-- **Non-First Grouped Sections:** Separated from the preceding section by a **1-row non-selectable blank spacer** above the section header (in `Search` between `SESSIONS` and `ACTIONS`, in `SPACES` above `OTHERS`, and in `HERD` above non-first `AGENTS`/`TERMINALS` groups).
+- **Non-First Grouped Sections:** Separated from the preceding section by a **1-row non-selectable blank spacer** above the section header (in `Search` between `SESSIONS` and `ACTIONS`, in `SPACES` above `OTHERS`, and in `HERD` above non-first `AGENTS`/`TERMINALS` groups). In the Mobile Agent Board accordion (`tui/modal_board_mobile.go`), headers are `1` row with `0` blank rows immediately below them, cards are `2` rows when `area.Dy() >= 10` (else `1`), and a `1`-row non-selectable blank spacer sits after the last card of each expanded non-empty section when followed by another section.
 
 ### 3.2 Active Row Highlight Alignment
 - In single-column modals (`hubModal` tabs, `boardModal` Mobile Accordion), the active row highlight (`cursorBg`) spans strictly across the content rail: **`[inner.Min.X + 1 .. min(inner.Max.X - 1, content.Max.X))`** (left edge of header title / first tab to right edge of `" x "`, clamped before any vertical scrollbar), leaving `rowBg` on the 1-col outer margins.

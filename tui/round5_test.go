@@ -28,11 +28,11 @@ func TestRound5Fix1CursorCUPAfterUnrelatedCellUpdate(t *testing.T) {
 	waitCond(t, 2*time.Second, func() bool { return len(core.Streams()) == 1 }, "attached")
 
 	s := core.Streams()[0]
-	// Frame 1: 3-row boxed tab bar (rows 0..2) + 1-cell card border places inner at
-	// screen (1, 4), so pane col 5, row 10 is screen (6, 14) => CUP \x1b[15;7H.
+	// Frame 1: 3-row boxed tab bar (rows 0..2) + 3-row card top chrome places inner at
+	// screen (1, 6), so pane col 5, row 10 is screen (6, 16) => CUP \x1b[17;7H.
 	s.PushData([]byte("\x1b[11;6H"))
 	waitCond(t, 2*time.Second, func() bool {
-		return strings.Contains(hb.out.String(), "\x1b[15;7H")
+		return strings.Contains(hb.out.String(), "\x1b[17;7H")
 	}, "initial cursor CUP emitted")
 
 	hb.out.Reset()
@@ -52,7 +52,7 @@ func TestRound5Fix1CursorCUPAfterUnrelatedCellUpdate(t *testing.T) {
 		t.Fatalf("missing closing Mode 2026 after snowflake: %q", raw)
 	}
 	segment := raw[starIdx : starIdx+endSyncIdx]
-	cup := "\x1b[15;7H"
+	cup := "\x1b[17;7H"
 	if !strings.Contains(segment, cup) {
 		t.Fatalf("Fix 1: expected explicit %q after '*' and before Mode 2026 end, got %q", cup, segment)
 	}

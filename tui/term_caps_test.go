@@ -160,9 +160,9 @@ func assertProfileMouse(t *testing.T, prof terminalProfile, hb *headlessBackend,
 	if strings.Contains(hb.out.String(), "\x1b[?1016h") {
 		t.Fatalf("%s: outer terminal must NOT emit ?1016h when unsupported", prof.name)
 	}
-	// Cell coords (5, 7) on non-?1016 host must map to pane-local pixel center, NOT top-left (0,0).
-	// Pane inner starts at (1,4): cell (5,7) -> local cell (4,3) -> px center (45, 70) -> 1-based (46, 71).
-	hb.send(uv.MouseClickEvent{X: 5, Y: 7, Button: uv.MouseLeft})
+	// Cell coords (5, 9) on non-?1016 host must map to pane-local pixel center, NOT top-left (0,0).
+	// Pane inner starts at (1,6): cell (5,9) -> local cell (4,3) -> px center (45, 70) -> 1-based (46, 71).
+	hb.send(uv.MouseClickEvent{X: 5, Y: 9, Button: uv.MouseLeft})
 	waitCond(t, 2*time.Second, func() bool {
 		return strings.Contains(joinBytes(stream.SentInputs()), "\x1b[<0;46;71M")
 	}, "non-?1016 cell click mapped via cell-center fallback")
@@ -217,11 +217,11 @@ func TestTier0AlacrittyRightBorderReanchorOnLeftEditAndIdleZeroBytes(t *testing.
 
 	// Editing a cell to the LEFT of the emoji must invalidate the row signature and re-anchor again.
 	hb.out.Reset()
-	// Pane inner starts at (1,4): "A " occupies cols 1..2, emoji occupies cols 3..4 (width 2),
-	// so re-anchor after the emoji lands at 0-based (5,4) => 1-based CUP \x1b[5;6H.
+	// Pane inner starts at (1,6): "A " occupies cols 1..2, emoji occupies cols 3..4 (width 2),
+	// so re-anchor after the emoji lands at 0-based (5,6) => 1-based CUP \x1b[7;6H.
 	stream.PushData([]byte("\x1b[1;1HB"))
 	waitCond(t, 2*time.Second, func() bool {
 		out := hb.out.String()
-		return strings.Contains(out, "\x1b[?7l") && strings.Contains(out, "\x1b[5;6H")
-	}, "edit left of emoji re-anchored row 5 starting at col 6")
+		return strings.Contains(out, "\x1b[?7l") && strings.Contains(out, "\x1b[7;6H")
+	}, "edit left of emoji re-anchored row 7 starting at col 6")
 }

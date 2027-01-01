@@ -158,22 +158,25 @@ func (s *coreSync) respawnFocusedPane() {
 
 func (s *coreSync) initialSpawnSize(target *spawnTarget) (cols, rows int) {
 	a := s.app
-	full := uv.Rect(0, 0, max(20, a.comp.width), max(6, a.comp.height))
-	layout := computeBentoLayout(full, a.cfg.SidebarVisible, a.cfg.SidebarWidth, a.panels.drawerOpen, a.panels.drawerWidth, a.cfg.StatusBar)
-	hideTabBarIfDisabled(&layout, a.cfg.ShowTabBar)
-	paneArea := layout.panes
-	cols, rows = max(20, paneArea.Dx()-2), max(6, paneArea.Dy()-2)
+	layout := a.currentBentoLayout()
+	tile := layout.panes
+	if tile.Empty() {
+		tile = uv.Rect(0, 0, max(20, a.comp.width), max(6, a.comp.height))
+	}
 	if addr := a.activeTerminalAddr(); addr != "" && (target.kind == spawnSplitRow || target.kind == spawnSplitCol || target.kind == spawnStack || target.kind == spawnRespawn) {
 		curC, curR := a.desiredPaneSize(addr)
-		cols, rows = max(20, curC), max(6, curR)
+		tile = uv.Rect(0, 0, curC+2, curR+4)
 	}
-	switch target.kind {
-	case spawnSplitRow:
-		cols = max(20, (cols+3)/2-2)
-	case spawnSplitCol:
-		rows = max(6, (rows+3)/2-2)
+	if !a.isMobile() {
+		switch target.kind {
+		case spawnSplitRow:
+			tile.Max.X = tile.Min.X + max(1, tile.Dx()/2)
+		case spawnSplitCol:
+			tile.Max.Y = tile.Min.Y + max(1, tile.Dy()/2)
+		}
 	}
-	return cols, rows
+	_, inner := paneCardInner(tile, false)
+	return max(20, inner.Dx()), max(6, inner.Dy())
 }
 
 func (s *coreSync) spawnTerminalForAction(target *spawnTarget) {

@@ -114,11 +114,17 @@ func paneCardInner(tile uv.Rectangle, hasStackHeader bool) (card, inner uv.Recta
 	if hasStackHeader && tile.Dy() >= 2 {
 		card = uv.Rect(tile.Min.X, tile.Min.Y+1, tile.Dx(), tile.Dy()-1)
 	}
-	if card.Dx() >= 4 && card.Dy() >= 3 {
-		inner = uv.Rect(card.Min.X+1, card.Min.Y+1, card.Dx()-2, card.Dy()-2)
-		return card, inner
+	if card.Dx() < 4 || card.Dy() < 3 {
+		return card, card
 	}
-	return card, card
+	switch card.Dy() {
+	case 3:
+		return card, uv.Rect(card.Min.X+1, card.Min.Y+1, card.Dx()-2, 1)
+	case 4, 5:
+		return card, uv.Rect(card.Min.X+1, card.Min.Y+2, card.Dx()-2, card.Dy()-3)
+	default:
+		return card, uv.Rect(card.Min.X+1, card.Min.Y+3, card.Dx()-2, card.Dy()-4)
+	}
 }
 
 func (c *outerCompositor) resolvePaneCardMeta(addr string) paneCardMeta {
@@ -176,79 +182,77 @@ func (c *outerCompositor) drawPaneCardFrame(scr uv.Screen, d *paneCardDraw, hits
 	fillSt := uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg}
 	drawStyledBox(scr, card, a.cfg.BorderStyle, borderSt, fillSt)
 
-	meta := c.resolvePaneCardMeta(d.addr)
-	topY := card.Min.Y
-	rightLimit := card.Max.X - 2
-	borderless := a.cfg.BorderStyle == borderStyleNone
-	sep := " ─ "
-	if borderless {
-		sep = " "
+	chromeH := 1
+	if card.Dy() >= 6 {
+		chromeH = 3
+	} else if card.Dy() >= 4 {
+		chromeH = 2
+	}
+	machine, nodeID := d.machine, d.nodeID
+	hits.OnClick(uv.Rect(card.Min.X, card.Min.Y, card.Dx(), chromeH), func(_, _ int) {
+		a.panels.focus = panelNone
+		a.focusNodeByID(machine, nodeID)
+	})
+	if card.Dy() < 4 {
+		return
 	}
 
-	// Top-right inset: " <addr> ─╮" (or " <addr> " when border_style="none")
+	meta := c.resolvePaneCardMeta(d.addr)
+	titleY := card.Min.Y + 1
+	railMaxX := card.Max.X - 2
+	rightLimit := railMaxX
+
+	// Right-aligned <addr> anchored flush to railMaxX on the inward title bar.
 	addrText := truncateText(meta.addr, max(1, card.Dx()/3))
 	addrW := ansi.StringWidth(addrText)
-	addrX := card.Max.X - 2 - addrW - 1
-	if addrX > card.Min.X+4 {
+	addrX := railMaxX - addrW
+	if addrX > card.Min.X+3 {
 		addrSt := uv.Style{Fg: a.theme.CanvasMuted, Bg: a.theme.CanvasBg}
 		if d.focused {
 			addrSt = uv.Style{Fg: focusTextFg(borderFg, a.theme.CanvasBg, a.pal.Text), Bg: a.theme.CanvasBg, Attrs: uv.AttrBold}
 		}
-		drawTextAt(scr, addrX-1, topY, 1, " ", borderSt)
-		drawTextAt(scr, addrX, topY, addrW, addrText, addrSt)
-		drawTextAt(scr, addrX+addrW, topY, 1, " ", borderSt)
-		rightLimit = addrX - 2
+		drawTextAt(scr, addrX, titleY, addrW, addrText, addrSt)
+		rightLimit = addrX - 1
 	}
 
-	// Mobile pane-count indicator (" 1/2 ") and scroll badge sit to the left of <addr>.
+	// Mobile pane-count indicator ("1/2") and scroll badge sit to the left of <addr>.
 	badgeX, badgeW, rightLimit := c.placeMobileBadge(card.Min.X, rightLimit, d.mobileBadge)
-	rightLimit = c.drawScrollBadge(scr, card.Min.X, topY, rightLimit, d.addr, d.focused)
+	rightLimit = c.drawScrollBadge(scr, card.Min.X, titleY, rightLimit, d.addr, d.focused)
 
-	// Top-left inset: "╭─ <icon> ─ <name> " (or " <icon> <name> " when border_style="none")
-	c.drawCardTopLeft(scr, uv.Rect(card.Min.X+2, topY, max(0, rightLimit-(card.Min.X+2)), 1), &meta, borderSt, sep, d.focused)
+	// Left-aligned icon + name inside [card.Min.X+2 .. rightLimit).
+	c.drawCardTopLeft(scr, uv.Rect(card.Min.X+2, titleY, max(0, rightLimit-(card.Min.X+2)), 1), &meta, d.focused)
 
-	machine, nodeID := d.machine, d.nodeID
-	hits.OnClick(uv.Rect(card.Min.X, topY, card.Dx(), 1), func(_, _ int) {
-		a.panels.focus = panelNone
-		a.focusNodeByID(machine, nodeID)
-	})
-
-	// Register badge HitMap target AFTER top-bar target so clicks cycle panes.
+	// Register badge HitMap target AFTER header click target so taps cycle panes.
 	if badgeX > 0 {
 		badgeSt := uv.Style{Fg: modePillFg(a.pal.Focus), Bg: a.pal.Focus, Attrs: uv.AttrBold}
-		drawTextAt(scr, badgeX, topY, badgeW, d.mobileBadge, badgeSt)
-		hits.OnClick(uv.Rect(badgeX, topY, badgeW, 1), func(_, _ int) {
+		drawTextAt(scr, badgeX, titleY, badgeW, d.mobileBadge, badgeSt)
+		hits.OnClick(uv.Rect(badgeX, titleY, badgeW, 1), func(_, _ int) {
 			c.cycleMobilePane(1)
 		})
 	}
 }
 
-func (c *outerCompositor) drawCardTopLeft(scr uv.Screen, span uv.Rectangle, meta *paneCardMeta, borderSt uv.Style, sep string, focused bool) {
+func (c *outerCompositor) drawCardTopLeft(scr uv.Screen, span uv.Rectangle, meta *paneCardMeta, focused bool) {
 	a := c.app
 	x, y, rightLimit := span.Min.X, span.Min.Y, span.Max.X
 	if x >= rightLimit {
 		return
 	}
-	drawTextAt(scr, x, y, 1, " ", borderSt)
-	x++
-	if meta.icon != "" && x+3 < rightLimit {
+	if meta.icon != "" && x+2 < rightLimit {
 		x += drawTextAt(scr, x, y, rightLimit-x, meta.icon, uv.Style{Fg: meta.iconColor, Bg: a.theme.CanvasBg})
-		if x+ansi.StringWidth(sep) < rightLimit {
-			x += drawTextAt(scr, x, y, rightLimit-x, sep, borderSt)
+		if x+1 < rightLimit {
+			x += drawTextAt(scr, x, y, 1, " ", uv.Style{Bg: a.theme.CanvasBg})
 		}
 	}
 	nameSt := uv.Style{Fg: a.pal.Subtext, Bg: a.theme.CanvasBg}
 	if focused {
 		nameSt = uv.Style{Fg: a.pal.Text, Bg: a.theme.CanvasBg, Attrs: uv.AttrBold}
 	}
-	nameMax := max(0, rightLimit-x-1)
+	nameMax := max(0, rightLimit-x)
 	if nameMax == 0 {
 		return
 	}
-	w := drawTextAt(scr, x, y, nameMax, truncateText(meta.name, nameMax), nameSt)
-	if x+w < rightLimit {
-		drawTextAt(scr, x+w, y, 1, " ", borderSt)
-	}
+	drawTextAt(scr, x, y, nameMax, truncateText(meta.name, nameMax), nameSt)
 }
 
 func (c *outerCompositor) registerSeamDrags(
@@ -379,25 +383,25 @@ func (c *outerCompositor) placeMobileBadge(cardMinX, rightLimit int, mobileBadge
 		return 0, 0, rightLimit
 	}
 	badgeW = ansi.StringWidth(mobileBadge)
-	if cand := rightLimit - badgeW - 1; cand > cardMinX+3 {
+	if cand := rightLimit - badgeW; cand > cardMinX+2 {
 		return cand, badgeW, cand - 1
 	}
 	return 0, 0, rightLimit
 }
 
-func (c *outerCompositor) drawScrollBadge(scr uv.Screen, cardMinX, topY, rightLimit int, addr string, focused bool) int {
+func (c *outerCompositor) drawScrollBadge(scr uv.Screen, cardMinX, titleY, rightLimit int, addr string, focused bool) int {
 	scrollLbl := c.paneScrollBadge(addr, focused)
 	if scrollLbl == "" {
 		return rightLimit
 	}
 	sw := ansi.StringWidth(scrollLbl)
-	sx := rightLimit - sw - 1
-	if sx <= cardMinX+3 {
+	sx := rightLimit - sw
+	if sx <= cardMinX+2 {
 		return rightLimit
 	}
 	a := c.app
-	scrollSt := uv.Style{Fg: contrastInk(a.pal.Accent), Bg: a.pal.Accent, Attrs: uv.AttrBold}
-	drawTextAt(scr, sx, topY, sw, scrollLbl, scrollSt)
+	scrollSt := uv.Style{Fg: modePillFg(a.pal.Accent), Bg: a.pal.Accent, Attrs: uv.AttrBold}
+	drawTextAt(scr, sx, titleY, sw, scrollLbl, scrollSt)
 	return sx - 1
 }
 

@@ -177,8 +177,8 @@ func modalBounds(full uv.Rectangle, mobile bool, prefW, prefH int) uv.Rectangle 
 		return full
 	}
 	if mobile {
-		if full.Dy() >= minMobileMenuRows {
-			return uv.Rect(full.Min.X, full.Min.Y, full.Dx(), full.Dy()-1)
+		if bh := mobileBottomBarHeight(full.Dy()); bh > 0 {
+			return uv.Rect(full.Min.X, full.Min.Y, full.Dx(), full.Dy()-bh)
 		}
 		return full
 	}
@@ -194,7 +194,7 @@ func modalBounds(full uv.Rectangle, mobile bool, prefW, prefH int) uv.Rectangle 
 
 func isEdgeToEdgeModal(full, box uv.Rectangle) bool {
 	return box.Min.X == full.Min.X && box.Max.X == full.Max.X &&
-		box.Min.Y == full.Min.Y && box.Max.Y >= full.Max.Y-1
+		box.Min.Y == full.Min.Y && box.Max.Y >= full.Max.Y-mobileBottomBarHeight(full.Dy())
 }
 
 func drawModalBackdropAndBox(scr uv.Screen, full, box uv.Rectangle, mp *modalPalette, hits *HitMap, onBackdrop func()) {

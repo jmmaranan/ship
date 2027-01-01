@@ -214,8 +214,8 @@ func TestMobileR2ClicksFoldsToastAndWideningFocus(t *testing.T) {
 	a.showToastNow("BLOCKING_TOAST", false)
 	a.comp.renderFrame()
 	row, col := findBadgePos(dumpScreen(a.comp.scr), "BLOCKING_TOAST")
-	if row != 19 || col < 0 {
-		t.Fatalf("expected toast on row 19, got (%d,%d)", row, col)
+	if row != 17 || col < 0 {
+		t.Fatalf("expected toast on row 17 (above 2-row mobile bottom bar), got (%d,%d)", row, col)
 	}
 	a.input.hitmap.dispatchClick(col+2, row)
 	if a.panels.focus != panelNone {
@@ -236,8 +236,8 @@ func TestMobileR2ClicksFoldsToastAndWideningFocus(t *testing.T) {
 func clickRowContaining(t *testing.T, a *App, scr, needle string) {
 	t.Helper()
 	for r, line := range strings.Split(scr, "\n") {
-		if r == a.comp.height-1 {
-			continue // skip bottom menu bar
+		if r >= a.comp.height-mobileBottomBarHeight(a.comp.height) {
+			continue // skip bottom menu bar and spacer
 		}
 		if idx := strings.Index(line, needle); idx >= 0 {
 			col := ansi.StringWidth(line[:idx])
@@ -281,7 +281,7 @@ func assertDrawnMobileButtonContrast(t *testing.T, a *App, width, y int) {
 func TestMobileR2DrawnMenuCellContrastAndModePTYSize(t *testing.T) {
 	a := seedMobileTwoPaneApp(t, 60, 20)
 	a.comp.renderFrame()
-	assertDrawnMobileButtonContrast(t, a, 60, 19)
+	assertDrawnMobileButtonContrast(t, a, 60, 18)
 
 	_, _ = a.dispatchAction("set_layout_mode", map[string]any{"mode": "desktop"})
 	if dw, _ := a.runtimes["t1"].vt.Size(); dw >= 58 {

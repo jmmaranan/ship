@@ -162,7 +162,8 @@ Consistent with [`specs/tui/modal.md`](./modal.md), grouped sidebar sections fol
 
 ## 8. Mobile Bottom Menu Bar (`tui/mobile.go`, `tui/compositor.go`)
 
-- **Position & layering:** Occupies `full.Max.Y - 1` whenever `isMobile() && full.Dy() >= minMobileMenuRows (5)`. Drawn **above** open modals with full-bar click absorption on side margins and inter-pill gaps so stray taps never hit a modal backdrop.
+- **Position & layering:** Height comes from `mobileBottomBarHeight(full.Dy())`: `2` rows when `full.Dy() >= minMobileMenuSpacerRows (14)` (centered pills on `full.Max.Y - 2`, 1-row blank `theme.BarBg` breathing spacer on `full.Max.Y - 1`), `1` row when `full.Dy()` is `5..13` (`full.Max.Y - 1`), and omitted below `5`. Each pill's hitbox spans `area.Dy()` rows so tapping the blank spacer cell directly beneath a pill activates it, while side margins and inter-pill gaps remain absorbed no-ops. Drawn **above** open modals.
+- **All-modal tap handling:** Tapping `SPACES`/`FILES`/`CHANGES` while ANY modal (`len(a.input.modals) > 0`) is open dismisses the modal and focuses the tapped panel on the first tap instead of toggling it off.
 - **Centered 5-pill bar:** `[SPACES] [AGENTS] [SEARCH] [FILES] [CHANGES]`.
   - Full labels with 1-col padding (`" SPACES "`) when `availW >= 44`; unpadded full labels at `34..43` cols; abbreviated 3-char labels (`SPC`, `AGT`, `SRC`, `FIL`, `CHG`) below `34` cols; 1-col inter-pill gap collapses to `0` if unpadded pills still exceed `availW`.
 - **Strict 1-active-pill invariant (`isMobileMenuActive`):**

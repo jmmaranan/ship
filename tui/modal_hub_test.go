@@ -167,9 +167,9 @@ func assertHubMobileAndToggleClose(t *testing.T, a *App) {
 	a.comp.handleWindowResize(60, 24)
 	_, _ = a.dispatchAction("open_settings", nil)
 	mobFull := uv.Rect(0, 0, 60, 24)
-	wantMob := uv.Rect(0, 0, 60, 23)
+	wantMob := uv.Rect(0, 0, 60, 22)
 	if got := a.input.modals[0].modal.(*hubModal).Bounds(mobFull); got != wantMob {
-		t.Fatalf("mobile bounds = %v, want %v (leaving bottom row for mobile menu bar)", got, wantMob)
+		t.Fatalf("mobile bounds = %v, want %v (leaving 2 rows for mobile menu bar + spacer)", got, wantMob)
 	}
 	// Toggling same tab closes hub.
 	_, _ = a.dispatchAction("open_settings", nil)

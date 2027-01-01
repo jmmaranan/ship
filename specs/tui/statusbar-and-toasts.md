@@ -8,7 +8,7 @@ Canonical layout, mode-indicator, hint-clipping, modal-status, and toast-notific
 
 ### 1.1 Visibility & Height Floor
 - Drawn on row `full.Max.Y - 1` spanning `full.Dx()` on `theme.BarBg` whenever `!isMobile() && cfg.StatusBar && full.Dy() >= 12` (`tui/surface.go`).
-- On mobile viewports (`isMobile()`), `full.Max.Y - 1` renders the mobile bottom menu bar when `full.Dy() >= 5` **except** when `prefixArmed`, `resizeMode`, or `scrollMode` is active (those transient modes take precedence in `drawStatusBar` even on mobile).
+- On mobile viewports (`isMobile()`), `bottom` uses `mobileBottomBarHeight(full.Dy())` (`2` rows when `full.Dy() >= 14` with pills on `full.Max.Y - 2` and a `BarBg` spacer on `full.Max.Y - 1`, `1` row at `5..13`, omitted below `5`) **except** when `prefixArmed`, `resizeMode`, or `scrollMode` is active (those transient modes draw on `bottom.Min.Y` while keeping the `BarBg` spacer on `bottom.Min.Y + 1`).
 
 ### 1.2 Mode Precedence & Pills (`drawStatusBar`)
 Mode evaluation runs in strict top-down priority order:
@@ -63,7 +63,7 @@ Mode evaluation runs in strict top-down priority order:
 ### 3.2 Geometry, Styling & Kitty Occlusion (`drawToast`, `renderFrame`)
 - **Guards:** Skipped when `!visible || text == "" || full.Dx() < 10 || full.Dy() < 3`.
 - **Sizing & anchor:** Message is wrapped in 1-space padding and truncated to `max(6, full.Dx() - 5)`; total width `w = ansi.StringWidth(msg) + 1` (1-col left accent bar `"▎"` + padded message). Right-aligned at `x = max(full.Min.X, full.Max.X - w - 2)`.
-- **Vertical anchor:** Row `bottom.Min.Y` when the bottom bar is present, otherwise `full.Max.Y - 1`.
+- **Vertical anchor:** On desktop/tablet, row `bottom.Min.Y` when the bottom bar is present, otherwise `full.Max.Y - 1`. On mobile, when `!bottom.Empty() && bottom.Min.Y > full.Min.Y`, anchored at **`bottom.Min.Y - 1`** directly above the mobile bottom menu bar so active toasts never block bottom menu bar taps.
 - **Colors:**
   - Info (`!isError`): `barFg = pal.Accent`, `bg = pal.SurfaceHi`, `fg = pal.Text`, bold.
   - Error (`isError`): `barFg = pal.Red`, `bg = theme.RedSubtle`, `fg = pal.Text`, bold.
@@ -90,5 +90,5 @@ Mode evaluation runs in strict top-down priority order:
 1. ~~**Mode pill foreground uses `pal.AccentFg` on `pal.Focus`:**~~ *(Resolved in Issue #19 — `tui/statusbar.go` uses `modePillFg(bg)` with `contrastInk`/`ensureContrast(..., 4.5)`.)*
 2. ~~**Legacy `drawModalFooter` in `machinesModal` and `renameModal`:**~~ *(Resolved in Issue #19 — `machinesModal` uses `drawModalStatusBar` with `modalBadgeConfirm` on Remove, `renameModal` uses `drawModalStatusBar`, and `drawModalFooter` has been removed.)*
 3. ~~**Mid-word truncation in `drawModalStatusBar`:**~~ *(Resolved in Issue #19 — `tui/modal_vscroll.go` clips hints on whole `" · "` segment boundaries via `clipHintsOnDotBoundary`.)*
-4. **Toast overlap when `status_bar = false` or on mobile:** When `bottom.Empty()` (`status_bar = false` or `full.Dy() < 12`), `drawToast` draws on `full.Max.Y - 1`, overlapping the bottom pane card border; on mobile, `bottom.Min.Y` shares the row with the mobile bottom menu bar (`[CHANGES]` pill).
+4. **Toast overlap when `status_bar = false`:** When `bottom.Empty()` (`status_bar = false` or `full.Dy() < 12`), `drawToast` draws on `full.Max.Y - 1`, overlapping the bottom pane card border. *(Mobile overlap resolved in `013` by anchoring at `bottom.Min.Y - 1`.)*
 5. ~~**Toast foreground not `ensureContrast`-checked:**~~ *(Resolved in Issue #19 — `tui/surface.go` `drawToast` guards `fg >= 4.5` and `barFg >= 3.0`.)*

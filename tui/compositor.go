@@ -22,6 +22,8 @@ type outerCompositor struct {
 	height            int
 	cellPxW           uint32
 	cellPxH           uint32
+	winPxW            uint32
+	winPxH            uint32
 	outerFocused      bool
 	outerMouseAny     bool
 	outerMousePixel   bool
@@ -87,6 +89,8 @@ func (c *outerCompositor) initCellPixels(ws *uv.Winsize) {
 	if ws.Xpixel == 0 || ws.Ypixel == 0 || ws.Col == 0 || ws.Row == 0 {
 		return
 	}
+	c.winPxW = uint32(ws.Xpixel)
+	c.winPxH = uint32(ws.Ypixel)
 	if pxW := uint32(ws.Xpixel) / uint32(ws.Col); pxW > 0 {
 		c.cellPxW = pxW
 	}
@@ -121,6 +125,8 @@ func (c *outerCompositor) handleWindowResize(w, h int) {
 	}
 	c.width = w
 	c.height = h
+	c.winPxW = 0
+	c.winPxH = 0
 	if c.app.isMobile() {
 		c.app.input.resizeMode = false
 	}

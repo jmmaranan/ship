@@ -78,9 +78,9 @@ func TestOptionAR3StackSplitCardsAndSeamDrag(t *testing.T) {
 		t.Fatalf("expected 1 horizontal seam inside stack, got %d tiles / %d divs", len(tiles), len(divs))
 	}
 	lowerTopY := divs[0].Rect.Y + 1
-	lowerLine := lineText(&buf, lowerTopY)
-	if !strings.Contains(lowerLine, "t3") || !strings.Contains(lowerLine, "zsh") {
-		t.Fatalf("lower split card inside stack missing header on row %d: %q", lowerTopY, lowerLine)
+	lowerTitleLine := lineText(&buf, lowerTopY+1)
+	if !strings.Contains(lowerTitleLine, "t3") || !strings.Contains(lowerTitleLine, "zsh") {
+		t.Fatalf("lower split card inside stack missing inward title on row %d: %q", lowerTopY+1, lowerTitleLine)
 	}
 
 	origH := tiles[0].Rect.H

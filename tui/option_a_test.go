@@ -203,8 +203,8 @@ func TestOptionABentoLayoutSplitAndCards(t *testing.T) {
 		t.Fatalf("unexpected bento layout: %+v", layout)
 	}
 	card, inner := paneCardInner(layout.panes, false)
-	if card != layout.panes || inner.Dx() != card.Dx()-2 || inner.Dy() != card.Dy()-2 {
-		t.Fatalf("single-pane card must reserve 1-cell border all around: card=%v inner=%v", card, inner)
+	if card != layout.panes || inner.Dx() != card.Dx()-2 || inner.Dy() != card.Dy()-4 {
+		t.Fatalf("single-pane card must reserve border+title+spacer: card=%v inner=%v", card, inner)
 	}
 
 	// Hide status bar when StatusBar == false or compact viewport (< 12 rows).
