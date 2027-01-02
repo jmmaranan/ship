@@ -32,6 +32,7 @@ type inputState struct {
 	hitmap             HitMap
 	drag               dragLatch
 	sel                selectionState
+	swallowLinkRelease bool
 	lastSaveAt         time.Time
 	renameTracks       map[string]*paneRenameTrack
 }

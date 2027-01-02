@@ -421,7 +421,7 @@ func (hg *hostGraphics) dropUsageLocked(hostID uint32) {
 
 func (hg *hostGraphics) startProbes() []byte {
 	out := append([]byte(nil), kittyDirectProbeSeq...)
-	name := fmt.Sprintf("ship-shm-probe-%d-%d", os.Getpid(), time.Now().UnixNano())
+	name := fmt.Sprintf("ship-p-%d-%x", os.Getpid(), uint32(time.Now().UnixNano())) //nolint:gosec // G115: low 32 bits used for compact unique suffix (<= 26B for macOS PSHMNAMLEN)
 	if err := vt.CreateLocalShmProbe(name, tiny1x1PNG); err == nil {
 		hg.mu.Lock()
 		hg.shmProbeName = name

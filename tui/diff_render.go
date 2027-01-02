@@ -272,39 +272,35 @@ func (d *diffReviewState) drawBody(scr uv.Screen, inner uv.Rectangle, focused bo
 	measureDiffMaxWidth(hs, d, rows, viewW)
 	showFooter := inner.Dy() >= 4
 	showHScroll := shouldShowHScroll(d.canHScroll(), hs, inner.Dy())
-	bodyRows := inner.Dy()
-	if showFooter {
-		bodyRows--
-	} else {
+	bodyRows := inner.Dy() - btoi(showFooter) - btoi(showHScroll)
+	if !showFooter {
 		d.commentStore().stopEditing()
 		if s := d.searchState(false); s != nil {
 			s.editing = false
 		}
 	}
-	if showHScroll {
-		bodyRows--
-	}
 	d.lastVisible = max(1, bodyRows)
 	d.cursor = max(0, min(d.cursor, total-1))
 	d.scroll = clampScroll(d.scroll, total, d.lastVisible)
 	d.ensureSearchMatches(rows, wrapW)
-	bodyRect := uv.Rect(inner.Min.X, inner.Min.Y, inner.Dx(), bodyRows)
-	d.registerDiffBodyMouse(bodyRect, total, hits)
+	showVScroll := total > bodyRows && inner.Dx() >= 10 && bodyRows > 0
+	contentRect, vscrollRect := splitSurfaceVScrollRect(uv.Rect(inner.Min.X, inner.Min.Y, inner.Dx(), bodyRows), showVScroll, 10)
+	d.registerDiffBodyMouse(contentRect, total, hits)
 	if d.canHScroll() && hs.active() {
 		registerHWheelArea(hits, inner, bodyRows+btoi(showHScroll), hs, d.app.loop.markFrameDirty)
 	}
-
 	for row := range bodyRows {
-		idx := d.scroll + row
-		if idx >= total {
-			break
+		if idx := d.scroll + row; idx < total {
+			d.drawRow(scr, uv.Rect(inner.Min.X, inner.Min.Y+row, inner.Dx(), 1), &rows[idx], idx, gutterW, focused)
 		}
-		rowRect := uv.Rect(inner.Min.X, inner.Min.Y+row, inner.Dx(), 1)
-		d.drawRow(scr, rowRect, &rows[idx], idx, gutterW, focused)
 	}
+	drawCodeVScroll(scr, hits, &codeVScrollOpts{
+		rect: vscrollRect, scroll: d.scroll, total: total, visible: d.lastVisible, pal: &d.app.pal, th: &d.app.theme,
+		current:  func() int { return d.scroll },
+		onScroll: func(next int) { d.scroll = clampScroll(next, total, d.lastVisible) }, onRedraw: d.app.loop.markFrameDirty,
+	})
 	if showHScroll {
-		barRect := uv.Rect(inner.Min.X+gutterW, inner.Max.Y-2, max(1, inner.Dx()-gutterW), 1)
-		hs.drawBar(&d.app.pal, &d.app.theme, scr, barRect, hits, d.app.loop.markFrameDirty)
+		hs.drawBar(&d.app.pal, &d.app.theme, scr, uv.Rect(inner.Min.X+gutterW, inner.Max.Y-2, max(1, inner.Dx()-gutterW-btoi(showVScroll)), 1), hits, d.app.loop.markFrameDirty)
 	}
 	if showFooter {
 		d.drawFooter(scr, inner, wrapW, rows, hits)

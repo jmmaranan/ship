@@ -69,7 +69,7 @@ func detectDesktopNotifierEnv(goos, sshConn, wayland, display string, lookPath f
 		}
 		_, err := lookPath("notify-send")
 		return err == nil
-	case "darwin":
+	case osDarwin:
 		_, err := lookPath("osascript")
 		return err == nil
 	default:
@@ -292,7 +292,7 @@ func sendDesktopNotificationOS(ctx context.Context, title, body string) {
 			args = append(args, body)
 		}
 		_ = exec.CommandContext(ctx, bin, args...).Run() //nolint:gosec // G204: resolved notify-send with fixed argv
-	case "darwin":
+	case osDarwin:
 		bin, err := exec.LookPath("osascript")
 		if err != nil {
 			return

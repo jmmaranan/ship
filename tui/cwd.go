@@ -18,13 +18,20 @@ func localReportedCwd(raw string) string {
 	if err != nil || (u.Scheme != "file" && u.Scheme != "kitty-shell-cwd") || !filepath.IsAbs(u.Path) {
 		return ""
 	}
-	host := u.Hostname()
-	if host != "" && host != "localhost" {
-		self, _ := os.Hostname()
-		short, _, _ := strings.Cut(self, ".")
-		if !strings.EqualFold(host, self) && !strings.EqualFold(host, short) {
-			return ""
-		}
+	if !isLocalURLHost(u.Hostname()) {
+		return ""
 	}
 	return u.Path
+}
+
+func isLocalURLHost(host string) bool {
+	if host == "" || strings.EqualFold(host, "localhost") {
+		return true
+	}
+	self, _ := os.Hostname()
+	if self == "" {
+		return false
+	}
+	short, _, _ := strings.Cut(self, ".")
+	return strings.EqualFold(host, self) || strings.EqualFold(host, short)
 }

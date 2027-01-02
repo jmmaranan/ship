@@ -64,6 +64,7 @@ func (in *inputState) handleMouseClick(ev uv.MouseClickEvent) {
 	m := ev.Mouse()
 	mp := in.mouseCoords(m)
 	if m.Button == uv.MouseLeft {
+		in.swallowLinkRelease = false
 		if onMove, onEnd, ok := in.hitmap.dispatchDragStart(mp.cellX, mp.cellY); ok {
 			a.comp.uiDirty = true
 			in.drag = dragLatch{active: true, onMove: onMove, onEnd: onEnd}
@@ -81,6 +82,9 @@ func (in *inputState) handleMouseClick(ev uv.MouseClickEvent) {
 	}
 	if paneAddr == "" {
 		a.comp.uiDirty = true
+		return
+	}
+	if tryHandlePaneLinkClick(in, m, paneAddr, inner, mp) {
 		return
 	}
 	if a.panels.focus != panelNone {
@@ -107,6 +111,23 @@ func (in *inputState) handleMouseClick(ev uv.MouseClickEvent) {
 		a.comp.uiDirty = true
 		in.beginMouseSelection(rt, inner, mp.cellX, mp.cellY)
 	}
+}
+
+func tryHandlePaneLinkClick(in *inputState, m uv.Mouse, paneAddr string, inner uv.Rectangle, mp mousePos) bool {
+	if !isPaneLinkClick(m) {
+		return false
+	}
+	rt := in.app.runtimes[paneAddr]
+	if rt == nil {
+		return false
+	}
+	absRow := rt.vt.ViewportTopAbsRow() + (mp.cellY - inner.Min.Y)
+	if !tryOpenPaneLink(rt, absRow, mp.cellX-inner.Min.X) {
+		return false
+	}
+	in.swallowLinkRelease = true
+	in.app.comp.uiDirty = true
+	return true
 }
 
 func (in *inputState) beginMouseSelection(rt *paneRuntime, inner uv.Rectangle, x, y int) {
@@ -154,6 +175,12 @@ func (in *inputState) handleMouseMotion(ev uv.MouseMotionEvent) {
 	a := in.app
 	m := ev.Mouse()
 	mp := in.mouseCoords(m)
+	if in.swallowLinkRelease {
+		if m.Button == uv.MouseLeft {
+			return
+		}
+		in.swallowLinkRelease = false
+	}
 	if in.drag.active {
 		a.comp.uiDirty = true
 		if in.drag.onMove != nil {
@@ -207,6 +234,10 @@ func (in *inputState) handleMouseRelease(ev uv.MouseReleaseEvent) {
 	a := in.app
 	m := ev.Mouse()
 	mp := in.mouseCoords(m)
+	if in.swallowLinkRelease && m.Button == uv.MouseLeft {
+		in.swallowLinkRelease = false
+		return
+	}
 	if in.drag.active {
 		a.comp.uiDirty = true
 		endFn := in.drag.onEnd

@@ -359,18 +359,12 @@ func (s *spacesTreeState) drawBox(scr uv.Screen, box uv.Rectangle, items []sideb
 	}
 	a := s.app
 	p := &a.panels
-	hits.OnClick(box, func(_, _ int) {
-		p.focusPanelSyncActive(panelSpaces)
-		a.loop.markFrameDirty()
-	})
-	focused := p.focus == panelSpaces
-	borderFg := a.theme.Hairline
+	hits.OnClick(box, func(_, _ int) { p.focusPanelSyncActive(panelSpaces); a.loop.markFrameDirty() })
+	focused, borderFg := p.focus == panelSpaces, a.theme.Hairline
 	if focused {
 		borderFg = a.pal.Focus
 	}
-	borderSt := uv.Style{Fg: borderFg, Bg: a.theme.RailBg}
-	drawStyledBox(scr, box, a.cfg.BorderStyle, borderSt, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
-
+	drawStyledBox(scr, box, a.cfg.BorderStyle, uv.Style{Fg: borderFg, Bg: a.theme.RailBg}, uv.Style{Fg: a.pal.Text, Bg: a.theme.RailBg})
 	activeM, activeS, activeT, activeN := a.session.ActiveCursor()
 	p.drawSpacesHeader(scr, box, items, activeSpaceName(items, activeM, activeS), focused, hits)
 	if (!a.isMobile() && p.spacesFolded) || box.Dy() < 4 {
@@ -386,31 +380,30 @@ func (s *spacesTreeState) drawBox(scr uv.Screen, box uv.Rectangle, items []sideb
 	isGrp := func(i int) bool { return rows[i].kind == spacesRowGroup }
 	p.spacesScroll.syncWithSpacers(listScrollSync{
 		activeKey: activeM + "/" + activeS + "/" + activeT + "/" + activeN,
-		activeIdx: activeIdx,
-		cursor:    cur,
-		total:     len(rows),
-		visible:   visible,
-		focused:   focused,
+		activeIdx: activeIdx, cursor: cur, total: len(rows), visible: visible, focused: focused,
 	}, isGrp)
+	maxStart := panelMaxStart(len(rows), visible, isGrp)
+	content, vbar := splitSurfaceVScrollRect(uv.Rect(innerX, y, innerW, visible), maxStart > 0, 8)
+	rowW := content.Dx()
 	start, budget, more := panelVisualWindow(&p.spacesScroll, len(rows), visible, isGrp)
-	endY := y + budget
-	for i := start; i < len(rows) && y < endY; i++ {
+	for i, endY := start, y+budget; i < len(rows) && y < endY; i++ {
 		if i > start && isGrp(i) {
 			if y+1 >= endY {
 				break
 			}
-			p.drawSidebarSpacer(scr, innerX, y, innerW, hits)
+			p.drawSidebarSpacer(scr, innerX, y, rowW, hits)
 			y++
 		}
-		s.drawRow(scr, spacesRowDraw{x: innerX, y: y, w: innerW, idx: i, row: &rows[i], isCursor: focused && i == cur}, hits)
+		s.drawRow(scr, spacesRowDraw{x: innerX, y: y, w: rowW, idx: i, row: &rows[i], isCursor: focused && i == cur}, hits)
 		y++
 	}
 	if more > 0 {
-		drawTextAt(scr, innerX+1, y, max(1, innerW-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, innerW-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
+		drawTextAt(scr, innerX+1, y, max(1, rowW-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, rowW-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 	}
-	hits.OnWheel(box, func(_, _, delta int) {
-		p.spacesScroll.wheelWithSpacers(delta, len(rows), visible, isGrp)
-		a.loop.markFrameDirty()
+	drawPanelListVScroll(scr, hits, &panelVScrollOpts{
+		wheelBox: box, bar: vbar, scroll: &p.spacesScroll, maxStart: maxStart, visible: visible,
+		markManual: true, pal: &a.pal, th: &a.theme, onRedraw: a.loop.markFrameDirty,
+		onWheel: func(delta int) { p.spacesScroll.wheelWithSpacers(delta, len(rows), visible, isGrp) },
 	})
 }
 

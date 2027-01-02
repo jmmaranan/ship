@@ -279,6 +279,9 @@ func (d *drawerState) drawChangesList(scr uv.Screen, box, content uv.Rectangle, 
 	}
 	cur := p.clampCursor(panelChanges)
 	d.changesScroll.syncCursorOnly(cur, len(rows), visible)
+	maxStart := max(0, len(rows)-visible)
+	rowArea, vbar := splitSurfaceVScrollRect(uv.Rect(x, y, w, visible), maxStart > 0, 8)
+	w = rowArea.Dx()
 	start, itemRows, more := d.changesScroll.window(len(rows), visible)
 	for i := start; i < len(rows) && i < start+itemRows; i++ {
 		r := &rows[i]
@@ -296,9 +299,10 @@ func (d *drawerState) drawChangesList(scr uv.Screen, box, content uv.Rectangle, 
 	if more > 0 {
 		drawTextAt(scr, x+1, y, max(1, w-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, w-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 	}
-	hits.OnWheel(box, func(_, _, delta int) {
-		d.changesScroll.wheel(delta, len(rows), visible, false)
-		a.loop.markFrameDirty()
+	drawPanelListVScroll(scr, hits, &panelVScrollOpts{
+		wheelBox: box, bar: vbar, scroll: &d.changesScroll, maxStart: maxStart, visible: visible,
+		pal: &a.pal, th: &a.theme, onRedraw: a.loop.markFrameDirty,
+		onWheel: func(delta int) { d.changesScroll.wheel(delta, len(rows), visible, false) },
 	})
 }
 

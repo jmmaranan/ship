@@ -172,3 +172,60 @@ func TestSoftWrapSelectionSearchZeroAllocBlitAndWideClip(t *testing.T) {
 		t.Fatalf("steady-state Blit allocated %.2f times per run, want 0", allocs)
 	}
 }
+
+func TestScanLineLinksFilePathsAndTrimming(t *testing.T) {
+	// Plain path, #L fragment, bare filename, numeric dotted token ignored.
+	links := vt.ScanLineLinks("open README.md and ./specs/tui/modal.md#L10-L20 at 127.0.0.1 or foo.go:7:2")
+	got := make([]string, 0, len(links))
+	for _, l := range links {
+		got = append(got, l.Target)
+	}
+	joined := strings.Join(got, "|")
+	for _, want := range []string{"README.md", "./specs/tui/modal.md#L10-L20", "foo.go:7:2"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("ScanLineLinks missing %q in %+v", want, links)
+		}
+	}
+	for _, l := range links {
+		if l.Target == "127.0.0.1" {
+			t.Fatalf("numeric dotted token should not match as file path: %+v", links)
+		}
+	}
+	pLinks := vt.ScanLineLinks("(specs/tui/modal.md), `go.mod`, node_modules/@types/x.d.ts app/[id]/page.tsx")
+	if len(pLinks) != 4 || pLinks[0].Target != "specs/tui/modal.md" || pLinks[1].Target != "go.mod" ||
+		pLinks[2].Target != "node_modules/@types/x.d.ts" || pLinks[3].Target != "app/[id]/page.tsx" {
+		t.Fatalf("unexpected trimmed/special file paths: %+v", pLinks)
+	}
+	uLinks := vt.ScanLineLinks("[https://example.com/a[1]] {https://example.com/b}")
+	if len(uLinks) != 2 || uLinks[0].Target != "https://example.com/a[1]" || uLinks[1].Target != "https://example.com/b" {
+		t.Fatalf("unexpected trimmed URLs: %+v", uLinks)
+	}
+}
+
+func TestSoftWrappedURLAndOSC8Precedence(t *testing.T) {
+	p := vt.New(vt.Options{Cols: 10, Rows: 24})
+	defer func() { _ = p.Close() }()
+	// > 16 wrapped rows (20 rows = 200 bytes) resolves whole URL from first, middle, and last rows.
+	wantURL := "https://example.com/" + strings.Repeat("abcdefghij", 18)
+	_, _ = p.Write([]byte(wantURL))
+	for _, row := range []int{0, 10, 19} {
+		l, ok := p.LinkAt(row, 2)
+		if !ok || l.Kind != vt.LinkURL || l.Target != wantURL {
+			t.Fatalf("wrapped row %d LinkAt = (%+v, %v), want %q", row, l, ok, wantURL)
+		}
+	}
+	// Logical line exceeding 8 KiB cap returns no truncated link.
+	pBig := vt.New(vt.Options{Cols: 80, Rows: 120})
+	defer func() { _ = pBig.Close() }()
+	_, _ = pBig.Write([]byte("https://example.com/" + strings.Repeat("x", 9000)))
+	if l, ok := pBig.LinkAt(pBig.ViewportTopAbsRow(), 2); ok {
+		t.Fatalf("expected >8 KiB wrapped line to return no link, got %+v", l)
+	}
+	p2 := vt.New(vt.Options{Cols: 10, Rows: 6})
+	defer func() { _ = p2.Close() }()
+	_, _ = p2.Write([]byte("\x1b]8;;https://osc.example/full\x07https://plain.example/x\x1b]8;;\x07"))
+	l, ok := p2.LinkAt(1, 1)
+	if !ok || l.Kind != vt.LinkOSC8 || l.Target != "https://osc.example/full" {
+		t.Fatalf("wrapped OSC8 precedence failed: (%+v, %v)", l, ok)
+	}
+}

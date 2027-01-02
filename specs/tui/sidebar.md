@@ -73,6 +73,7 @@ Consistent with [`specs/tui/modal.md`](./modal.md), grouped sidebar sections fol
   - Resets `manual = false` when `activeKey` changes and ensures the active item is visible.
   - On keyboard navigation (`syncNext = true`), keeps the cursor visible above any `"↓ +N more"` footer (`ensureSpacerTarget`).
   - Preserves manual scroll offset during passive redraws when `manual == true`.
+- **Vertical scrollbars (`023`, `tui/vscroll.go`):** `SPACES`, `HERD`, `FILES`, and `CHANGES` render a shared 1-col vertical scrollbar (`│` track + bold `┃` thumb, both `>= 3.0:1` on `RailBg`, reusing `modalVScrollGeometry`) at the rightmost column of the list body (`w >= 8`, below any active filter bar) whenever content overflows (`maxStart > 0`). Row content, cursor fills, badges, and `"↓ +N more"` shrink by 1 col (`rowW = w - 1`). Dragging the thumb maps proportionally to `[0 .. maxStart]` (using `panelMaxStart` on spacer-bearing `SPACES`/`HERD`), clicking the track pages by `max(1, visible - 1)`, and manual scrollbar moves clear `syncNext` (and mark `manual = true` on spacer-bearing lists) without triggering row clicks; mouse wheel covers the full panel including the scrollbar.
 - `listScroll.wheelWithSpacers` sets `manual = true` and clamps `offset` within `[0, panelMaxStart]` using bounded step `max(1, min(3, visible - 1))`.
 
 ### 3.3 `SPACES` Tree (`tui/spaces_tree.go`)

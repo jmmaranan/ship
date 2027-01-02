@@ -15,22 +15,23 @@ import (
 )
 
 type viewerCache struct {
-	loadSem    chan struct{}
-	loadCancel context.CancelFunc
-	mdGen      uint64
-	mdWidth    int
-	mdDark     bool
-	mdReady    bool
-	mdInFlight bool
-	mdRenders  uint64
-	mdLines    []preview.StyledLine
-	wrapGen    uint64
-	wrapWidth  int
-	wrapOn     bool
-	wrapSource bool
-	wrapLines  []preview.StyledLine
-	search     *viewerSearchState
-	hscroll    hScrollState
+	loadSem     chan struct{}
+	loadCancel  context.CancelFunc
+	mdGen       uint64
+	mdWidth     int
+	mdDark      bool
+	mdReady     bool
+	mdInFlight  bool
+	mdRenders   uint64
+	mdLines     []preview.StyledLine
+	wrapGen     uint64
+	wrapWidth   int
+	wrapOn      bool
+	wrapSource  bool
+	wrapLines   []preview.StyledLine
+	search      *viewerSearchState
+	hscroll     hScrollState
+	pendingLine int
 }
 
 type fileViewerState struct {
@@ -150,6 +151,7 @@ func (v *fileViewerState) loadPath(cwd, relPath string) {
 	v.gen++
 	gen := v.gen
 	cache := v.ensureCache()
+	cache.pendingLine = 0
 	cache.mdGen, cache.mdLines, cache.mdReady, cache.mdInFlight = 0, nil, false, false
 	cache.wrapGen, cache.wrapLines = 0, nil
 	cache.hscroll.reset()
@@ -181,7 +183,7 @@ func (v *fileViewerState) loadPath(cwd, relPath string) {
 			MDWidth:   mdW,
 			MDDark:    mdDark,
 		})
-		a.loop.post(func() {
+		a.loop.post(func() { //nolint:contextcheck // UI-loop callback starts fresh async render with App shutdown ctx
 			v.applyLoadedContent(gen, mdW, mdDark, &loaded)
 		})
 	})
@@ -200,6 +202,7 @@ func (v *fileViewerState) applyLoadedContent(gen uint64, mdW int, mdDark bool, l
 		c := v.ensureCache()
 		c.mdGen, c.mdReady, c.mdInFlight = gen, false, false
 		viewerSearchOf(v, false).afterContentLoaded(v)
+		applyViewerPendingLine(v)
 		v.app.showToastNow("Render timed out or too complex — showing source", true)
 		v.app.loop.markFrameDirty()
 		return
@@ -214,6 +217,7 @@ func (v *fileViewerState) applyLoadedContent(gen uint64, mdW int, mdDark bool, l
 		c.mdRenders++
 	}
 	viewerSearchOf(v, false).afterContentLoaded(v)
+	applyViewerPendingLine(v)
 	v.app.loop.markFrameDirty()
 }
 
@@ -243,7 +247,7 @@ func (v *fileViewerState) close() {
 	v.gen++
 	if v.cache != nil {
 		v.cache.mdGen, v.cache.mdLines, v.cache.mdReady, v.cache.mdInFlight = 0, nil, false, false
-		v.cache.wrapGen, v.cache.wrapLines, v.cache.hscroll.offset = 0, nil, 0
+		v.cache.wrapGen, v.cache.wrapLines, v.cache.hscroll.offset, v.cache.pendingLine = 0, nil, 0, 0
 	}
 	a := v.app
 	if a.panels.focus == panelFileViewer {

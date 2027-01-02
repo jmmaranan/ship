@@ -488,6 +488,46 @@ func TestSplitEditorCommandAndBuildArgvAndExternal(t *testing.T) {
 	}
 }
 
+func TestBuildOpenURLCommand(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	// Create fake xdg-open so Linux tests never depend on host tools.
+	fake := filepath.Join(os.Getenv("PATH"), "xdg-open")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o755); err != nil { //nolint:gosec // G306: executable test stub on PATH
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"https://example.com/path?a=1#frag", "http://localhost:8080/ok"} {
+		name, args, err := preview.BuildOpenURLCommand(raw)
+		if err != nil || name == "" || len(args) == 0 || args[len(args)-1] != raw {
+			t.Fatalf("BuildOpenURLCommand(%q) = (%q, %#v, %v)", raw, name, args, err)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		"-x",
+		"--help",
+		"javascript:alert(1)",
+		"file:///etc/passwd",
+		"data:text/html,<h1>x</h1>",
+		"ssh://example.com",
+		"mailto:a@b.com",
+		"https://",
+		"http://:80",
+		"https://example.com/\x00evil",
+		"https://example.com/\nevil",
+		"https://example.com/\x7fevil",
+		"https://example.com/\u0085evil",
+		"https://example.com/\u009bevil",
+		"https://example.com/\u202eevil",
+		"https://example.com/\u2066evil",
+		"https://example.com/\u200fevil",
+		"https://example.com/\u061cevil",
+	} {
+		if _, _, err := preview.BuildOpenURLCommand(bad); err == nil {
+			t.Fatalf("expected error for unsafe/invalid URL %q", bad)
+		}
+	}
+}
+
 func flattenStyled(lines []preview.StyledLine) string {
 	var b strings.Builder
 	for i := range lines {

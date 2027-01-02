@@ -183,40 +183,38 @@ func (v *fileViewerState) drawTextBody(scr uv.Screen, inner uv.Rectangle, focuse
 	measureViewerMaxWidth(hs, v, lines, viewW)
 	showFooter := inner.Dy() >= 4
 	showHScroll := shouldShowHScroll(v.canHScroll(), hs, inner.Dy())
-	bodyRows := inner.Dy()
-	if showFooter {
-		bodyRows--
-	} else if s := viewerSearchOf(v, false); s != nil {
-		s.editing = false
-	}
-	if showHScroll {
-		bodyRows--
+	bodyRows := inner.Dy() - btoi(showFooter) - btoi(showHScroll)
+	if !showFooter {
+		if s := viewerSearchOf(v, false); s != nil {
+			s.editing = false
+		}
 	}
 	v.lastVisible = max(1, bodyRows)
 	v.cursor = max(0, min(v.cursor, total-1))
 	v.scroll = clampScroll(v.scroll, total, v.lastVisible)
-	bodyRect := uv.Rect(inner.Min.X, inner.Min.Y, inner.Dx(), bodyRows)
-	v.registerViewerBodyMouse(bodyRect, total, hits)
+	showVScroll := total > bodyRows && inner.Dx() >= 10 && bodyRows > 0
+	contentRect, vscrollRect := splitSurfaceVScrollRect(uv.Rect(inner.Min.X, inner.Min.Y, inner.Dx(), bodyRows), showVScroll, 10)
+	v.registerViewerBodyMouse(contentRect, total, hits)
 	if v.canHScroll() && hs.active() {
 		registerHWheelArea(hits, inner, bodyRows+btoi(showHScroll), hs, a.loop.markFrameDirty)
 	}
 	vs := viewerSearchOf(v, false)
 	vs.ensureMatches(v, lines, wrapW)
 	for row := range bodyRows {
-		idx := v.scroll + row
-		if idx >= total {
-			break
+		if idx := v.scroll + row; idx < total {
+			v.drawStyledLine(scr, uv.Rect(inner.Min.X, inner.Min.Y+row, inner.Dx(), 1), &lines[idx], idx, gutterW, focused)
 		}
-		v.drawStyledLine(scr, uv.Rect(inner.Min.X, inner.Min.Y+row, inner.Dx(), 1), &lines[idx], idx, gutterW, focused)
 	}
+	drawCodeVScroll(scr, hits, &codeVScrollOpts{
+		rect: vscrollRect, scroll: v.scroll, total: total, visible: v.lastVisible, pal: &a.pal, th: &a.theme,
+		current:  func() int { return v.scroll },
+		onScroll: func(next int) { v.scroll = clampScroll(next, total, v.lastVisible) }, onRedraw: a.loop.markFrameDirty,
+	})
 	if showHScroll {
-		barRect := uv.Rect(inner.Min.X+gutterW, inner.Max.Y-2, max(1, inner.Dx()-gutterW), 1)
-		hs.drawBar(&a.pal, &a.theme, scr, barRect, hits, a.loop.markFrameDirty)
+		hs.drawBar(&a.pal, &a.theme, scr, uv.Rect(inner.Min.X+gutterW, inner.Max.Y-2, max(1, inner.Dx()-gutterW-btoi(showVScroll)), 1), hits, a.loop.markFrameDirty)
 	}
-	if showFooter {
-		if !vs.drawFooter(v, scr, inner, wrapW, lines, hits) {
-			v.drawViewerFooter(scr, inner, total)
-		}
+	if showFooter && !vs.drawFooter(v, scr, inner, wrapW, lines, hits) {
+		v.drawViewerFooter(scr, inner, total)
 	}
 }
 

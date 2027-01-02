@@ -63,6 +63,7 @@ type drawerFilesSnapshot struct {
 	targetRel     string
 	revealDisplay string
 	isReveal      bool
+	keepFocus     bool
 	files         []drawerFileEntry
 	fileErr       string
 }
@@ -394,14 +395,14 @@ func pickRetainedPath(startPath, curPath string) string {
 }
 
 func (d *drawerState) refreshFilesOnly(anchorRel string) {
-	d.refreshFilesAsync(anchorRel, "", false)
+	d.refreshFilesAsync(anchorRel, "", false, false)
 }
 
 func (d *drawerState) refreshFilesReveal(relPath, missToast string) {
-	d.refreshFilesAsync(relPath, missToast, true)
+	d.refreshFilesAsync(relPath, missToast, true, false)
 }
 
-func (d *drawerState) refreshFilesAsync(targetRel, revealDisplay string, isReveal bool) {
+func (d *drawerState) refreshFilesAsync(targetRel, revealDisplay string, isReveal, keepFocus bool) {
 	if d.remote {
 		return
 	}
@@ -429,6 +430,7 @@ func (d *drawerState) refreshFilesAsync(targetRel, revealDisplay string, isRevea
 				targetRel:     targetRel,
 				revealDisplay: revealDisplay,
 				isReveal:      isReveal,
+				keepFocus:     keepFocus,
 				files:         files,
 				fileErr:       fileErr,
 			})
@@ -450,10 +452,7 @@ func (d *drawerState) applyFilesOnlySnapshot(snap *drawerFilesSnapshot) {
 			a.loop.markFrameDirty()
 			return
 		}
-		if !a.isMobile() {
-			a.panels.filesFolded = false
-		}
-		a.panels.focus = panelFiles
+		applyRevealFocus(&a.panels, a.isMobile(), snap.keepFocus)
 		a.panels.cursor[panelFiles] = idx
 		d.filesScroll.syncNext = true
 		a.loop.markFrameDirty()
@@ -714,26 +713,22 @@ func (d *drawerState) drawFilesList(scr uv.Screen, box, content uv.Rectangle, fo
 	}
 	cur := p.clampCursor(panelFiles)
 	d.filesScroll.syncCursorOnly(cur, len(files), visible)
+	rowRect, vbar := splitSurfaceVScrollRect(uv.Rect(x, y, w, visible), len(files) > visible, 8)
+	w = rowRect.Dx()
 	start, itemRows, more := d.filesScroll.window(len(files), visible)
 	for i := start; i < len(files) && i < start+itemRows; i++ {
 		ent := &files[i]
-		isCur := focused && i == cur
-		rowBg := a.theme.RailBg
-		glyph, fg := "  ", a.pal.Subtext
+		rowBg, glyph, fg := a.theme.RailBg, "  ", a.pal.Subtext
 		if ent.isDir {
-			glyph, fg = "▸ ", a.pal.Accent
-			if d.expanded[ent.relPath] {
-				glyph = "▾ "
-			}
+			glyph, fg = dirChevron(d.expanded[ent.relPath]), a.pal.Accent
 		}
 		rowSt := uv.Style{Fg: fg, Bg: rowBg}
-		if isCur {
+		if focused && i == cur {
 			rowBg = a.theme.CursorRowBg
 			rowSt = uv.Style{Fg: cursorTextFg(a.pal.Text, rowBg), Bg: rowBg, Attrs: uv.AttrBold}
 			fillRect(scr, uv.Rect(x, y, w, 1), rowSt)
 		}
-		line := repeatChar(' ', ent.depth*2) + glyph + ent.name
-		drawTextAt(scr, x+1, y, max(1, w-2), truncateText(line, max(1, w-2)), rowSt)
+		drawTextAt(scr, x+1, y, max(1, w-2), truncateText(repeatChar(' ', ent.depth*2)+glyph+ent.name, max(1, w-2)), rowSt)
 		idx, isDir, rel := i, ent.isDir, ent.relPath
 		hits.OnClick(uv.Rect(x, y, w, 1), func(_, _ int) {
 			p.focusPanel(panelFiles)
@@ -752,9 +747,10 @@ func (d *drawerState) drawFilesList(scr uv.Screen, box, content uv.Rectangle, fo
 	if more > 0 {
 		drawTextAt(scr, x+1, y, max(1, w-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, w-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 	}
-	hits.OnWheel(box, func(_, _, delta int) {
-		d.filesScroll.wheel(delta, len(files), visible, false)
-		a.loop.markFrameDirty()
+	drawPanelListVScroll(scr, hits, &panelVScrollOpts{
+		wheelBox: box, bar: vbar, scroll: &d.filesScroll, maxStart: max(0, len(files)-visible), visible: visible,
+		pal: &a.pal, th: &a.theme, onRedraw: a.loop.markFrameDirty,
+		onWheel: func(delta int) { d.filesScroll.wheel(delta, len(files), visible, false) },
 	})
 }
 

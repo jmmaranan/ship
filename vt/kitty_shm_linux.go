@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	linuxShmRoot = "/dev/shm"
-	shmProbePref = "ship-shm-probe-"
-	shmClonePref = "ship-k-"
+	linuxShmRoot      = "/dev/shm"
+	shmProbePref      = "ship-shm-probe-"
+	shmProbeShortPref = "ship-p-"
+	shmClonePref      = "ship-k-"
 )
 
 var shmCloneSeq atomic.Uint64
@@ -177,6 +178,8 @@ func parseShipShmPID(name string) (int, bool) {
 	switch {
 	case strings.HasPrefix(name, shmProbePref):
 		rest = strings.TrimPrefix(name, shmProbePref)
+	case strings.HasPrefix(name, shmProbeShortPref):
+		rest = strings.TrimPrefix(name, shmProbeShortPref)
 	case strings.HasPrefix(name, shmClonePref):
 		rest = strings.TrimPrefix(name, shmClonePref)
 	default:

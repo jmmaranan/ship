@@ -38,6 +38,8 @@ Greenfield specification series for **ship** (`github.com/jmmaranan/ship`), a fa
 20. **[020-drawer-live-refresh/spec.md](./020-drawer-live-refresh/spec.md)** — Live periodic (`2s`) + debounced event-driven refresh for `FILES`/`CHANGES` drawer with cached `repoRoot`/`gitPrefix`, adaptive backoff, flicker/scroll-safe diffing, and zero idle CPU when hidden or blurred (`#9`).
 21. **[021-desktop-drawer-zoom/spec.md](./021-desktop-drawer-zoom/spec.md)** — Desktop zoom for `FILES`/`CHANGES` drawer and open `FILE VIEWER`/`DIFF VIEWER` (`z` / `prefix+z` / `toggle_drawer_zoom` / `" ⤢ "` pill) with PTY preservation, Kitty occlusion, and auto-unzoom (`#17`).
 22. **[022-polish-hardening-backlog/spec.md](./022-polish-hardening-backlog/spec.md)** — Consolidated polish, hardening, contrast floors, non-US keymap/repeat fixes, intra-root symlink check, and test stability backlog (`#5`).
+23. **[023-panel-and-viewer-vscrollbars/spec.md](./023-panel-and-viewer-vscrollbars/spec.md)** — Shared 1-column vertical scrollbars (`│`/`┃`) for `SPACES`, `HERD`, `FILES`, `CHANGES`, `FILE VIEWER`, and `DIFF VIEWER` with drag/page controls, zero re-wrap churn, and horizontal scrollbar corner clearance (`#38`).
+24. **[024-pane-link-click-routing/spec.md](./024-pane-link-click-routing/spec.md)** — `Ctrl+Click` pane link routing with `8 KiB` soft-wrap joining, safe `http`/`https` URL opening, workspace-local `FILES` + `FILE VIEWER` `:line`/`#L<line>` preview jumps, parent-dir safety for external executables, and orphan motion/release suppression (`#39`).
 
 ---
 

@@ -220,73 +220,20 @@ func drawModalListControls(scr uv.Screen, hits *HitMap, mp *modalPalette, ctrl *
 }
 
 func drawModalVScroll(scr uv.Screen, hits *HitMap, mp *modalPalette, spec *modalVScrollSpec) {
-	if spec.rect.Empty() || spec.total <= spec.visible || spec.visible <= 0 {
-		return
-	}
-	trackH := spec.rect.Dy()
-	thumbTop, thumbH, maxScroll := modalVScrollGeometry(trackH, spec.scroll, spec.total, spec.visible)
-	trackFg := ensureContrast(mp.mutedFg, mp.boxBg, mp.primaryFg, mp.primaryFg, minModalMutedContrast)
-	thumbFg := ensureContrast(mp.accentFg, mp.boxBg, mp.primaryFg, mp.primaryFg, minModalMutedContrast)
-	trackSt := uv.Style{Fg: trackFg, Bg: mp.boxBg}
-	thumbSt := uv.Style{Fg: thumbFg, Bg: mp.boxBg, Attrs: uv.AttrBold}
-	for i := range trackH {
-		ch, st := "│", trackSt
-		if i >= thumbTop && i < thumbTop+thumbH {
-			ch, st = "┃", thumbSt
-		}
-		drawTextAt(scr, spec.rect.Min.X, spec.rect.Min.Y+i, 1, ch, st)
-	}
-	registerModalVScrollDrag(hits, spec, thumbTop, thumbH, maxScroll)
-}
-
-func registerModalVScrollDrag(hits *HitMap, spec *modalVScrollSpec, thumbTop, thumbH, maxScroll int) {
-	if hits == nil || spec.onScroll == nil {
-		return
-	}
-	rect := spec.rect
-	travel := max(0, rect.Dy()-thumbH)
-	curScroll := spec.scroll
-	page := max(1, spec.visible-1)
-	onScroll, onRedraw := spec.onScroll, spec.onRedraw
-	hits.OnDrag(rect, func(_, sy int) (onMove, onEnd func(x, y int)) {
-		relY := sy - rect.Min.Y
-		grabOff := thumbH / 2
-		if relY >= thumbTop && relY < thumbTop+thumbH {
-			grabOff = relY - thumbTop
-		} else {
-			pageModalVScroll(curScroll, page, maxScroll, relY < thumbTop, onScroll, onRedraw)
-		}
-		return makeVScrollMoveFn(spec, sy, grabOff, travel, maxScroll), nil
+	drawSurfaceVScroll(scr, hits, &surfaceVScrollSpec{
+		rect:    spec.rect,
+		scroll:  spec.scroll,
+		total:   spec.total,
+		visible: spec.visible,
+		colors: surfaceVScrollColors{
+			bg:         mp.boxBg,
+			trackBase:  mp.mutedFg,
+			thumbBase:  mp.accentFg,
+			fallbackFg: mp.primaryFg,
+		},
+		onScroll: spec.onScroll,
+		onRedraw: spec.onRedraw,
 	})
-}
-
-func pageModalVScroll(curScroll, page, maxScroll int, up bool, onScroll func(int), onRedraw func()) {
-	next := curScroll + page
-	if up {
-		next = curScroll - page
-	}
-	onScroll(max(0, min(maxScroll, next)))
-	if onRedraw != nil {
-		onRedraw()
-	}
-}
-
-func makeVScrollMoveFn(spec *modalVScrollSpec, startY, grabOff, travel, maxScroll int) func(int, int) {
-	started := false
-	minY := spec.rect.Min.Y
-	onScroll, onRedraw := spec.onScroll, spec.onRedraw
-	return func(_, my int) {
-		if travel <= 0 || (!started && my == startY) {
-			return
-		}
-		started = true
-		targetTop := max(0, min(travel, my-minY-grabOff))
-		next := (targetTop*maxScroll + travel/2) / travel
-		onScroll(max(0, min(maxScroll, next)))
-		if onRedraw != nil {
-			onRedraw()
-		}
-	}
 }
 
 func registerModalListDrag(hits *HitMap, spec *modalListDragSpec) {

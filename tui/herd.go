@@ -258,17 +258,21 @@ func (p *panelState) drawHerdBox(scr uv.Screen, box uv.Rectangle, hits *HitMap) 
 		visible:   visible,
 		focused:   focused,
 	}, isGrp)
+	maxStart := panelMaxStart(len(rows), visible, isGrp)
+	content, vbar := splitSurfaceVScrollRect(uv.Rect(innerX, y, innerW, visible), maxStart > 0, 8)
+	rowW := content.Dx()
 	start, budget, more := panelVisualWindow(&p.herdScroll, len(rows), visible, isGrp)
 	y = p.drawHerdWindow(scr, &herdWindowDraw{
-		rect: uv.Rect(innerX, y, innerW, budget), rows: rows,
+		rect: uv.Rect(innerX, y, rowW, budget), rows: rows,
 		start: start, cur: cur, activeAddr: activeAddr, focused: focused,
 	}, hits)
 	if more > 0 {
-		drawTextAt(scr, innerX+1, y, max(1, innerW-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, innerW-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
+		drawTextAt(scr, innerX+1, y, max(1, rowW-2), truncateText("↓ +"+strconv.Itoa(more)+" more", max(1, rowW-2)), uv.Style{Fg: a.theme.RailMuted, Bg: a.theme.RailBg})
 	}
-	hits.OnWheel(box, func(_, _, delta int) {
-		p.herdScroll.wheelWithSpacers(delta, len(rows), visible, isGrp)
-		a.loop.markFrameDirty()
+	drawPanelListVScroll(scr, hits, &panelVScrollOpts{
+		wheelBox: box, bar: vbar, scroll: &p.herdScroll, maxStart: maxStart, visible: visible,
+		markManual: true, pal: &a.pal, th: &a.theme, onRedraw: a.loop.markFrameDirty,
+		onWheel: func(delta int) { p.herdScroll.wheelWithSpacers(delta, len(rows), visible, isGrp) },
 	})
 }
 

@@ -19,9 +19,13 @@ const (
 	LinkOSC8 LinkKind = iota + 1
 	// LinkURL is an inline http:// or https:// URL.
 	LinkURL
-	// LinkFileLine is a path/to/file.ext:line[:col] reference.
+	// LinkFileLine is a path/to/file.ext:line[:col] or #L<line> reference.
 	LinkFileLine
+	// LinkFilePath is a plain file path without line/column suffix.
+	LinkFilePath
 )
+
+const maxLinkWrapBytes = 8192
 
 // DetectedLink describes one clickable link span in inclusive cell columns.
 type DetectedLink struct {
@@ -72,11 +76,12 @@ type searchCache struct {
 
 var (
 	urlRe      = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `]+`)
-	fileLineRe = regexp.MustCompile(`(?:\.{0,2}/|~/)?[A-Za-z0-9._/\-]+\.[A-Za-z0-9]{1,12}:[0-9]+(?::[0-9]+)?`)
+	fileLineRe = regexp.MustCompile(`(?:\.{0,2}/|~/)?[A-Za-z0-9._/@+\[\]\-][A-Za-z0-9._/@+\[\]()\-]*\.[A-Za-z0-9]{1,12}(?::[0-9]+(?::[0-9]+)?|#L[0-9]+(?:-L[0-9]+)?)`)
+	filePathRe = regexp.MustCompile(`(?:\.{0,2}/|~/)?[A-Za-z0-9._@+\[\]\-][A-Za-z0-9._@+\[\]()\-]*(?:/[A-Za-z0-9._@+\[\]()\-]+)*\.[A-Za-z0-9]{1,12}|(?:\.{0,2}/|~/)[A-Za-z0-9._@+\[\]\-][A-Za-z0-9._@+\[\]()\-]*(?:/[A-Za-z0-9._@+\[\]()\-]+)+`)
 )
 
 // LinksOnRow returns all detected links on absRow with OSC 8 taking precedence over
-// inline URLs and file:line[:col] references.
+// inline URLs, file:line[:col]/#L<line> references, and plain file paths.
 func (p *PaneVT) LinksOnRow(absRow int) []DetectedLink {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -100,14 +105,201 @@ func (p *PaneVT) LinksOnRow(absRow int) []DetectedLink {
 	return out
 }
 
-// LinkAt returns the link covering (absRow, col), if any.
+// LinkAt returns the link covering (absRow, col), joining contiguous soft-wrapped
+// rows (up to maxLinkWrapRows) so wrapped URLs and paths resolve intact.
 func (p *PaneVT) LinkAt(absRow, col int) (DetectedLink, bool) {
-	for _, l := range p.LinksOnRow(absRow) {
-		if col >= l.StartCol && col <= l.EndCol {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	total := p.totalLinesLocked()
+	w := p.emu.Width()
+	if absRow < 0 || absRow >= total || col < 0 || col >= w {
+		return DetectedLink{}, false
+	}
+	if osc, ok := findOSC8AtLocked(p, absRow, col, w); ok {
+		return osc, true
+	}
+	startRow, endRow, overflow := softWrapSpanLocked(p, absRow, total, w)
+	if overflow {
+		return DetectedLink{}, false
+	}
+	if startRow == endRow {
+		text := strings.TrimRight(p.sliceRowTextLocked(absRow, w-1), " ")
+		for _, l := range ScanLineLinks(text) {
+			if col >= l.StartCol && col <= l.EndCol {
+				return l, true
+			}
+		}
+		return DetectedLink{}, false
+	}
+	return findWrappedLinkAtLocked(p, startRow, endRow, absRow, col, w)
+}
+
+func findOSC8AtLocked(p *PaneVT, absRow, col, w int) (DetectedLink, bool) {
+	c := col
+	for c > 0 && p.rowCellAtLocked(absRow, c).Width == 0 {
+		c--
+	}
+	url := p.rowCellAtLocked(absRow, c).Link.URL
+	if url == "" {
+		return DetectedLink{}, false
+	}
+	for _, l := range p.scanOSC8RowLocked(absRow, w) {
+		if c >= l.StartCol && c <= l.EndCol {
 			return l, true
 		}
 	}
+	return DetectedLink{Kind: LinkOSC8, Target: url, StartCol: c, EndCol: c}, true
+}
+
+func softWrapSpanLocked(p *PaneVT, absRow, total, w int) (startRow, endRow int, overflow bool) {
+	base := 0
+	if !p.emu.IsAltScreen() {
+		base = p.emu.ScrollbackLen()
+	}
+	startRow, endRow = absRow, absRow
+	totalBytes := rowByteLenLocked(p, absRow, w)
+	if totalBytes > maxLinkWrapBytes {
+		return absRow, absRow, true
+	}
+	for startRow > 0 && isRowSoftWrappedLocked(p, startRow-1, total, w, base) {
+		totalBytes += rowByteLenLocked(p, startRow-1, w)
+		if totalBytes > maxLinkWrapBytes {
+			return absRow, absRow, true
+		}
+		startRow--
+	}
+	for endRow < total-1 && isRowSoftWrappedLocked(p, endRow, total, w, base) {
+		totalBytes += rowByteLenLocked(p, endRow+1, w)
+		if totalBytes > maxLinkWrapBytes {
+			return absRow, absRow, true
+		}
+		endRow++
+	}
+	return startRow, endRow, false
+}
+
+func rowByteLenLocked(p *PaneVT, r, w int) int {
+	lastCol := lastNonEmptyColLocked(p, r, w)
+	n := 0
+	for c := 0; c <= lastCol; {
+		cell := p.rowCellAtLocked(r, c)
+		if cell.Content != "" && cell.Width == 0 {
+			c++
+			continue
+		}
+		if cell.Content == "" {
+			n++
+		} else {
+			n += len(cell.Content)
+		}
+		c += max(cell.Width, 1)
+	}
+	return n
+}
+
+func isRowSoftWrappedLocked(p *PaneVT, r, total, w, base int) bool {
+	if r < 0 || r >= total-1 || w <= 0 {
+		return false
+	}
+	hasContent := false
+	for x := range w {
+		if p.rowCellAtLocked(r, x).Content != "" {
+			hasContent = true
+			break
+		}
+	}
+	if !hasContent {
+		return false
+	}
+	txt := p.emu.Text(uv.Pos(0, r-base), uv.Pos(w-1, r+1-base))
+	return !strings.Contains(txt, "\n")
+}
+
+type wrappedCellByte struct {
+	absRow    int
+	startCol  int
+	endCol    int
+	startByte int
+	endByte   int
+}
+
+func findWrappedLinkAtLocked(p *PaneVT, startRow, endRow, targetRow, targetCol, w int) (DetectedLink, bool) {
+	var b strings.Builder
+	var cells []wrappedCellByte
+	targetByte := -1
+	for r := startRow; r <= endRow; r++ {
+		if tb := appendWrappedRowCells(&b, &cells, p, r, w, targetRow, targetCol); tb >= 0 {
+			targetByte = tb
+		}
+		// Skip the trailing blank filler cell left when a wide char wraps to row r+1.
+		if n := len(cells); r < endRow && n > 0 && p.rowCellAtLocked(r+1, 0).Width > 1 && strings.TrimSpace(b.String()[cells[n-1].startByte:]) == "" {
+			joined := b.String()[:cells[n-1].startByte]
+			cells = cells[:n-1]
+			b.Reset()
+			b.WriteString(joined)
+		}
+	}
+	if targetByte < 0 {
+		return DetectedLink{}, false
+	}
+	for _, m := range scanLineLinksByteRanges(b.String()) {
+		if targetByte >= m.startByte && targetByte < m.endByte {
+			sc, ec := linkColsOnRow(cells, targetRow, m.startByte, m.endByte)
+			return DetectedLink{Kind: m.kind, Target: m.target, StartCol: sc, EndCol: ec}, true
+		}
+	}
 	return DetectedLink{}, false
+}
+
+func appendWrappedRowCells(b *strings.Builder, cells *[]wrappedCellByte, p *PaneVT, r, w, targetRow, targetCol int) int { //nolint:revive // internal VT helper
+	lastCol := lastNonEmptyColLocked(p, r, w)
+	targetByte := -1
+	for c := 0; c <= lastCol; {
+		cell := p.rowCellAtLocked(r, c)
+		if cell.Content != "" && cell.Width == 0 {
+			c++
+			continue
+		}
+		cw := max(cell.Width, 1)
+		sb := b.Len()
+		if cell.Content == "" {
+			b.WriteByte(' ')
+		} else {
+			b.WriteString(cell.Content)
+		}
+		eb := b.Len()
+		*cells = append(*cells, wrappedCellByte{absRow: r, startCol: c, endCol: c + cw - 1, startByte: sb, endByte: eb})
+		if r == targetRow && targetCol >= c && targetCol <= c+cw-1 {
+			targetByte = sb
+		}
+		c += cw
+	}
+	return targetByte
+}
+
+func lastNonEmptyColLocked(p *PaneVT, r, w int) int {
+	for c := w - 1; c >= 0; c-- {
+		if p.rowCellAtLocked(r, c).Content != "" {
+			return c
+		}
+	}
+	return -1
+}
+
+func linkColsOnRow(cells []wrappedCellByte, targetRow, startByte, endByte int) (startCol, endCol int) {
+	found := false
+	for i := range cells {
+		cb := &cells[i]
+		if cb.absRow != targetRow || cb.endByte <= startByte || cb.startByte >= endByte {
+			continue
+		}
+		if !found {
+			startCol = cb.startCol
+			found = true
+		}
+		endCol = cb.endCol
+	}
+	return startCol, endCol
 }
 
 func (p *PaneVT) scanOSC8RowLocked(absRow, width int) []DetectedLink {
@@ -141,62 +333,60 @@ func (p *PaneVT) scanOSC8RowLocked(absRow, width int) []DetectedLink {
 	return out
 }
 
-// ScanLineLinks detects inline URLs and file:line[:col] spans in line, returning
-// exact inclusive cell columns using ansi.FirstGraphemeCluster with GraphemeWidth.
-func ScanLineLinks(line string) []DetectedLink {
+type byteLinkSpan struct {
+	kind      LinkKind
+	target    string
+	startByte int
+	endByte   int
+}
+
+func scanLineLinksByteRanges(line string) []byteLinkSpan {
 	if line == "" {
 		return nil
 	}
-	var out []DetectedLink
+	var out []byteLinkSpan
 	for _, loc := range urlRe.FindAllStringIndex(line, -1) {
 		raw := trimURLTail(line[loc[0]:loc[1]])
 		if raw == "" {
 			continue
 		}
-		startCol, endCol := byteRangeToCols(line, loc[0], loc[0]+len(raw))
-		out = append(out, DetectedLink{Kind: LinkURL, Target: raw, StartCol: startCol, EndCol: endCol})
+		out = append(out, byteLinkSpan{kind: LinkURL, target: raw, startByte: loc[0], endByte: loc[0] + len(raw)})
 	}
 	for _, loc := range fileLineRe.FindAllStringIndex(line, -1) {
-		startCol, endCol := byteRangeToCols(line, loc[0], loc[1])
-		if overlapsAnyLink(out, startCol, endCol) {
+		s, e, ok := trimFilePathBounds(line[loc[0]:loc[1]])
+		if !ok || startsInsidePath(line, loc[0]) || overlapsByteSpan(out, loc[0]+s, loc[0]+e) {
 			continue
 		}
-		out = append(out, DetectedLink{
-			Kind:     LinkFileLine,
-			Target:   line[loc[0]:loc[1]],
-			StartCol: startCol,
-			EndCol:   endCol,
-		})
+		out = append(out, byteLinkSpan{kind: LinkFileLine, target: line[loc[0]+s : loc[0]+e], startByte: loc[0] + s, endByte: loc[0] + e})
+	}
+	for _, loc := range filePathRe.FindAllStringIndex(line, -1) {
+		s, e, ok := trimFilePathBounds(line[loc[0]:loc[1]])
+		if !ok || startsInsidePath(line, loc[0]) {
+			continue
+		}
+		raw := trimFilePathTail(line[loc[0]+s : loc[0]+e])
+		if raw == "" || overlapsByteSpan(out, loc[0]+s, loc[0]+s+len(raw)) {
+			continue
+		}
+		out = append(out, byteLinkSpan{kind: LinkFilePath, target: raw, startByte: loc[0] + s, endByte: loc[0] + s + len(raw)})
 	}
 	return out
 }
 
-func trimURLTail(raw string) string {
-	for raw != "" {
-		last := raw[len(raw)-1]
-		switch last {
-		case '.', ',', ';', ':', '!', '?':
-			raw = raw[:len(raw)-1]
-		case ')':
-			if strings.Count(raw, ")") > strings.Count(raw, "(") {
-				raw = raw[:len(raw)-1]
-				continue
-			}
-			return raw
-		default:
-			return raw
-		}
+// ScanLineLinks detects inline URLs, file:line[:col]/#L<line> references, and plain
+// file paths in line, returning exact inclusive cell columns using
+// ansi.FirstGraphemeCluster with GraphemeWidth.
+func ScanLineLinks(line string) []DetectedLink {
+	spans := scanLineLinksByteRanges(line)
+	if len(spans) == 0 {
+		return nil
 	}
-	return ""
-}
-
-func overlapsAnyLink(links []DetectedLink, startCol, endCol int) bool {
-	for _, l := range links {
-		if startCol <= l.EndCol && endCol >= l.StartCol {
-			return true
-		}
+	out := make([]DetectedLink, 0, len(spans))
+	for _, sp := range spans {
+		startCol, endCol := byteRangeToCols(line, sp.startByte, sp.endByte)
+		out = append(out, DetectedLink{Kind: sp.kind, Target: sp.target, StartCol: startCol, EndCol: endCol})
 	}
-	return false
+	return out
 }
 
 func byteRangeToCols(line string, startByte, endByte int) (startCol, endCol int) {
